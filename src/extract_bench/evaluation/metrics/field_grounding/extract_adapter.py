@@ -7,11 +7,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from extract_bench.evaluation.metrics.field_grounding.core import (
+from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     BBox,
-    ValueComparison,
-    compute_standard_iou_metrics,
+    build_rule_indexes,
+    index_citations,
+    iou_xywh,
 )
+from extract_bench.evaluation.metrics.field_grounding.core import ValueComparison
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
     compare_evidence_value,
     parse_match_by_keys,
@@ -64,7 +66,6 @@ class _V02FamilyCitations:
     a 37k-rule document).
     """
 
-    group: str
     page_qual: bool
     cit_pages: frozenset[int]
     bbox_cit_pages: frozenset[int]
@@ -104,8 +105,6 @@ def _build_v02_family_citations(
         if len(pattern) > len(rule_pattern) and pattern[: len(rule_pattern)] == rule_pattern:
             descendant_cits.extend(cits)
 
-    group = ".".join("[]" if token is None else token for token in rule_pattern)
-
     cit_pages: set[int | None] = set()
     for cits in (exact_cits, coarse_cits, descendant_cits):
         cit_pages.update(_as_int(getattr(cit, "page", None)) for cit in cits)
@@ -121,14 +120,12 @@ def _build_v02_family_citations(
                 bbox_cit_pages.add(page)
 
     pred_boxes_by_page: dict[int, list[BBox]] = defaultdict(list)
-    for citation in exact_cits:
-        page = _as_int(getattr(citation, "page", None))
-        bbox = _as_xywh(getattr(citation, "bbox", None))
-        if page is not None and bbox is not None:
-            pred_boxes_by_page[page].append(BBox(page=page, bbox=bbox, group=group))
+    boxes, _ = index_citations(exact_cits)
+    for entries in boxes.values():
+        for page, box in entries:
+            pred_boxes_by_page[page].append(box)
 
     return _V02FamilyCitations(
-        group=group,
         page_qual=bool(exact_cits or coarse_cits or descendant_cits),
         cit_pages=frozenset(page for page in cit_pages if page is not None),
         bbox_cit_pages=frozenset(bbox_cit_pages),
@@ -156,6 +153,7 @@ def _compute_v02_evidence_metrics(
     if not eligible:
         return []
 
+    _, reference_boxes, _, _ = build_rule_indexes(eligible)
     citations_by_pattern: dict[tuple[str | None, ...], list[Any]] = defaultdict(list)
     for citation in field_citations:
         cit_field_path = getattr(citation, "field_path", None)
@@ -214,9 +212,8 @@ def _compute_v02_evidence_metrics(
         # If no evidence carries a page, we cannot validate; leaf is uncovered.
         ev_pages = {ev.page for ev in evidence_entries if ev.page is not None}
         # A leaf is grounding-gradeable only when its GT evidence carries a bbox.
-        gt_has_bbox = any(
-            ev.page is not None and ev.bbox is not None and _as_xywh(ev.bbox) is not None for ev in evidence_entries
-        )
+        boxes = reference_boxes.get(rule.field_path, [])
+        gt_has_bbox = len(boxes) > 0
         if gt_has_bbox:
             bbox_gt_total += 1
         bbox_qual = bool(ev_pages) and not ev_pages.isdisjoint(family.bbox_cit_pages)
@@ -243,7 +240,12 @@ def _compute_v02_evidence_metrics(
             if page_qual:
                 page_pass_covered += 1
 
-        bbox_iou = _best_v02_bbox_iou(evidence_entries, family.pred_boxes_by_page, family.group)
+        bbox_iou = None
+        if gt_has_bbox and len(family.pred_boxes_by_page) > 0:
+            bbox_iou = max(
+                (iou_xywh(box, pred) for page, box in boxes for pred in family.pred_boxes_by_page.get(page, ())),
+                default=0.0,
+            )
         if bbox_iou is not None:
             bbox_iou_sum += bbox_iou
             bbox_iou_count += 1
@@ -426,19 +428,11 @@ def compute_failure_field_denominator(
     boxed_only: bool = False,
 ) -> int:
     """Count the value or grounding cohort used for failed-document penalties."""
-    return sum(
-        1
-        for rule in field_rules
-        if rule.evidence is not None
-        and not _has_stray_tag(rule)
-        and (
-            not boxed_only
-            or any(
-                ev.page is not None and ev.bbox is not None and _as_xywh(ev.bbox) is not None
-                for ev in iter_rule_evidence(rule)
-            )
-        )
-    )
+    eligible = [rule for rule in field_rules if rule.evidence is not None and not _has_stray_tag(rule)]
+    if not boxed_only:
+        return len(eligible)
+    _, boxes, _, _ = build_rule_indexes(eligible)
+    return len(boxes)
 
 
 def _field_pattern(field_path: str) -> tuple[str | None, ...] | None:
@@ -698,47 +692,6 @@ def _best_comparison(comparisons: Iterable[ValueComparison]) -> ValueComparison 
         ):
             best = comparison
     return best
-
-
-def _best_v02_bbox_iou(
-    evidence_entries: list[Any],
-    pred_boxes_by_page: dict[int, list[BBox]],
-    group: str,
-) -> float | None:
-    if not pred_boxes_by_page:
-        return None
-    best: float | None = None
-    for ev in evidence_entries:
-        if getattr(ev, "page", None) is None or getattr(ev, "bbox", None) is None:
-            continue
-        normalized = _as_xywh(ev.bbox)
-        if normalized is None:
-            continue
-        # Predictions on other pages always score IoU 0.0 (the metric scopes
-        # rectangles by page), so only same-page candidates need the full
-        # computation and 0.0 is the floor once any (evidence, prediction)
-        # pair exists.
-        if best is None:
-            best = 0.0
-        gt = [BBox(page=ev.page, bbox=normalized, group=group)]
-        for pred in pred_boxes_by_page.get(ev.page, ()):
-            summary = compute_standard_iou_metrics(gt, [pred])
-            if summary.iou > best:
-                best = summary.iou
-    return best
-
-
-def _as_xywh(value: Any) -> tuple[float, float, float, float] | None:
-    if value is None or len(value) != 4:
-        return None
-    x, y, w, h = value
-    x_f = float(x)
-    y_f = float(y)
-    w_f = float(w)
-    h_f = float(h)
-    if w_f <= 0.0 or h_f <= 0.0:
-        return None
-    return (x_f, y_f, w_f, h_f)
 
 
 def _as_int(value: Any) -> int | None:
