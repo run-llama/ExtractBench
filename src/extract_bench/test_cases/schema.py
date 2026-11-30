@@ -195,6 +195,7 @@ EXTRACT_FIELD_NORMALIZERS: frozenset[str] = frozenset(
         "null_equals_false",
         "phone_digits",
         "lenient_date",
+        "text_fuzzy",
     }
 )
 
@@ -320,7 +321,22 @@ class ExtractFieldTestRule(BaseModel):
             "'null_equals_false' (a blank checkbox may read as false or null/omitted), "
             "'phone_digits' (compare digit sequences; last-10 rule when both are full numbers), "
             "'lenient_date' (scanned-form dates: join split preprinted years like '19 55', "
-            "expand trailing 2-digit years into either century; rewrites must parse to a date)."
+            "expand trailing 2-digit years into either century; rewrites must parse to a date), "
+            "'text_fuzzy' (token-multiset F1 >= 0.85 for descriptive strings of >= 3 tokens)."
+        ),
+    )
+    accepted_values: list[str | int | float | bool | None] = Field(
+        default_factory=list,
+        description=(
+            "Build-time adjudicated alternative valid answers (accepted_set) that pass value matching "
+            "in addition to expected_value."
+        ),
+    )
+    null_semantics: Literal["must_be_empty", "not_applicable"] | None = Field(
+        default=None,
+        description=(
+            "Explicit null semantics when expected_value is None: 'must_be_empty' (filling is a "
+            "hallucination/over-fill) vs 'not_applicable' (benign N/A)."
         ),
     )
 

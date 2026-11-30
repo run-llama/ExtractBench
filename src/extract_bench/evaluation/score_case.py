@@ -51,7 +51,12 @@ def _sibling_source(test_json: Path) -> Path:
     return candidates[0]
 
 
-def score_extract_prediction(case: ExtractTestCase, prediction: Any) -> dict[str, Any]:
+def score_extract_prediction(
+    case: ExtractTestCase,
+    prediction: Any,
+    *,
+    include_eb2_diagnostics: bool = False,
+) -> dict[str, Any]:
     """Value-F1 metrics for one prediction, or an unscorable verdict.
 
     A case with neither expected output nor field rules has nothing to compare
@@ -72,6 +77,7 @@ def score_extract_prediction(case: ExtractTestCase, prediction: Any) -> dict[str
         prediction,
         rules,
         data_schema=case.data_schema,
+        include_eb2_diagnostics=include_eb2_diagnostics,
     )
     by_name = {metric.metric_name: metric for metric in metrics}
     return {

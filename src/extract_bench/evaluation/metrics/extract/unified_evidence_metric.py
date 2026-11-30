@@ -87,6 +87,7 @@ from __future__ import annotations
 
 import math
 import re
+from collections import Counter
 from collections.abc import Mapping, MutableSequence, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
@@ -128,6 +129,10 @@ _CASE_INSENSITIVE = "case_insensitive"
 _NULL_EQUALS_FALSE = "null_equals_false"
 _PHONE_DIGITS = "phone_digits"
 _LENIENT_DATE = "lenient_date"
+_TEXT_FUZZY = "text_fuzzy"
+_TEXT_FUZZY_MIN_TOKENS = 3
+_TEXT_FUZZY_THRESHOLD = 0.85
+_WORD_TOKEN_RE = re.compile(r"\w+")
 _PUNCTUATION_SPACING = "punctuation_spacing"
 # Above this many cells (GT rows x predicted rows) in a single flat array, the
 # grounded assignment matrix -- an int16 cost matrix plus scipy's internal
@@ -153,6 +158,7 @@ SUPPORTED_NORMALIZERS: frozenset[str] = frozenset(
         _PHONE_DIGITS,
         _LENIENT_DATE,
         _PUNCTUATION_SPACING,
+        _TEXT_FUZZY,
     }
 )
 # One optional terminal punctuation char, not a whole run: "item 5." forgives
@@ -346,6 +352,13 @@ def configured_cell_match(
     if _LENIENT_DATE in normalizers:
         if _lenient_date_probes(expected) & _lenient_date_probes(actual):
             return True
+    if _TEXT_FUZZY in normalizers:
+        exp_toks = _WORD_TOKEN_RE.findall(expected.casefold())
+        act_toks = _WORD_TOKEN_RE.findall(actual.casefold())
+        if len(exp_toks) >= _TEXT_FUZZY_MIN_TOKENS and len(act_toks) >= _TEXT_FUZZY_MIN_TOKENS:
+            overlap = sum((Counter(exp_toks) & Counter(act_toks)).values())
+            if 2.0 * overlap / (len(exp_toks) + len(act_toks)) >= _TEXT_FUZZY_THRESHOLD:
+                return True
     return False
 
 
@@ -373,6 +386,13 @@ class _Counts:
     p_claims: int = 0  # predicted page claims on cells aligned to a page-bearing GT cell (page precision denom)
     expected_rows: int = 0
     predicted_rows: int = 0
+    matched_rows: int = 0  # paired gold rows that share >= 1 matching leaf value
+    arrays_total: int = 0  # object-array fields scored
+    arrays_row_count_exact: int = 0  # object-array fields with len(exp_rows) == len(act_rows)
+    v_omitted: int = 0  # gold non-null cell missed (pred null, missing key, or unmatched gold row)
+    v_wrong: int = 0  # aligned cell where both gold and pred are non-null and disagree
+    v_overfilled: int = 0  # aligned cell where gold is null (not N/A) and pred is non-null
+    v_extra: int = 0  # predicted cell with no gold counterpart (extra row or extra key)
     grounded_incomplete: bool = False  # a giant array skipped grounding -> emit no grounded metric
     value_incomplete: bool = False  # a giant flat array skipped the residual value matrix -> value is a lower bound
 
@@ -684,6 +704,7 @@ class Scorer:
         evidence_targets: Mapping[str, Sequence[_ValueEvidence]],
         graded_cells: list[GradedCell] | None = None,
         value_cells: MutableSequence[ValueCell] | None = None,
+        null_semantics: Mapping[str, str] | None = None,
     ) -> None:
         self._alt = alt_values
         self._cells = graded_cells
@@ -692,6 +713,7 @@ class Scorer:
         self._ev_pages = evidence_pages
         self._ev_targets = evidence_targets
         self._normalizers = normalizers
+        self._null_semantics = null_semantics or {}
         self._pred_boxes = pred_boxes
         self._pred_pages = pred_pages
         self._fuzzy = fuzzy
@@ -900,6 +922,13 @@ class Scorer:
                 boxed, paged = self._match_grounding(gt_path, pred_path, actual, field)
                 c.g_correct += int(boxed)
                 c.p_correct += int(paged)
+        elif canonical is None and actual is not None:
+            if self._null_semantics.get(gt_path) != "not_applicable":
+                c.v_overfilled += 1
+        elif canonical is not None and actual is None:
+            c.v_omitted += 1
+        else:
+            c.v_wrong += 1
         if self._cells is not None and ground:
             cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed)
             if cell is not None:
@@ -981,6 +1010,8 @@ class Scorer:
             self._value_cells.append(ValueCell(path if expected else None, None if expected else path, False))
         if expected:
             c.expected += 1
+            if value is not None:
+                c.v_omitted += 1
             if ground:
                 self._note_grounded_expected(path, c)
                 pages = self._ev_pages.get(path)
@@ -991,6 +1022,7 @@ class Scorer:
             # bboxes are ungradeable and do not enter the grounded precision
             # denominator (see _Counts.g_claims).
             c.predicted += 1
+            c.v_extra += 1
 
     def _count_unmatched_nested(
         self,
@@ -1042,6 +1074,8 @@ class Scorer:
         # ``_score_pair`` below (omit with no ``default`` is not a cell).
         c.expected_rows += len(exp_rows)
         c.predicted_rows += len(act_rows)
+        c.arrays_total += 1
+        c.arrays_row_count_exact += int(len(exp_rows) == len(act_rows))
         # A flat array whose full grounded matrix would be multi-GB: skip its
         # grounding-family scoring (bbox AND page). Leaving has_ev_page/
         # has_pred_page False routes the value score to the exact-row peel below
@@ -1215,6 +1249,7 @@ class Scorer:
             mj = match_for_exp.get(i)
             if mj is not None:
                 ad = act_rows[mj] if isinstance(act_rows[mj], Mapping) else {}
+                v_before = c.v_correct
                 for s in subfield_names:
                     child_schema = item_sch.get(s, {})
                     in_e, child_ev = lookup(ed, s, child_schema)
@@ -1230,6 +1265,8 @@ class Scorer:
                         c,
                         ground=score_ground,
                     )
+                if c.v_correct > v_before:
+                    c.matched_rows += 1
             else:
                 self._count_unmatched_nested(
                     f"{gt_field}[{i}]",
@@ -1375,6 +1412,8 @@ def build_rule_indexes(
             normalizers[path] = tuple(rule.normalizers)
         entries = iter_rule_evidence(rule)
         vals = [e.value for e in entries if e.value is not None]
+        if rule.accepted_values:
+            vals.extend(rule.accepted_values)
         if vals:
             alt.setdefault(path, []).extend(vals)
         for e in entries:
@@ -1569,6 +1608,7 @@ def compute_unified_evidence_metrics(
     bbox_iou_threshold: float = 0.5,
     graded_cells: list[GradedCell] | None = None,
     value_cells: MutableSequence[ValueCell] | None = None,
+    include_eb2_diagnostics: bool = False,
 ) -> list[MetricValue]:
     """Value + grounded precision/recall/F1 under keyless Hungarian alignment.
 
@@ -1613,6 +1653,7 @@ def compute_unified_evidence_metrics(
     resolved = resolve_refs(data_schema) if isinstance(data_schema, Mapping) else {}
     schema_props = schema_properties(resolved)
 
+    null_semantics = {r.field_path: r.null_semantics for r in field_rules if r.null_semantics is not None}
     c = Scorer(
         alt_values=alt,
         evidence_boxes=ev_boxes,
@@ -1625,15 +1666,24 @@ def compute_unified_evidence_metrics(
         graded_cells=graded_cells,
         value_cells=value_cells,
         evidence_targets=ev_targets,
+        null_semantics=null_semantics,
     ).score_root(expected, actual, schema_props)
     if c.expected == 0 and c.predicted == 0:
         return []
 
     vp, vr, vf1 = _prf(c.v_correct, c.predicted, c.expected)
+    zero_error = float(c.v_correct == c.expected and c.predicted == c.expected and not c.value_incomplete)
+    omission_rate = c.v_omitted / c.expected if c.expected else 0.0
+    hallucination_rate = (c.v_overfilled + c.v_extra) / c.predicted if c.predicted else 0.0
+    wrong_rate = c.v_wrong / c.expected if c.expected else 0.0
     meta = {
         "v_correct": c.v_correct,
         "expected_cells": c.expected,
         "predicted_cells": c.predicted,
+        "v_omitted": c.v_omitted,
+        "v_wrong": c.v_wrong,
+        "v_overfilled": c.v_overfilled,
+        "v_extra": c.v_extra,
         "g_correct": c.g_correct,
         "grounded_expected_cells": c.g_expected,
         "grounded_pred_claims": c.g_claims,
@@ -1642,6 +1692,9 @@ def compute_unified_evidence_metrics(
         "page_pred_claims": c.p_claims,
         "expected_rows": c.expected_rows,
         "predicted_rows": c.predicted_rows,
+        "matched_rows": c.matched_rows,
+        "arrays_total": c.arrays_total,
+        "arrays_row_count_exact": c.arrays_row_count_exact,
         "bbox_iou_threshold": bbox_iou_threshold,
         "grounded_incomplete": c.grounded_incomplete,
         "value_incomplete": c.value_incomplete,
@@ -1651,6 +1704,29 @@ def compute_unified_evidence_metrics(
         MetricValue(metric_name="extract_unified_value_recall", value=vr, metadata={**meta, "tp": c.v_correct}),
         MetricValue(metric_name="extract_unified_value_f1", value=vf1, metadata=meta),
     ]
+    if include_eb2_diagnostics:
+        metrics += [
+            MetricValue(metric_name="extract_unified_value_zero_error", value=zero_error, metadata=meta),
+            MetricValue(metric_name="extract_unified_value_omission_rate", value=omission_rate, metadata=meta),
+            MetricValue(metric_name="extract_unified_value_hallucination_rate", value=hallucination_rate, metadata=meta),
+            MetricValue(metric_name="extract_unified_value_wrong_rate", value=wrong_rate, metadata=meta),
+        ]
+        if c.expected_rows > 0:
+            metrics.append(
+                MetricValue(
+                    metric_name="extract_unified_value_array_row_recall",
+                    value=c.matched_rows / c.expected_rows,
+                    metadata=meta,
+                )
+            )
+        if c.arrays_total > 0:
+            metrics.append(
+                MetricValue(
+                    metric_name="extract_unified_value_array_count_exact",
+                    value=c.arrays_row_count_exact / c.arrays_total,
+                    metadata=meta,
+                )
+            )
     # Page grounding is the coarse counterpart of the bbox grounding below:
     # value + correct-page, no IoU. It is emitted under the SAME
     # bbox-bearing-only guard shape as grounded (``c.p_expected`` counts GT cells
