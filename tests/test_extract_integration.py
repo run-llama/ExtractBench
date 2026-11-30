@@ -210,7 +210,7 @@ def test_extract_evaluator_scores_filtered_verified_rules(tmp_path: Path) -> Non
     default_metrics = {m.metric_name: m for m in ExtractEvaluator().evaluate(result, case).metrics}
     verified_metrics = {m.metric_name: m for m in ExtractEvaluator().evaluate(result, verified_case).metrics}
 
-    assert default_metrics["extract_evidence_value_pass_rate"].metadata["total"] == 1
+    assert default_metrics["extract_evidence_value_pass_rate"].metadata["total"] == 2
     assert verified_metrics["extract_evidence_value_pass_rate"].metadata["total"] == 1
     default_score = default_metrics["extract_evidence_value_pass_rate"].value
     verified_score = verified_metrics["extract_evidence_value_pass_rate"].value

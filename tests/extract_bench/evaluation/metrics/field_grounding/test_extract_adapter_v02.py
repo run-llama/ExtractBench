@@ -133,34 +133,35 @@ class TestOrOverEvidence:
 
 
 class TestPageGroundedMetric:
-    def test_passes_when_page_matches_no_bbox(self):
-        rule = ExtractFieldTestRule(
-            field_path="ndc[0]",
-            expected_value="37000-439",
-            evidence=[FieldEvidence(page=4, value="37000-439")],
-        )
-        citations = [FieldCitation(field_path="ndc[0]", page=4, bbox=None, source="extend")]
+    def test_unboxed_null_and_page_only_fields_do_not_inflate_grounding(self) -> None:
+        rules = [
+            ExtractFieldTestRule(field_path="empty", evidence=[FieldEvidence(value=None)]),
+            ExtractFieldTestRule(field_path="page_only", evidence=[FieldEvidence(page=1, value="ok")]),
+            ExtractFieldTestRule(
+                field_path="boxed",
+                evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="ok")],
+                verified=False,
+                evidence_required=False,
+            ),
+        ]
         metrics = _named(
             compute_extract_field_grounding_metrics(
-                extracted_data={"ndc": ["37000-439"]},
-                field_rules=[rule],
-                field_citations=citations,
+                extracted_data={"empty": None, "page_only": "ok", "boxed": "ok"},
+                field_rules=rules,
+                field_citations=[],
             )
         )
-        assert metrics["extract_evidence_page_pass_rate"].value == 1.0
-        # The GT evidence carries no bbox, so bbox grounding is undefined here:
-        # the bbox_* metrics are omitted (excluded from the dataset average)
-        # rather than emitted as 0.0. Page grounding above is unaffected.
-        assert "extract_evidence_bbox_coverage" not in metrics
-        assert "extract_evidence_bbox_covered_pass_rate" not in metrics
-        assert "extract_evidence_bbox_IOU_pass_rate" not in metrics
-        assert "extract_evidence_bbox_IOU_alignment" not in metrics
+        assert metrics["extract_evidence_value_pass_rate"].value == 1.0
+        assert metrics["extract_evidence_value_pass_rate"].metadata["total"] == 3
+        assert metrics["extract_evidence_page_pass_rate"].value == 0.0
+        assert metrics["extract_evidence_page_pass_rate"].metadata["fp"] == 1
+        assert metrics["extract_evidence_bbox_coverage"].metadata["bbox_gt_total"] == 1
 
     def test_fails_when_page_wrong(self):
         rule = ExtractFieldTestRule(
             field_path="foo",
             expected_value="bar",
-            evidence=[FieldEvidence(page=1, value="bar")],
+            evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="bar")],
         )
         citations = [FieldCitation(field_path="foo", page=99, bbox=None, source="x")]
         metrics = _named(
@@ -178,7 +179,7 @@ class TestCoarseParentPrefixWalk:
         rule = ExtractFieldTestRule(
             field_path="warnings[0].text",
             expected_value="Do not use",
-            evidence=[FieldEvidence(page=2, value="Do not use")],
+            evidence=[FieldEvidence(page=2, bbox=[0.1, 0.1, 0.2, 0.2], value="Do not use")],
         )
         citations = [
             FieldCitation(field_path="warnings", page=2, bbox=[0.1, 0.1, 0.5, 0.5], source="reducto"),
@@ -191,13 +192,14 @@ class TestCoarseParentPrefixWalk:
             )
         )
         assert metrics["extract_evidence_page_pass_rate"].value == 1.0
-        # GT evidence carries no bbox -> bbox metrics are omitted, not 0.0.
-        assert "extract_evidence_bbox_coverage" not in metrics
+        assert metrics["extract_evidence_bbox_coverage"].value == 0.0
 
 
 class TestCoverage:
     def test_zero_when_no_citations(self):
-        rule = ExtractFieldTestRule(field_path="foo", evidence=[FieldEvidence(page=1, value="bar")])
+        rule = ExtractFieldTestRule(
+            field_path="foo", evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="bar")]
+        )
         metrics = _named(
             compute_extract_field_grounding_metrics(
                 extracted_data={"foo": "bar"},
@@ -207,8 +209,7 @@ class TestCoverage:
         )
         # No citations -> nothing is page-qualified, so value+page cannot pass.
         assert metrics["extract_evidence_page_pass_rate"].value == 0.0
-        # GT evidence carries no bbox -> bbox_coverage is undefined and omitted.
-        assert "extract_evidence_bbox_coverage" not in metrics
+        assert metrics["extract_evidence_bbox_coverage"].value == 0.0
 
     def test_one_when_all_rules_have_citations(self):
         rule = ExtractFieldTestRule(
@@ -266,7 +267,7 @@ class TestEvidenceValueSemantics:
         rule = ExtractFieldTestRule(
             field_path="foo",
             expected_value="bar",
-            evidence=[FieldEvidence(page=1, value="bar")],
+            evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="bar")],
             tags=["stray"],
         )
         metrics = _named(
@@ -278,7 +279,7 @@ class TestEvidenceValueSemantics:
         )
         assert "extract_evidence_value_pass_rate" not in metrics
 
-    def test_evidence_not_required_excluded(self):
+    def test_optional_evidence_still_grades_value(self) -> None:
         rule = ExtractFieldTestRule(
             field_path="paper_type",
             evidence=[],
@@ -292,7 +293,7 @@ class TestEvidenceValueSemantics:
                 field_citations=[],
             )
         )
-        assert "extract_evidence_value_pass_rate" not in metrics
+        assert metrics["extract_evidence_value_pass_rate"].value == 0.0
 
     def test_empty_required_evidence_null_passes_value_only(self):
         rule = ExtractFieldTestRule(field_path="unused", evidence=[], evidence_required=True)
@@ -386,7 +387,7 @@ class TestCoarseParentNearestOnly:
         rule = ExtractFieldTestRule(
             field_path="warnings[0].text",
             expected_value="Do not use",
-            evidence=[FieldEvidence(page=2, value="Do not use")],
+            evidence=[FieldEvidence(page=2, bbox=[0.1, 0.1, 0.2, 0.2], value="Do not use")],
         )
         # Both citations are coarse parents; the nearer is warnings[0].
         # Both reside on page 2 so M2a passes either way; the test asserts
@@ -402,7 +403,7 @@ class TestCoarseParentNearestOnly:
                 field_citations=citations,
             )
         )
-        rule_results = metrics["extract_evidence_page_pass_rate"].metadata["rule_results"]
+        rule_results = metrics["extract_evidence_value_pass_rate"].metadata["rule_results"]
         assert len(rule_results) == 1
         # Nearest parent has 1 cite, root has 1 cite. With nearest-only walk
         # we expect exactly 1 coarse cite, not 2.
@@ -511,7 +512,7 @@ class TestStructuralRules:
             )
         )
         assert metrics["extract_evidence_value_pass_rate"].value == 1.0
-        assert metrics["extract_evidence_page_pass_rate"].value == 1.0
+        assert "extract_evidence_page_pass_rate" not in metrics
 
     def test_array_of_objects_match_by_text(self):
         rule = ExtractFieldTestRule(
@@ -582,7 +583,7 @@ class TestDescendantCitationPairing:
                 field_citations=leaf_citations,
             )
         )
-        rule_results = metrics["extract_evidence_page_pass_rate"].metadata["rule_results"]
+        rule_results = metrics["extract_evidence_value_pass_rate"].metadata["rule_results"]
         assert len(rule_results) == 1
         # Both leaf citations are descendants of the array rule's pattern.
         assert rule_results[0]["descendant_citation_count"] == 2
@@ -620,40 +621,24 @@ class TestDescendantCitationPairing:
                 field_citations=citations,
             )
         )
-        rule_results = metrics["extract_evidence_page_pass_rate"].metadata["rule_results"]
+        rule_results = metrics["extract_evidence_value_pass_rate"].metadata["rule_results"]
         assert rule_results[0]["exact_citation_count"] == 1
         assert rule_results[0]["descendant_citation_count"] == 1
         assert rule_results[0]["page_pass"] is True
 
 
-class TestVacuousNullPagePass:
-    """Rules whose evidence asserts only null values (or have empty
-    evidence) make no positive page claim; ``value_pass=True`` should
-    imply ``page_pass=True`` without requiring any citation."""
-
-    def test_all_null_evidence_passes_page_when_value_passes(self):
-        """Gold has one evidence entry with ``value=None`` (e.g. an
-        optional field the filer left blank). Pipeline correctly returns
-        null. No citation is emitted. ``page_pass`` should be True."""
-        rule = ExtractFieldTestRule(
-            field_path="amendment_type",
-            evidence=[FieldEvidence(page=1, bbox=None, value=None, coarse=True)],
-        )
+class TestUnboxedGrounding:
+    def test_null_only_reference_emits_only_value_metric(self) -> None:
+        rule = ExtractFieldTestRule(field_path="empty", evidence=[FieldEvidence(value=None)])
         metrics = _named(
             compute_extract_field_grounding_metrics(
-                extracted_data={"amendment_type": None},
+                extracted_data={"empty": None},
                 field_rules=[rule],
-                field_citations=[],  # No citation for null fields.
+                field_citations=[],
             )
         )
-        rule_results = metrics["extract_evidence_page_pass_rate"].metadata["rule_results"]
-        assert len(rule_results) == 1
-        assert rule_results[0]["value_pass"] is True
-        # Without the vacuous-pass fix, this would be False because
-        # ``page_qual`` is False (no citation) and the rule has no
-        # value-bearing evidence to verify a page against.
-        assert rule_results[0]["page_pass"] is True
-        assert metrics["extract_evidence_page_pass_rate"].value == 1.0
+        assert set(metrics) == {"extract_evidence_value_pass_rate"}
+        assert metrics["extract_evidence_value_pass_rate"].value == 1.0
 
 
 class TestMixedEvidenceNullFiltering:
@@ -684,7 +669,7 @@ class TestMixedEvidenceNullFiltering:
                 field_citations=citations,
             )
         )
-        rule_results = metrics["extract_evidence_page_pass_rate"].metadata["rule_results"]
+        rule_results = metrics["extract_evidence_value_pass_rate"].metadata["rule_results"]
         assert rule_results[0]["value_pass"] is True
         assert rule_results[0]["page_pass"] is True
         assert metrics["extract_evidence_page_pass_rate"].value == 1.0
@@ -710,7 +695,7 @@ class TestMixedEvidenceNullFiltering:
                 field_citations=citations,
             )
         )
-        rule_results = metrics["extract_evidence_page_pass_rate"].metadata["rule_results"]
+        rule_results = metrics["extract_evidence_value_pass_rate"].metadata["rule_results"]
         assert rule_results[0]["value_pass"] is True
         # page 1 is where the null entry lives; page 3 is the value-bearing
         # entry. Pipeline missed page 3, so page_pass=False.

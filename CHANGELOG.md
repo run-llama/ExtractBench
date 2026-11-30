@@ -8,6 +8,8 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
+- Auxiliary evidence value metrics grade all applicable fields; page and bbox metrics grade only references with boxes. Verification and evidence-required flags no longer filter these metrics. Failed-document denominators follow the same cohorts. Rescore cached predictions when comparing these auxiliary metrics across versions.
+
 - Value, page, and grounding metrics accept equivalent leading minus glyphs in numeric strings. Rescore cached predictions with the same scorer version when comparing results across this change.
 
 - Removed support for the legacy `repeated_structure` schema and dataset metadata, along with `_eval_row_identity` and the provider promotion toggle. Declare arrays under JSON Schema `properties` and use `_identity_hints` for array-record matching hints.
