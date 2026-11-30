@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from extract_bench.evaluation.runner import EvaluationRunner
 from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
 from extract_bench.test_cases.schema import ExtractTestCase
@@ -385,15 +387,13 @@ class TestAggregationIncludesFailures:
 
 
 def _extract_test_case_with_rules(test_id: str, n_eligible: int, group: str = "g") -> ExtractTestCase:
-    """Build an ExtractTestCase whose ``get_extract_field_rules()`` returns
-    ``n_eligible`` rules all matching the failure-denominator filter
-    (``evidence_required and verified and not _has_stray_tag``)."""
+    """Build a case with boxed rules eligible for value and grounding penalties."""
     from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
 
     rules = [
         ExtractFieldTestRule(
             field_path=f"f{i}",
-            evidence=[FieldEvidence(page=1, value="v")],
+            evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="v")],
             evidence_required=True,
             verified=True,
         )
@@ -564,3 +564,50 @@ class TestPooledMicroAggregationIntegration:
         assert agg["avg_extract_evidence_value_pass_rate"] == 0.375
         # micro: tp=3, fp=1+6, fn=0 -> 3/10 = 0.30
         assert agg["micro_extract_evidence_value_pass_rate"] == 0.3
+
+
+@pytest.mark.parametrize("boxed", [False, True])
+def test_failure_grounding_uses_only_boxed_reference_cohort(tmp_path: Path, boxed: bool) -> None:
+    from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
+
+    rules = [ExtractFieldTestRule(field_path="empty", evidence=[FieldEvidence(value=None)])]
+    if boxed:
+        rules.append(
+            ExtractFieldTestRule(
+                field_path="boxed",
+                evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="v")],
+                verified=False,
+                evidence_required=False,
+            )
+        )
+    failed = _extract_test_case_with_rules("g/doc-b", 0).model_copy(update={"test_rules": rules})
+    successful = EvaluationResult(
+        test_id="g/doc-a",
+        example_id="doc-a",
+        pipeline_name="p",
+        product_type="extract",
+        success=True,
+        metrics=[
+            MetricValue(metric_name=name, value=1.0)
+            for name in (
+                "extract_evidence_value_pass_rate",
+                "extract_evidence_page_pass_rate",
+                "extract_evidence_bbox_coverage",
+            )
+        ],
+    )
+    result = _runner_with_output(tmp_path)._synthesize_failure_results(
+        failure_entries=[{"example_id": "doc-b", "error": "failed"}],
+        evaluated_result_keys={("p", "g/doc-a")},
+        test_cases_dict={"g/doc-b": failed},
+        successful_results=[successful],
+        pipeline_name="p",
+        product_type="extract",
+    )[0]
+    metrics = {metric.metric_name: metric for metric in result.metrics}
+    assert metrics["extract_evidence_value_pass_rate"].metadata["fp"] == len(rules)
+    if boxed:
+        assert metrics["extract_evidence_page_pass_rate"].metadata["fp"] == 1
+        assert metrics["extract_evidence_bbox_coverage"].metadata["fp"] == 1
+    else:
+        assert set(metrics) == {"extract_evidence_value_pass_rate"}

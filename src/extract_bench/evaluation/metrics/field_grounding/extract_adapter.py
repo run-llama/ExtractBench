@@ -7,11 +7,13 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from extract_bench.evaluation.metrics.field_grounding.core import (
+from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     BBox,
-    ValueComparison,
-    compute_standard_iou_metrics,
+    build_rule_indexes,
+    index_citations,
+    iou_xywh,
 )
+from extract_bench.evaluation.metrics.field_grounding.core import ValueComparison
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
     compare_evidence_value,
     parse_match_by_keys,
@@ -64,7 +66,6 @@ class _V02FamilyCitations:
     a 37k-rule document).
     """
 
-    group: str
     page_qual: bool
     cit_pages: frozenset[int]
     bbox_cit_pages: frozenset[int]
@@ -104,8 +105,6 @@ def _build_v02_family_citations(
         if len(pattern) > len(rule_pattern) and pattern[: len(rule_pattern)] == rule_pattern:
             descendant_cits.extend(cits)
 
-    group = ".".join("[]" if token is None else token for token in rule_pattern)
-
     cit_pages: set[int | None] = set()
     for cits in (exact_cits, coarse_cits, descendant_cits):
         cit_pages.update(_as_int(getattr(cit, "page", None)) for cit in cits)
@@ -121,14 +120,12 @@ def _build_v02_family_citations(
                 bbox_cit_pages.add(page)
 
     pred_boxes_by_page: dict[int, list[BBox]] = defaultdict(list)
-    for citation in exact_cits:
-        page = _as_int(getattr(citation, "page", None))
-        bbox = _as_xywh(getattr(citation, "bbox", None))
-        if page is not None and bbox is not None:
-            pred_boxes_by_page[page].append(BBox(page=page, bbox=bbox, group=group))
+    boxes, _ = index_citations(exact_cits)
+    for entries in boxes.values():
+        for page, box in entries:
+            pred_boxes_by_page[page].append(box)
 
     return _V02FamilyCitations(
-        group=group,
         page_qual=bool(exact_cits or coarse_cits or descendant_cits),
         cit_pages=frozenset(page for page in cit_pages if page is not None),
         bbox_cit_pages=frozenset(bbox_cit_pages),
@@ -146,26 +143,17 @@ def _compute_v02_evidence_metrics(
     *,
     skip_field_paths: Iterable[str] = (),
 ) -> list[MetricValue]:
-    """v0.2 evidence-list value and page-grounded metrics.
+    """Grade all applicable evidence-list values and only boxed reference grounding.
 
-    Pass/fail does not depend on bbox IoU. For bbox-bearing evidence entries we
-    still compute alignment diagnostics so dashboards can analyze localization
-    quality separately from value/page correctness.
-
-    Rules with ``evidence_required=False`` are excluded from denominators. If a
-    rule has ``evidence=[]`` while evidence is required, emitting no value (or
-    null) passes value-only grading; emitting any concrete value fails because
-    there is no accepted evidence value to match.
+    Review flags do not determine eligibility. Empty evidence accepts a missing
+    or null prediction for value grading but supplies no grounding target.
     """
     skip_set = set(skip_field_paths)
-    eligible = [
-        rule
-        for rule in field_rules
-        if rule.evidence_required and not _has_stray_tag(rule) and rule.field_path not in skip_set and rule.verified
-    ]
+    eligible = [rule for rule in field_rules if not _has_stray_tag(rule) and rule.field_path not in skip_set]
     if not eligible:
         return []
 
+    _, reference_boxes, _, _ = build_rule_indexes(eligible)
     citations_by_pattern: dict[tuple[str | None, ...], list[Any]] = defaultdict(list)
     for citation in field_citations:
         cit_field_path = getattr(citation, "field_path", None)
@@ -224,13 +212,12 @@ def _compute_v02_evidence_metrics(
         # If no evidence carries a page, we cannot validate; leaf is uncovered.
         ev_pages = {ev.page for ev in evidence_entries if ev.page is not None}
         # A leaf is grounding-gradeable only when its GT evidence carries a bbox.
-        gt_has_bbox = any(
-            ev.page is not None and ev.bbox is not None and _as_xywh(ev.bbox) is not None for ev in evidence_entries
-        )
+        boxes = reference_boxes.get(rule.field_path, [])
+        gt_has_bbox = len(boxes) > 0
         if gt_has_bbox:
             bbox_gt_total += 1
         bbox_qual = bool(ev_pages) and not ev_pages.isdisjoint(family.bbox_cit_pages)
-        page_qualified += int(page_qual)
+        page_qualified += int(gt_has_bbox and page_qual)
         if gt_has_bbox:
             bbox_qualified += int(bbox_qual)
 
@@ -243,39 +230,29 @@ def _compute_v02_evidence_metrics(
         value_pass_for_rule = bool(best_value_comparison and best_value_comparison.passed) or empty_evidence_null_pass
         value_pass += int(value_pass_for_rule)
 
-        # Page-pass logic. The metric "is the value at the right page" is
-        # vacuously true when there's no positive page claim to verify.
-        # No positive page claim means ``evidence_with_value`` is empty —
-        # which covers two cases:
-        #   1. Evidence list is itself empty (no entries at all).
-        #   2. Evidence list is non-empty but every entry has ``value=None``
-        #      (the gold asserts "no value here", and a null assertion
-        #      doesn't bind to a page).
-        # In both cases, when ``value_pass`` succeeds, page_pass passes
-        # vacuously. The positive-evidence path only runs when at least one
-        # entry has a non-null value; mixed evidence lists score against
-        # the value-bearing entries only.
-        evidence_with_value = [ev for ev in evidence_entries if ev.value is not None]
-        page_pass_for_rule = False
-        if value_pass_for_rule and not evidence_with_value:
-            # Vacuous: no positive page claim. Pass on any value_pass.
-            page_pass_for_rule = True
-        elif page_qual and value_pass_for_rule and evidence_with_value:
-            page_pass_for_rule = any(ev.page in family.cit_pages for ev in evidence_with_value)
+        # Page and box diagnostics share the reference-box cohort. Null-only
+        # and page-only annotations still participate in value grading.
+        value_pages = {ev.page for ev in evidence_entries if ev.value is not None}
+        page_pass_for_rule = gt_has_bbox and value_pass_for_rule and not value_pages.isdisjoint(family.cit_pages)
 
         if page_pass_for_rule:
             page_pass += 1
             if page_qual:
                 page_pass_covered += 1
 
-        bbox_iou = _best_v02_bbox_iou(evidence_entries, family.pred_boxes_by_page, family.group)
+        bbox_iou = None
+        if gt_has_bbox and len(family.pred_boxes_by_page) > 0:
+            bbox_iou = max(
+                (iou_xywh(box, pred) for page, box in boxes for pred in family.pred_boxes_by_page.get(page, ())),
+                default=0.0,
+            )
         if bbox_iou is not None:
             bbox_iou_sum += bbox_iou
             bbox_iou_count += 1
 
         # Value-gated bbox metrics. A bbox is only meaningful when the value is
         # also right; a wrong value with a perfectly placed bbox is still a
-        # wrong extraction. Both metrics use ``total`` as denominator so wrong
+        # wrong extraction. Both metrics use the boxed-reference denominator so wrong
         # values, missing bboxes, and wrong-page bboxes all contribute 0.
         bbox_covered_pass_for_rule = bool(value_pass_for_rule and bbox_qual)
         bbox_iou_pass_for_rule = float(bbox_iou) if (value_pass_for_rule and bbox_iou is not None) else 0.0
@@ -308,7 +285,6 @@ def _compute_v02_evidence_metrics(
     total = len(eligible)
     base_meta: dict[str, Any] = {
         "total": total,
-        "verified_only": True,
         "rule_results": rule_results,
         "skipped_field_paths": sorted(skip_set),
         "match_by_row_alignment": {family: len(family_map) for family, family_map in row_alignments.items()},
@@ -325,20 +301,25 @@ def _compute_v02_evidence_metrics(
                 "tp": value_pass,
                 "fp": total - value_pass,
                 "fn": 0,
-                "denominator": "graded_verified_v02_rules",
+                "denominator": "applicable_evidence_rules",
             },
         )
     )
+    if bbox_gt_total == 0:
+        return metrics
+    base_meta["total"] = bbox_gt_total
+
     metrics.append(
         MetricValue(
             metric_name="extract_evidence_page_pass_rate",
-            value=page_pass / total if total > 0 else 0.0,
+            value=page_pass / bbox_gt_total,
             metadata={
                 **base_meta,
                 "tp": page_pass,
-                "fp": total - page_pass,
+                "fp": bbox_gt_total - page_pass,
                 "fn": 0,
-                "denominator": "all_verified_rules",
+                "denominator": "gt_bbox_bearing_rules",
+                "total": bbox_gt_total,
             },
         )
     )
@@ -356,80 +337,75 @@ def _compute_v02_evidence_metrics(
             },
         )
     )
-    # bbox_* metrics are grounding metrics: they are defined only over leaves
-    # whose GT evidence carries a bounding box (``bbox_gt_total``). A document
-    # with no bbox-bearing GT emits none of them, so it is excluded from their
-    # averages instead of being scored 0 and dragging the dataset number down.
-    # A leaf whose GT *does* carry a bbox but whose prediction emits none still
-    # counts as a 0 within these denominators -- a real grounding miss.
-    if bbox_gt_total > 0:
-        metrics.append(
-            MetricValue(
-                metric_name="extract_evidence_bbox_IOU_alignment",
-                value=bbox_iou_sum / bbox_iou_count if bbox_iou_count > 0 else 0.0,
-                metadata={
-                    **base_meta,
-                    "tp": 0,
-                    "fp": 0,
-                    "fn": 0,
-                    "diagnostic": True,
-                    "bbox_iou_count": bbox_iou_count,
-                    "bbox_gt_total": bbox_gt_total,
-                    "definition": "diagnostic_mean_best_iou_for_bbox_bearing_evidence",
-                },
-            )
+    # Box diagnostics use the same cohort as page grading. Missing predicted
+    # citations contribute zero for boxed references.
+    metrics.append(
+        MetricValue(
+            metric_name="extract_evidence_bbox_IOU_alignment",
+            value=bbox_iou_sum / bbox_iou_count if bbox_iou_count > 0 else 0.0,
+            metadata={
+                **base_meta,
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "diagnostic": True,
+                "bbox_iou_count": bbox_iou_count,
+                "bbox_gt_total": bbox_gt_total,
+                "definition": "diagnostic_mean_best_iou_for_bbox_bearing_evidence",
+            },
         )
-        metrics.append(
-            MetricValue(
-                metric_name="extract_evidence_bbox_coverage",
-                value=bbox_qualified / bbox_gt_total,
-                metadata={
-                    **base_meta,
-                    "tp": bbox_qualified,
-                    "fp": bbox_gt_total - bbox_qualified,
-                    "fn": 0,
-                    "denominator": "gt_bbox_bearing_rules",
-                    "bbox_gt_total": bbox_gt_total,
-                    "definition": "per_leaf_binary_any_matching_citation_with_bbox",
-                },
-            )
+    )
+    metrics.append(
+        MetricValue(
+            metric_name="extract_evidence_bbox_coverage",
+            value=bbox_qualified / bbox_gt_total,
+            metadata={
+                **base_meta,
+                "tp": bbox_qualified,
+                "fp": bbox_gt_total - bbox_qualified,
+                "fn": 0,
+                "denominator": "gt_bbox_bearing_rules",
+                "bbox_gt_total": bbox_gt_total,
+                "definition": "per_leaf_binary_any_matching_citation_with_bbox",
+            },
         )
-        # Value-gated bbox metrics. ``bbox_covered_pass_rate`` is the binary joint
-        # of value-pass AND bbox-coverage (the bbox is on a page that matches some
-        # evidence page). ``bbox_iou_pass_rate`` is the IoU score when value passes
-        # else 0, averaged over the bbox-bearing leaves. Both penalize wrong
-        # values, missing bboxes, and wrong-page bboxes.
-        metrics.append(
-            MetricValue(
-                metric_name="extract_evidence_bbox_covered_pass_rate",
-                value=bbox_covered_pass / bbox_gt_total,
-                metadata={
-                    **base_meta,
-                    "tp": bbox_covered_pass,
-                    "fp": bbox_gt_total - bbox_covered_pass,
-                    "fn": 0,
-                    "denominator": "gt_bbox_bearing_rules",
-                    "bbox_gt_total": bbox_gt_total,
-                    "definition": "per_leaf_binary_value_pass_and_bbox_qualified",
-                },
-            )
+    )
+    # Value-gated bbox metrics. ``bbox_covered_pass_rate`` is the binary joint
+    # of value-pass AND bbox-coverage (the bbox is on a page that matches some
+    # evidence page). ``bbox_iou_pass_rate`` is the IoU score when value passes
+    # else 0, averaged over the bbox-bearing leaves. Both penalize wrong
+    # values, missing bboxes, and wrong-page bboxes.
+    metrics.append(
+        MetricValue(
+            metric_name="extract_evidence_bbox_covered_pass_rate",
+            value=bbox_covered_pass / bbox_gt_total,
+            metadata={
+                **base_meta,
+                "tp": bbox_covered_pass,
+                "fp": bbox_gt_total - bbox_covered_pass,
+                "fn": 0,
+                "denominator": "gt_bbox_bearing_rules",
+                "bbox_gt_total": bbox_gt_total,
+                "definition": "per_leaf_binary_value_pass_and_bbox_qualified",
+            },
         )
-        metrics.append(
-            MetricValue(
-                metric_name="extract_evidence_bbox_IOU_pass_rate",
-                value=bbox_iou_pass_sum / bbox_gt_total,
-                metadata={
-                    **base_meta,
-                    "tp": 0,
-                    "fp": 0,
-                    "fn": 0,
-                    "denominator": "gt_bbox_bearing_rules",
-                    "bbox_gt_total": bbox_gt_total,
-                    "bbox_iou_pass_sum": bbox_iou_pass_sum,
-                    "definition": "per_leaf_iou_when_value_pass_else_zero",
-                },
-            )
+    )
+    metrics.append(
+        MetricValue(
+            metric_name="extract_evidence_bbox_IOU_pass_rate",
+            value=bbox_iou_pass_sum / bbox_gt_total,
+            metadata={
+                **base_meta,
+                "tp": 0,
+                "fp": 0,
+                "fn": 0,
+                "denominator": "gt_bbox_bearing_rules",
+                "bbox_gt_total": bbox_gt_total,
+                "bbox_iou_pass_sum": bbox_iou_pass_sum,
+                "definition": "per_leaf_iou_when_value_pass_else_zero",
+            },
         )
+    )
     return metrics
 
 
@@ -446,20 +422,17 @@ def _has_stray_tag(rule: ExtractFieldTestRule) -> bool:
     return "stray" in tags or "no_value" in tags or any(tag.endswith(":stray") for tag in tags)
 
 
-def compute_failure_field_denominator(field_rules: Iterable[ExtractFieldTestRule]) -> int:
-    """Count rules eligible under the v0.2 evidence-metric filter, matching
-    ``_compute_v02_evidence_metrics``.
-
-    Exposed for the evaluation runner: when inference fails entirely on a
-    doc, the runner synthesises a zero-scored EvaluationResult so the doc
-    still counts in macro averages. But the synthesised metrics have no
-    ``tp/fp/fn`` metadata, so the *micro* aggregator silently drops them
-    (0/0 contribution) and pipelines that crash on a subset of docs end up
-    ranked higher than they deserve. The runner uses this denominator to
-    project the failure as ``tp=0, fp=N, fn=0`` for pooled pass-rate
-    metrics, making the doc count in micro too.
-    """
-    return sum(1 for rule in field_rules if rule.evidence_required and rule.verified and not _has_stray_tag(rule))
+def compute_failure_field_denominator(
+    field_rules: Iterable[ExtractFieldTestRule],
+    *,
+    boxed_only: bool = False,
+) -> int:
+    """Count the value or grounding cohort used for failed-document penalties."""
+    eligible = [rule for rule in field_rules if rule.evidence is not None and not _has_stray_tag(rule)]
+    if not boxed_only:
+        return len(eligible)
+    _, boxes, _, _ = build_rule_indexes(eligible)
+    return len(boxes)
 
 
 def _field_pattern(field_path: str) -> tuple[str | None, ...] | None:
@@ -719,47 +692,6 @@ def _best_comparison(comparisons: Iterable[ValueComparison]) -> ValueComparison 
         ):
             best = comparison
     return best
-
-
-def _best_v02_bbox_iou(
-    evidence_entries: list[Any],
-    pred_boxes_by_page: dict[int, list[BBox]],
-    group: str,
-) -> float | None:
-    if not pred_boxes_by_page:
-        return None
-    best: float | None = None
-    for ev in evidence_entries:
-        if getattr(ev, "page", None) is None or getattr(ev, "bbox", None) is None:
-            continue
-        normalized = _as_xywh(ev.bbox)
-        if normalized is None:
-            continue
-        # Predictions on other pages always score IoU 0.0 (the metric scopes
-        # rectangles by page), so only same-page candidates need the full
-        # computation and 0.0 is the floor once any (evidence, prediction)
-        # pair exists.
-        if best is None:
-            best = 0.0
-        gt = [BBox(page=ev.page, bbox=normalized, group=group)]
-        for pred in pred_boxes_by_page.get(ev.page, ()):
-            summary = compute_standard_iou_metrics(gt, [pred])
-            if summary.iou > best:
-                best = summary.iou
-    return best
-
-
-def _as_xywh(value: Any) -> tuple[float, float, float, float] | None:
-    if value is None or len(value) != 4:
-        return None
-    x, y, w, h = value
-    x_f = float(x)
-    y_f = float(y)
-    w_f = float(w)
-    h_f = float(h)
-    if w_f <= 0.0 or h_f <= 0.0:
-        return None
-    return (x_f, y_f, w_f, h_f)
 
 
 def _as_int(value: Any) -> int | None:

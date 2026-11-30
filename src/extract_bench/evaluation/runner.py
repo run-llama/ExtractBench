@@ -123,24 +123,11 @@ _NON_SCORE_METRICS = frozenset(
     }
 )
 
-# Extract metric names whose successful-path metadata carries pooled
-# ``tp/fp/fn`` counts with the per-doc eligible rule count as denominator
-# (see ``_compute_v02_evidence_metrics`` in
-# ``metrics/field_grounding/extract_adapter.py``: every one of these emits
-# ``tp + fp + fn == total = len(eligible)``). When a doc fails inference we
-# project the failure as ``tp=0, fp=N, fn=0`` for these so the doc counts
-# in pooled (micro) aggregations as ``0/N`` instead of being silently
-# dropped as ``0/0``.
-#
-# Excluded on purpose:
-#  - ``extract_evidence_page_covered_pass_rate`` — denominator is
-#    ``page_qualified``, not the full rule count; mixing ``fp=N`` (=total)
-#    into the pooled denominator would over-penalize via the wrong base.
-#  - ``extract_evidence_bbox_IOU_alignment`` /
-#    ``extract_evidence_bbox_IOU_pass_rate`` — diagnostic metrics that emit
-#    ``tp=fp=fn=0`` on the success path; injecting ``fp=N`` on failure
-#    would surface a brand-new ``micro_*`` aggregate that doesn't exist
-#    today and isn't well-defined as a 0/N pool.
+# Failed documents contribute 0/N to pooled pass rates using each metric's
+# reference cohort. Citation-conditioned and IoU diagnostics do not have a
+# reference-only tp/fp/fn denominator and retain their existing zero metadata.
+_EXTRACT_GROUNDING_PREFIXES = ("extract_evidence_page_", "extract_evidence_bbox_")
+
 _EXTRACT_FAILURE_POOLED_METRICS: frozenset[str] = frozenset(
     {
         "extract_evidence_value_pass_rate",
@@ -1741,6 +1728,12 @@ class EvaluationRunner:
                 failure_metadata = {"inference_failed": True, "error_type": entry.get("error_type")}
                 rendered_error = f"Inference failed: {error_msg}"
             pooled_denom = self._failure_pooled_denominator(test_case)
+            grounding_denom = self._failure_pooled_denominator(test_case, boxed_only=True)
+            if isinstance(test_case, ExtractTestCase) and grounding_denom == 0:
+                metric_names = {name for name in metric_names if not name.startswith(_EXTRACT_GROUNDING_PREFIXES)}
+                diagnostic_metric_names = {
+                    name for name in diagnostic_metric_names if not name.startswith(_EXTRACT_GROUNDING_PREFIXES)
+                }
             synthesized.append(
                 EvaluationResult(
                     test_id=test_case.test_id,
@@ -1752,7 +1745,11 @@ class EvaluationRunner:
                         MetricValue(
                             metric_name=name,
                             value=0.0,
-                            metadata=_build_failure_metric_metadata(name, failure_metadata, pooled_denom),
+                            metadata=_build_failure_metric_metadata(
+                                name,
+                                failure_metadata,
+                                grounding_denom if name.startswith(_EXTRACT_GROUNDING_PREFIXES) else pooled_denom,
+                            ),
                         )
                         for name in sorted(metric_names)
                     ],
@@ -1760,7 +1757,11 @@ class EvaluationRunner:
                         MetricValue(
                             metric_name=name,
                             value=0.0,
-                            metadata=_build_failure_metric_metadata(name, failure_metadata, pooled_denom),
+                            metadata=_build_failure_metric_metadata(
+                                name,
+                                failure_metadata,
+                                grounding_denom if name.startswith(_EXTRACT_GROUNDING_PREFIXES) else pooled_denom,
+                            ),
                         )
                         for name in sorted(diagnostic_metric_names)
                     ],
@@ -1783,7 +1784,7 @@ class EvaluationRunner:
             )
         return synthesized
 
-    def _failure_pooled_denominator(self, test_case: TestCase) -> int:
+    def _failure_pooled_denominator(self, test_case: TestCase, *, boxed_only: bool = False) -> int:
         """Return the per-rule denominator used to project an inference-failed
         result as ``0/N`` in pooled (micro) aggregations.
 
@@ -1792,7 +1793,7 @@ class EvaluationRunner:
         behaviour) but not to micro.
         """
         if isinstance(test_case, ExtractTestCase):
-            return compute_failure_field_denominator(test_case.get_extract_field_rules())
+            return compute_failure_field_denominator(test_case.get_extract_field_rules(), boxed_only=boxed_only)
         return 0
 
     def _synthesize_missing_attempts(

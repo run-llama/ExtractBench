@@ -11,6 +11,8 @@ Two layers:
 
 from __future__ import annotations
 
+import pytest
+
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
     compare_evidence_array,
     parse_match_by_keys,
@@ -215,11 +217,10 @@ class TestRowAlignment:
 
     def test_unverified_parent_still_provides_alignment(self):
         metric = _value_pass_metric(_family_rules(parent_verified=False), {"items": _rows(1, 2, 0)})
-        # Parent excluded from grading, but its match_by declaration still
-        # realigns the leaf rules.
+        # Review flags do not alter grading or row alignment.
         assert metric.value == 1.0
         graded_paths = {r["field_path"] for r in metric.metadata["rule_results"]}
-        assert "items" not in graded_paths
+        assert "items" in graded_paths
 
     def test_ordered_family_is_not_realigned(self):
         # Without a match_by parent, exact-index semantics are preserved:
@@ -277,7 +278,9 @@ class TestRowAlignment:
             ),
         ]
         metric = _value_pass_metric(rules, {"items": [{"amount": 100}, {"amount": 200}]})
-        assert metric.value == 1.0
+        assert metric.value == pytest.approx(2 / 3)
+        leaves = [r for r in metric.metadata["rule_results"] if r["field_path"] != "items"]
+        assert all(r["value_pass"] for r in leaves)
 
     def test_punctuation_case_drift_aligns_via_normalization(self):
         metric = _value_pass_metric(
