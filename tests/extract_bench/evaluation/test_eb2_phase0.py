@@ -5,9 +5,12 @@ from __future__ import annotations
 import pytest
 
 from extract_bench.analysis.eb2_report import (
+    compare_by_slice,
     compare_eb2_runs,
     format_eb2_comparison_md,
+    infer_doc_tags,
     paired_bootstrap_ci,
+    summarize_by_slice,
     summarize_eb2_docs,
 )
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
@@ -179,3 +182,69 @@ def test_paired_bootstrap_and_report() -> None:
     md = format_eb2_comparison_md(comp, baseline_name="base", candidate_name="sft")
     assert "value_f1" in md and "zero_error_rate" in md
     assert summarize_eb2_docs(list(base_docs.values()))["parse_failure_rate"] == 0.0
+
+
+def test_wrong_subkinds_and_overfill_vs_extra() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "fmt": {"type": "string"},
+            "num": {"type": "number"},
+            "part": {"type": "string"},
+            "ocr": {"type": "string"},
+            "other": {"type": "string"},
+            "empty": {"type": ["string", "null"]},
+        },
+    }
+    expected = {
+        "fmt": "ABC-123",
+        "num": 100.0,
+        "part": "Acme Corporation Ltd",
+        "ocr": "Jonathan Smith",
+        "other": "Chicago",
+        "empty": None,
+    }
+    actual = {
+        "fmt": "abc 123",  # wrong_format
+        "num": -100.0,  # wrong_number
+        "part": "Acme Corporation",  # wrong_partial
+        "ocr": "Jonathon Smith",  # wrong_misread
+        "other": "Seattle",  # wrong_other
+        "empty": "invented",  # overfill
+        "bonus": "extra",  # extra
+    }
+    res = _by_name(
+        compute_unified_evidence_metrics(expected, actual, [], data_schema=schema, include_eb2_diagnostics=True)
+    )
+    assert res["extract_unified_value_wrong_format_rate"] == pytest.approx(1 / 6)
+    assert res["extract_unified_value_wrong_number_rate"] == pytest.approx(1 / 6)
+    assert res["extract_unified_value_wrong_partial_rate"] == pytest.approx(1 / 6)
+    assert res["extract_unified_value_wrong_misread_rate"] == pytest.approx(1 / 6)
+    assert res["extract_unified_value_wrong_other_rate"] == pytest.approx(1 / 6)
+    assert res["extract_unified_value_overfill_rate"] == pytest.approx(1 / 7)
+    assert res["extract_unified_value_extra_rate"] == pytest.approx(1 / 7)
+
+
+def test_infer_doc_tags_and_slicing() -> None:
+    en_tags = infer_doc_tags({"name": "Acme Corp", "items": [{"sku": "A", "qty": 1}]}, pages=3)
+    assert en_tags == {"language": "en", "schema_size": "<=20", "structure": "arrays", "page_band": "2-5p"}
+
+    cjk_tags = infer_doc_tags({"company": "株式会社テスト", "total": 500}, pages=1)
+    assert cjk_tags["language"] == "cjk"
+    assert cjk_tags["structure"] == "flat"
+    assert cjk_tags["page_band"] == "1p"
+
+    docs_a = {
+        "d1": {"parsed": True, "tags": en_tags, "metrics": {"extract_unified_value_f1": 0.8}},
+        "d2": {"parsed": True, "tags": cjk_tags, "metrics": {"extract_unified_value_f1": 0.4}},
+    }
+    docs_b = {
+        "d1": {"parsed": True, "tags": en_tags, "metrics": {"extract_unified_value_f1": 0.85}},
+        "d2": {"parsed": True, "tags": cjk_tags, "metrics": {"extract_unified_value_f1": 0.7}},
+    }
+    by_lang = summarize_by_slice(list(docs_a.values()), "language")
+    assert by_lang["en"]["value_f1"] == pytest.approx(0.8)
+    assert by_lang["cjk"]["value_f1"] == pytest.approx(0.4)
+    comp = compare_by_slice(docs_a, docs_b, "language", n_resamples=200, seed=0)
+    assert comp["cjk"]["deltas"]["value_f1"]["diff"] == pytest.approx(0.3)
+

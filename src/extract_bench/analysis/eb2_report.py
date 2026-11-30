@@ -1,16 +1,18 @@
-"""ExtractBench-2 Phase 0 reporting: decomposed metrics + paired bootstrap 95% CIs.
+"""ExtractBench-2 Phase 0 reporting: decomposed metrics, error sub-kinds, slicing, and paired bootstrap 95% CIs.
 
-Turns per-document ``score_extract_prediction`` (or ``compute_unified_evidence_metrics``)
+Turns per-document ``score_extract_prediction(..., include_eb2_diagnostics=True)``
 outputs into:
 - 2 headline scalars: Calibrated Value F1 and Zero-Error Document Rate;
-- 5 diagnostic axes: omission, hallucination, wrong-value, array integrity
+- decomposed diagnostic axes: omission, hallucination (split into overfill vs. extra),
+  wrong value (split into format / number / partial / misread / other), array integrity
   (row recall + exact row-count rate), and parse/failure rate;
+- automatic slicing by language and document complexity (page band, schema size, structure);
 - paired document-level bootstrap 95% CIs when comparing two runs.
 """
 
 from __future__ import annotations
 
-import math
+from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -25,7 +27,14 @@ HEADLINE_METRICS = (
 DIAGNOSTIC_METRICS = (
     ("omission_rate", "extract_unified_value_omission_rate"),
     ("hallucination_rate", "extract_unified_value_hallucination_rate"),
+    ("overfill_rate", "extract_unified_value_overfill_rate"),
+    ("extra_rate", "extract_unified_value_extra_rate"),
     ("wrong_rate", "extract_unified_value_wrong_rate"),
+    ("wrong_format_rate", "extract_unified_value_wrong_format_rate"),
+    ("wrong_number_rate", "extract_unified_value_wrong_number_rate"),
+    ("wrong_partial_rate", "extract_unified_value_wrong_partial_rate"),
+    ("wrong_misread_rate", "extract_unified_value_wrong_misread_rate"),
+    ("wrong_other_rate", "extract_unified_value_wrong_other_rate"),
     ("array_row_recall", "extract_unified_value_array_row_recall"),
     ("array_count_exact", "extract_unified_value_array_count_exact"),
 )
@@ -55,6 +64,105 @@ class BootstrapDelta:
             "per_doc_sd": round(self.per_doc_sd, 4),
             "significant": self.significant,
         }
+
+
+def _walk_strings_and_shape(obj: Any, depth: int = 0) -> tuple[list[str], int, int]:
+    """Return (string_values, leaf_count, max_array_nesting_depth)."""
+    if isinstance(obj, Mapping):
+        strs: list[str] = []
+        leaves = 0
+        arr_depth = 0
+        for v in obj.values():
+            s, lf, ad = _walk_strings_and_shape(v, depth + 1)
+            strs.extend(s)
+            leaves += lf
+            arr_depth = max(arr_depth, ad)
+        return strs, leaves, arr_depth
+    if isinstance(obj, list):
+        is_obj_list = any(isinstance(x, Mapping) for x in obj)
+        strs = []
+        leaves = 0
+        arr_depth = 1 if is_obj_list else 0
+        for item in obj:
+            s, lf, ad = _walk_strings_and_shape(item, depth + 1)
+            strs.extend(s)
+            leaves += lf
+            arr_depth = max(arr_depth, ad + (1 if is_obj_list else 0))
+        return strs, max(leaves, 1 if not is_obj_list else 0), arr_depth
+    if isinstance(obj, str):
+        return [obj], 1, 0
+    return [], 1, 0
+
+
+def infer_language_script(texts: Sequence[str]) -> str:
+    """Lightweight, zero-dependency script/language bucket from extracted text."""
+    cjk = cyrillic = arabic = accented = latin = 0
+    for text in texts:
+        for ch in text:
+            code = ord(ch)
+            if 0x4E00 <= code <= 0x9FFF or 0x3040 <= code <= 0x30FF or 0xAC00 <= code <= 0xD7AF:
+                cjk += 1
+            elif 0x0400 <= code <= 0x04FF:
+                cyrillic += 1
+            elif 0x0600 <= code <= 0x06FF:
+                arabic += 1
+            elif ch.isalpha():
+                if code < 128:
+                    latin += 1
+                else:
+                    accented += 1
+    total = cjk + cyrillic + arabic + accented + latin
+    if total == 0:
+        return "numeric_or_empty"
+    if cjk / total >= 0.05:
+        return "cjk"
+    if cyrillic / total >= 0.05:
+        return "cyrillic"
+    if arabic / total >= 0.05:
+        return "arabic"
+    if accented / total >= 0.02:
+        return "latin_non_en"
+    return "en"
+
+
+def infer_doc_tags(
+    expected_output: Any,
+    *,
+    pages: int | None = None,
+    expected_cells: int | None = None,
+) -> dict[str, str]:
+    """Derive deterministic language and complexity slice tags for a document."""
+    strs, leaf_count, arr_depth = _walk_strings_and_shape(expected_output)
+    n_cells = expected_cells if expected_cells is not None else leaf_count
+    if n_cells <= 20:
+        schema_size = "<=20"
+    elif n_cells <= 100:
+        schema_size = "21-100"
+    else:
+        schema_size = ">100"
+
+    if arr_depth == 0:
+        structure = "flat"
+    elif arr_depth == 1:
+        structure = "arrays"
+    else:
+        structure = "nested_arrays"
+
+    tags = {
+        "language": infer_language_script(strs),
+        "schema_size": schema_size,
+        "structure": structure,
+    }
+    if pages is not None:
+        if pages <= 1:
+            tags["page_band"] = "1p"
+        elif pages <= 5:
+            tags["page_band"] = "2-5p"
+        elif pages <= 20:
+            tags["page_band"] = "6-20p"
+        else:
+            tags["page_band"] = "20p+"
+    return tags
 
 
 def paired_bootstrap_ci(
@@ -136,6 +244,18 @@ def summarize_eb2_docs(docs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return summary
 
 
+def summarize_by_slice(
+    docs: Sequence[Mapping[str, Any]],
+    slice_key: str,
+) -> dict[str, dict[str, Any]]:
+    """Group per-document records by ``doc['tags'][slice_key]`` and summarize each slice."""
+    grouped: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for doc in docs:
+        val = (doc.get("tags") or {}).get(slice_key, "unknown")
+        grouped[str(val)].append(doc)
+    return {k: summarize_eb2_docs(v) for k, v in sorted(grouped.items())}
+
+
 def compare_eb2_runs(
     baseline_by_id: Mapping[str, Mapping[str, Any]],
     candidate_by_id: Mapping[str, Mapping[str, Any]],
@@ -169,6 +289,31 @@ def compare_eb2_runs(
     }
 
 
+def compare_by_slice(
+    baseline_by_id: Mapping[str, Mapping[str, Any]],
+    candidate_by_id: Mapping[str, Mapping[str, Any]],
+    slice_key: str,
+    *,
+    n_resamples: int = 10_000,
+    seed: int = 0,
+) -> dict[str, dict[str, Any]]:
+    """Run ``compare_eb2_runs`` separately for each value of ``tags[slice_key]``."""
+    shared = sorted(set(baseline_by_id) & set(candidate_by_id))
+    grouped: dict[str, list[str]] = defaultdict(list)
+    for did in shared:
+        val = (baseline_by_id[did].get("tags") or candidate_by_id[did].get("tags") or {}).get(slice_key, "unknown")
+        grouped[str(val)].append(did)
+    return {
+        k: compare_eb2_runs(
+            {d: baseline_by_id[d] for d in dids},
+            {d: candidate_by_id[d] for d in dids},
+            n_resamples=n_resamples,
+            seed=seed,
+        )
+        for k, dids in sorted(grouped.items())
+    }
+
+
 def format_eb2_comparison_md(
     comparison: Mapping[str, Any],
     *,
@@ -188,7 +333,9 @@ def format_eb2_comparison_md(
         )
     b_fail = comparison["baseline"].get("parse_failure_rate", 0.0)
     c_fail = comparison["candidate"].get("parse_failure_rate", 0.0)
-    lines.append(f"| parse_failure_rate | {b_fail:.4f} | {c_fail:.4f} | {c_fail - b_fail:+.4f} | {comparison['shared_documents']} |")
+    lines.append(
+        f"| parse_failure_rate | {b_fail:.4f} | {c_fail:.4f} | {c_fail - b_fail:+.4f} | {comparison['shared_documents']} |"
+    )
     if comparison.get("underpowered"):
         lines.append(f"\n> Note: slice has {comparison['shared_documents']} docs (<100); small deltas are underpowered.")
     return "\n".join(lines)

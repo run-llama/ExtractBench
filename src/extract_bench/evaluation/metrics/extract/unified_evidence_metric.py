@@ -85,6 +85,7 @@ no vacuous null pass.
 
 from __future__ import annotations
 
+import difflib
 import math
 import re
 from collections import Counter
@@ -133,6 +134,8 @@ _TEXT_FUZZY = "text_fuzzy"
 _TEXT_FUZZY_MIN_TOKENS = 3
 _TEXT_FUZZY_THRESHOLD = 0.85
 _WORD_TOKEN_RE = re.compile(r"\w+")
+_ALNUM_STRIP_RE = re.compile(r"[^\w]+")
+_CURRENCY_RE = re.compile(r"[$€£¥,\s%]")
 _PUNCTUATION_SPACING = "punctuation_spacing"
 # Above this many cells (GT rows x predicted rows) in a single flat array, the
 # grounded assignment matrix -- an int16 cost matrix plus scipy's internal
@@ -362,6 +365,56 @@ def configured_cell_match(
     return False
 
 
+def _parse_numeric_value(v: Any) -> float | None:
+    if isinstance(v, bool) or v is None:
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+        return f if math.isfinite(f) else None
+    if not isinstance(v, str):
+        return None
+    s = v.strip()
+    if not s:
+        return None
+    neg = s.startswith("(") and s.endswith(")")
+    if neg:
+        s = s[1:-1].strip()
+    s = _CURRENCY_RE.sub("", s)
+    if not s:
+        return None
+    try:
+        f = float(s)
+    except ValueError:
+        return None
+    if not math.isfinite(f):
+        return None
+    return -abs(f) if neg else f
+
+
+def _classify_wrong_value(expected: Any, actual: Any) -> str:
+    """Classify a non-null aligned value mismatch into an actionable bucket."""
+    en = _parse_numeric_value(expected)
+    an = _parse_numeric_value(actual)
+    if en is not None and an is not None:
+        denom = max(abs(en), abs(an), 1.0)
+        if abs(en - an) / denom <= 1e-6:
+            return "format"
+        return "number"
+    es = normalize_ws(str(expected)).casefold()
+    as_ = normalize_ws(str(actual)).casefold()
+    es_alnum = _ALNUM_STRIP_RE.sub("", es)
+    as_alnum = _ALNUM_STRIP_RE.sub("", as_)
+    if es_alnum and es_alnum == as_alnum:
+        return "format"
+    if isinstance(expected, str) and isinstance(actual, str):
+        shorter = min(len(es), len(as_))
+        if shorter >= 3 and (es in as_ or as_ in es):
+            return "partial"
+        if shorter >= 3 and difflib.SequenceMatcher(None, es, as_).ratio() >= 0.80:
+            return "misread"
+    return "other"
+
+
 @dataclass
 class _Counts:
     """Pooled tp/denominator counts for value and grounded scoring."""
@@ -391,6 +444,11 @@ class _Counts:
     arrays_row_count_exact: int = 0  # object-array fields with len(exp_rows) == len(act_rows)
     v_omitted: int = 0  # gold non-null cell missed (pred null, missing key, or unmatched gold row)
     v_wrong: int = 0  # aligned cell where both gold and pred are non-null and disagree
+    v_wrong_format: int = 0  # wrong cell matching after stripping punctuation/currency/case
+    v_wrong_number: int = 0  # both numeric and disagree (sign, scale, digit)
+    v_wrong_partial: int = 0  # string boundary error (one is substring of the other)
+    v_wrong_misread: int = 0  # high char similarity >= 0.80 (OCR/reading error)
+    v_wrong_other: int = 0  # different value (wrong candidate, wrong field, missed rule)
     v_overfilled: int = 0  # aligned cell where gold is null (not N/A) and pred is non-null
     v_extra: int = 0  # predicted cell with no gold counterpart (extra row or extra key)
     grounded_incomplete: bool = False  # a giant array skipped grounding -> emit no grounded metric
@@ -929,6 +987,17 @@ class Scorer:
             c.v_omitted += 1
         else:
             c.v_wrong += 1
+            kind = _classify_wrong_value(canonical, actual)
+            if kind == "format":
+                c.v_wrong_format += 1
+            elif kind == "number":
+                c.v_wrong_number += 1
+            elif kind == "partial":
+                c.v_wrong_partial += 1
+            elif kind == "misread":
+                c.v_wrong_misread += 1
+            else:
+                c.v_wrong_other += 1
         if self._cells is not None and ground:
             cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed)
             if cell is not None:
@@ -1674,6 +1743,8 @@ def compute_unified_evidence_metrics(
     vp, vr, vf1 = _prf(c.v_correct, c.predicted, c.expected)
     zero_error = float(c.v_correct == c.expected and c.predicted == c.expected and not c.value_incomplete)
     omission_rate = c.v_omitted / c.expected if c.expected else 0.0
+    overfill_rate = c.v_overfilled / c.predicted if c.predicted else 0.0
+    extra_rate = c.v_extra / c.predicted if c.predicted else 0.0
     hallucination_rate = (c.v_overfilled + c.v_extra) / c.predicted if c.predicted else 0.0
     wrong_rate = c.v_wrong / c.expected if c.expected else 0.0
     meta = {
@@ -1682,6 +1753,11 @@ def compute_unified_evidence_metrics(
         "predicted_cells": c.predicted,
         "v_omitted": c.v_omitted,
         "v_wrong": c.v_wrong,
+        "v_wrong_format": c.v_wrong_format,
+        "v_wrong_number": c.v_wrong_number,
+        "v_wrong_partial": c.v_wrong_partial,
+        "v_wrong_misread": c.v_wrong_misread,
+        "v_wrong_other": c.v_wrong_other,
         "v_overfilled": c.v_overfilled,
         "v_extra": c.v_extra,
         "g_correct": c.g_correct,
@@ -1709,7 +1785,34 @@ def compute_unified_evidence_metrics(
             MetricValue(metric_name="extract_unified_value_zero_error", value=zero_error, metadata=meta),
             MetricValue(metric_name="extract_unified_value_omission_rate", value=omission_rate, metadata=meta),
             MetricValue(metric_name="extract_unified_value_hallucination_rate", value=hallucination_rate, metadata=meta),
+            MetricValue(metric_name="extract_unified_value_overfill_rate", value=overfill_rate, metadata=meta),
+            MetricValue(metric_name="extract_unified_value_extra_rate", value=extra_rate, metadata=meta),
             MetricValue(metric_name="extract_unified_value_wrong_rate", value=wrong_rate, metadata=meta),
+            MetricValue(
+                metric_name="extract_unified_value_wrong_format_rate",
+                value=c.v_wrong_format / c.expected if c.expected else 0.0,
+                metadata=meta,
+            ),
+            MetricValue(
+                metric_name="extract_unified_value_wrong_number_rate",
+                value=c.v_wrong_number / c.expected if c.expected else 0.0,
+                metadata=meta,
+            ),
+            MetricValue(
+                metric_name="extract_unified_value_wrong_partial_rate",
+                value=c.v_wrong_partial / c.expected if c.expected else 0.0,
+                metadata=meta,
+            ),
+            MetricValue(
+                metric_name="extract_unified_value_wrong_misread_rate",
+                value=c.v_wrong_misread / c.expected if c.expected else 0.0,
+                metadata=meta,
+            ),
+            MetricValue(
+                metric_name="extract_unified_value_wrong_other_rate",
+                value=c.v_wrong_other / c.expected if c.expected else 0.0,
+                metadata=meta,
+            ),
         ]
         if c.expected_rows > 0:
             metrics.append(
