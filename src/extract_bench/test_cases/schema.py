@@ -352,9 +352,14 @@ class ExtractFieldTestRule(BaseModel):
         default=True,
         description="v0.2: when False, pipeline may pass M1 with no grounding evidence.",
     )
-    source_policy: Literal["verbatim", "computed", "inferred"] = Field(
+    source_policy: Literal["verbatim", "computed", "inferred", "open_ended"] = Field(
         default="verbatim",
-        description="v0.2: how the value originates in the source (verbatim, computed, inferred).",
+        description=(
+            "How the value originates in the source: verbatim, computed, inferred, or open_ended. "
+            "Inferred fields are discriminative tasks (classification or regression) with a specific "
+            "target answer. Open-ended fields are generative tasks, such as free-text summaries. "
+            "This metadata does not change scoring."
+        ),
     )
     max_evidence: int | None = Field(
         default=None,
