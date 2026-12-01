@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from extract_bench.analysis.detailed_report import (
     _coerce_rule_pass,
     _is_non_counting_metric,
@@ -149,3 +151,9 @@ def test_tally_rejects_inconsistent_or_non_count_bookkeeping() -> None:
     assert _rule_tally_from_metadata({"tp": 2.5, "total": 5}) is None
     # ``isinstance(True, int)`` is True, so bools must be rejected explicitly.
     assert _rule_tally_from_metadata({"tp": True, "total": 5}) is None
+
+
+@pytest.mark.parametrize("suffix", ["@30m", "@3h"])
+def test_windowed_rule_displays_keep_page_and_iou_semantics(suffix: str) -> None:
+    assert _coerce_rule_pass(_EVIDENCE_RULE, f"extract_evidence_page_pass_rate{suffix}") is False
+    assert _is_non_counting_metric(f"extract_evidence_bbox_IOU_pass_rate{suffix}") is True

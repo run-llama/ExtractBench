@@ -42,7 +42,7 @@ Report costs using each provider's official public prices intended to remain in 
 - **Grounding F1:** requires both a correct value and correct evidence: the predicted box must overlap an accepted evidence box at IoU 0.5 or higher (word level). Grounding is evaluated on the subset with verified ground-truth evidence for the corresponding metric.
 - **% Perfect:** percentage of documents with 100% Value F1.
 
-In the official benchmark, documents that fail or exceed a 30-minute limit score zero. However, due to the additional thinking required to handle Pro documents, we also maintain an unofficial leaderboard where completed outputs count regardless of elapsed time.
+Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffixed metrics alias the official `@30m` scores. A document completed after a window receives zero credit for that window; completion exactly at the deadline counts. Confidence is pooled over predictions returned within each window. Saved predictions are retained. Cost and latency statistics always include recorded spend and time from all Extract attempts, including failed attempts and predictions beyond either quality window.
 
 </details>
 

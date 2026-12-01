@@ -32,6 +32,7 @@ from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import
 from extract_bench.evaluation.metrics.field_grounding.extract_adapter import (
     compute_extract_field_grounding_metrics,
 )
+from extract_bench.evaluation.scoring_windows import windowed_metrics
 from extract_bench.evaluation.stats import build_operational_stats
 from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
@@ -368,7 +369,11 @@ class ExtractEvaluator(BaseEvaluator):
             )
         )
 
-        return ExtractMetricBundle(metrics=metrics, diagnostic_metrics=diagnostic_metrics, inputs=inputs)
+        return ExtractMetricBundle(
+            metrics=windowed_metrics(metrics=metrics, latency_ms=inference_result.latency_in_ms),
+            diagnostic_metrics=windowed_metrics(metrics=diagnostic_metrics, latency_ms=inference_result.latency_in_ms),
+            inputs=inputs,
+        )
 
 
 def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tuple[str, ...], list[str]]:

@@ -52,6 +52,8 @@ Every document is synthetic: its values are fictional and fixed before the page 
 
 Grounding F1 (box level) and page-level grounding F1 are computed on the 81 documents with verified ground-truth evidence. Value F1 and % Perfect use all 100 documents.
 
+Evaluation reports emit `@30m` and `@3h` metric families, with unsuffixed official metrics aliasing `@30m`. The published leaderboard’s historical **no time limit** columns are uncapped and differ from the explicit `@3h` window.
+
 Both leaderboard views use the same runs and document denominators. The **30-minute limit** view gives zero to documents taking longer than 1,800 seconds. The **no time limit** view scores all completed outputs regardless of elapsed time. Failed extractions, including attempts that timed out without a usable output, score zero in both views. Removing the scoring cutoff does not recover an output from a terminated attempt. Costs are shared between the two views.
 
 ## Local layout

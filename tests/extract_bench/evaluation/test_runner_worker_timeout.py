@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import threading
 import time
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
@@ -163,7 +164,15 @@ def test_drain_reports_a_future_that_finishes_during_the_timeout_sweep() -> None
 # --- end-to-end through run_evaluation ---------------------------------------
 
 
-def _write_case(gt_dir: Path, out_dir: Path, name: str, group: str = "g") -> str:
+def _write_case(
+    gt_dir: Path,
+    out_dir: Path,
+    name: str,
+    group: str = "g",
+    *,
+    latency_ms: int = 0,
+    raw_output: Mapping[str, Any] | None = None,
+) -> str:
     """Create a matching (test case, result) pair; return the loader's test_id."""
     test_id = f"{group}/{name}"
     doc_dir = gt_dir / group
@@ -186,7 +195,7 @@ def _write_case(gt_dir: Path, out_dir: Path, name: str, group: str = "g") -> str
         ),
         pipeline_name="test-pipe",
         product_type=ProductType.EXTRACT,
-        raw_output={},
+        raw_output=dict(raw_output) if raw_output is not None else {},
         output={
             "task_type": "extract",
             "example_id": test_id,
@@ -195,7 +204,7 @@ def _write_case(gt_dir: Path, out_dir: Path, name: str, group: str = "g") -> str
         },
         started_at=now,
         completed_at=now,
-        latency_in_ms=0,
+        latency_in_ms=latency_ms,
     )
     res_dir = out_dir / "test-pipe" / group
     res_dir.mkdir(parents=True, exist_ok=True)
@@ -369,3 +378,100 @@ def test_evaluation_failure_keeps_paid_inference_cost(
     assert summary.failed == 1
     assert summary.aggregate_stats[COST_USD]["total"] == 4
     assert {stat.name: stat.value for stat in summary.per_example_results[0].stats}[KNOWN_COST_USD] == 4
+
+
+@pytest.mark.parametrize(
+    ("latency_ms", "execution_timeout_s", "official", "extended"),
+    [
+        (1_800_000, 1800, 1.0, 1.0),
+        (1_800_001, 1800, 0.0, 1.0),
+        (10_800_000, 10800, 0.0, 1.0),
+        (10_800_001, 10800, 0.0, 0.0),
+    ],
+)
+def test_saved_retained_prediction_uses_reporting_windows_instead_of_execution_marker(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    latency_ms: int,
+    execution_timeout_s: int,
+    official: float,
+    extended: float,
+) -> None:
+    gt_dir, out_dir = tmp_path / "gt", tmp_path / "out"
+    _write_case(
+        gt_dir,
+        out_dir,
+        "retained",
+        latency_ms=latency_ms,
+        raw_output={"_execution_timeout_s": execution_timeout_s, "cost_usd": 2.0},
+    )
+    path = out_dir / "test-pipe" / "g" / "retained.result.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["output"]["field_citations"] = [{"field_path": "name", "page": 1, "confidence": 0.8}]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    saved = path.read_bytes()
+    monkeypatch.setattr(runner_mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+    summary = EvaluationRunner(output_dir=out_dir, test_cases_dir=gt_dir).run_evaluation(
+        product_type="extract",
+        use_rich=False,
+        max_workers=1,
+    )
+    assert summary.aggregate_metrics["avg_extract_unified_value_f1"] == official
+    assert summary.aggregate_metrics["avg_extract_unified_value_f1@30m"] == official
+    assert summary.aggregate_metrics["avg_extract_unified_value_f1@3h"] == extended
+    if extended == 1.0:
+        assert summary.aggregate_metrics["Confidence_Coverage@3h"] == 100.0
+    assert summary.aggregate_stats["latency_ms"]["total"] == latency_ms
+    assert summary.aggregate_stats["cost_usd"]["total"] == 2.0
+    assert summary.successful == 1
+    assert summary.failed == 0
+    assert path.read_bytes() == saved
+
+
+@pytest.mark.parametrize("failure", ["worker_crash", "evaluator_error"])
+def test_scoring_failure_retains_provider_latency_and_cost_through_run_evaluation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+) -> None:
+    gt_dir, out_dir = tmp_path / "gt", tmp_path / "out"
+    failed_id = _write_case(
+        gt_dir,
+        out_dir,
+        "failed",
+        latency_ms=10_800_001,
+        raw_output={"cost_usd": 4.0},
+    )
+    _write_case(gt_dir, out_dir, "ok", latency_ms=1_000, raw_output={"cost_usd": 1.0})
+    if failure == "worker_crash":
+        worker = runner_mod._evaluate_single_worker
+
+        def fail_worker(*task: Any) -> dict[str, Any]:
+            if task[1]["test_id"] == failed_id:
+                raise RuntimeError("worker stopped")
+            return worker(*task)
+
+        monkeypatch.setattr(runner_mod, "_evaluate_single_worker", fail_worker)
+    else:
+        from extract_bench.evaluation.evaluators.extract import ExtractEvaluator
+
+        evaluate = ExtractEvaluator.evaluate
+
+        def fail_evaluation(self: ExtractEvaluator, inference: InferenceResult, case: Any) -> Any:
+            if case.test_id == failed_id:
+                raise ValueError("scoring failed")
+            return evaluate(self, inference, case)
+
+        monkeypatch.setattr(ExtractEvaluator, "evaluate", fail_evaluation)
+    monkeypatch.setattr(runner_mod, "ProcessPoolExecutor", ThreadPoolExecutor)
+    summary = EvaluationRunner(output_dir=out_dir, test_cases_dir=gt_dir).run_evaluation(
+        product_type="extract",
+        use_rich=False,
+        max_workers=1,
+    )
+    row = next(row for row in summary.per_example_results if row.test_id == failed_id)
+    assert row.error is not None
+    assert next(stat.value for stat in row.stats if stat.name == "latency_ms") == 10_800_001
+    assert summary.aggregate_stats["latency_ms"]["count"] == 2
+    assert summary.aggregate_stats["latency_ms"]["total"] == 10_801_001
+    assert summary.aggregate_stats["cost_usd"]["total"] == 5.0

@@ -368,7 +368,7 @@ def test_cancellation_hook_costs_are_captured_from_controller_thread(
 
 
 @pytest.mark.parametrize("timing", ["on_time", "provider", "normalization"])
-def test_saved_prediction_keeps_observed_output_and_scores_zero_after_deadline(
+def test_retained_prediction_and_bill_survive_execution_cancellation_and_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timing: str
 ) -> None:
     expected = {"answer": 42}
@@ -420,17 +420,19 @@ def test_saved_prediction_keeps_observed_output_and_scores_zero_after_deadline(
 
     evaluator = EvaluationRunner(runner.output_dir, data)
     report = evaluator.run_evaluation(product_type="extract", max_workers=1)
-    assert (report.successful, report.failed) == ((0, 1) if late else (1, 0))
+    assert (report.successful, report.failed) == (1, 0)
     (runner.output_dir / "_errors.json").unlink(missing_ok=True)
     (runner.output_dir / f"{case.test_id}.cost.json").unlink()
     replay = evaluator.run_evaluation(product_type="extract", max_workers=1)
     (row,) = replay.per_example_results
-    assert {metric.metric_name: metric.value for metric in row.metrics}["extract_unified_value_f1"] == float(not late)
+    metrics = {metric.metric_name: metric.value for metric in row.metrics}
+    assert metrics["extract_unified_value_f1"] == metrics["extract_unified_value_f1@30m"] == 1.0
+    assert metrics["extract_unified_value_f1@3h"] == 1.0
     assert replay.aggregate_metrics == report.aggregate_metrics
     stats = {stat.name: stat.value for stat in row.stats}
     assert stats[COST_USD] == 8
     assert stats["latency_ms"] == 1
-    assert (row.error is not None) == late
+    assert row.error is None
 
     def unexpected_retry() -> dict[str, Any]:
         pytest.fail("resume called the provider for a saved attempt")

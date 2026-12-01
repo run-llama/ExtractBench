@@ -14,6 +14,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import ValueCell
+from extract_bench.evaluation.scoring_windows import SCORING_WINDOWS_MS, ScoringWindowValues
 from extract_bench.schemas.evaluation import MetricValue
 from extract_bench.schemas.extract_output import FieldCitation
 from extract_bench.test_cases.schema import ExtractFieldTestRule
@@ -29,7 +30,6 @@ from .scoring import (
 from .types import ConfidenceFieldRow
 
 AUGRC_GROUPS = "augrc_groups"
-LEADERBOARD_SCORING_CUTOFF_MS = 30 * 60 * 1_000
 
 DEFAULT_CONFIDENCE_THRESHOLDS: tuple[float, ...] = (
     0.0,
@@ -396,7 +396,21 @@ def _threshold_metric_values(threshold_rows: list[dict[str, Any]]) -> list[Metri
 def pooled_leaderboard_confidence(
     timed_metrics: Iterable[tuple[MetricValue, float | None]],
 ) -> dict[str, float]:
-    """Pool (field counts, document result latency in ms) for the official score."""
+    """Pool confidence separately within each fixed reporting window."""
+    records = list(timed_metrics)
+    result = {}
+    for window, cutoff_ms in SCORING_WINDOWS_MS.items():
+        pooled = _pool_confidence(records, cutoff_ms)
+        result.update({f"{key}@{window}": value for key, value in pooled.items()})
+        if window == ScoringWindowValues.OFFICIAL:
+            result.update(pooled)
+    return result
+
+
+def _pool_confidence(
+    timed_metrics: Sequence[tuple[MetricValue, float | None]],
+    cutoff_ms: int,
+) -> dict[str, float]:
     returned = scored = 0
     groups: dict[float, list[int]] = defaultdict(lambda: [0, 0])
     complete_ranks = True
@@ -407,7 +421,7 @@ def pooled_leaderboard_confidence(
                 # An untimed prediction makes the official denominator unknown.
                 return {}
             continue
-        if latency_ms > LEADERBOARD_SCORING_CUTOFF_MS:
+        if latency_ms > cutoff_ms:
             continue
         if data.get("coverage_scope") != "emitted_value_f1_cells":
             if AUGRC_GROUPS not in data and data.get("emitted_leaf_count", 0) > 0:

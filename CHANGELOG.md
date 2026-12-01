@@ -8,6 +8,8 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
+- Extract quality metrics now report `@30m` and `@3h` windows; unsuffixed metrics alias `@30m`. Completed predictions after each deadline receive zero credit for that window. Confidence is pooled separately over the predictions returned within each window. Saved predictions are preserved. Cost and latency statistics include all recorded Extract attempts, independently of quality windows and success. Rescore saved outputs before comparing with older reports.
+
 - Field annotations accept `source_policy: "open_ended"` for generative tasks, distinct from `inferred` classification or regression tasks with a specific target answer. This metadata does not change scoring.
 
 - Auxiliary evidence value metrics grade all applicable fields; page and bbox metrics grade only references with boxes. Verification and evidence-required flags no longer filter these metrics. Failed-document denominators follow the same cohorts. Rescore cached predictions when comparing these auxiliary metrics across versions.

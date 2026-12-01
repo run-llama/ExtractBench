@@ -33,6 +33,7 @@ from extract_bench.analysis.metric_definitions import (
     tooltip_dict,
 )
 from extract_bench.analysis.report_static_assets import detailed_report_script, detailed_report_style
+from extract_bench.evaluation.scoring_windows import metric_base_name
 from extract_bench.schemas.evaluation import EvaluationSummary
 
 # Per-doc table count metrics are bookkeeping, not quality scores -- exclude
@@ -183,7 +184,7 @@ _DENOMINATOR_META_KEYS: dict[str, str] = {
 
 def _is_non_counting_metric(metric_name: str) -> bool:
     """True when an ``x/y rules`` tally would misrepresent the metric."""
-    return metric_name.endswith(_NON_COUNTING_METRIC_SUFFIXES)
+    return metric_base_name(metric_name).endswith(_NON_COUNTING_METRIC_SUFFIXES)
 
 
 def _is_count(value: Any) -> bool:
@@ -221,6 +222,7 @@ def _coerce_rule_pass(rule: dict[str, Any], metric_name: str | None = None) -> b
     counts wins, so each displayed tally agrees with its own metric.
     """
     if metric_name:
+        metric_name = metric_base_name(metric_name)
         for suffix, key in _METRIC_RULE_PASS_KEYS:
             if metric_name.endswith(suffix):
                 value = rule.get(key)
