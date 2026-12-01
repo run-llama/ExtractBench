@@ -356,8 +356,9 @@ class ExtractFieldTestRule(BaseModel):
         default="verbatim",
         description=(
             "How the value originates in the source: verbatim, computed, inferred, or open_ended. "
-            "Open-ended fields allow valid answers that cannot practically be enumerated, "
-            "such as free-text summaries. This metadata does not change scoring."
+            "Inferred fields are discriminative tasks (classification or regression) with a specific "
+            "target answer. Open-ended fields are generative tasks, such as free-text summaries. "
+            "This metadata does not change scoring."
         ),
     )
     max_evidence: int | None = Field(

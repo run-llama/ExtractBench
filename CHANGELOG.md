@@ -8,7 +8,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
-- Field annotations accept `source_policy: "open_ended"` for answers that cannot practically be enumerated. This metadata does not change scoring.
+- Field annotations accept `source_policy: "open_ended"` for generative tasks, distinct from `inferred` classification or regression tasks with a specific target answer. This metadata does not change scoring.
 
 - Auxiliary evidence value metrics grade all applicable fields; page and bbox metrics grade only references with boxes. Verification and evidence-required flags no longer filter these metrics. Failed-document denominators follow the same cohorts. Rescore cached predictions when comparing these auxiliary metrics across versions.
 
