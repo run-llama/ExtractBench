@@ -212,6 +212,7 @@ def test_wrong_subkinds_and_overfill_vs_extra() -> None:
         "other": "Seattle",  # wrong_other
         "empty": "invented",  # overfill
         "bonus": "extra",  # extra
+        "omitted_in_gold_null": None,  # explicit null on gold-omitted key: must NOT count as v_extra
     }
     res = _by_name(
         compute_unified_evidence_metrics(expected, actual, [], data_schema=schema, include_eb2_diagnostics=True)
@@ -221,8 +222,8 @@ def test_wrong_subkinds_and_overfill_vs_extra() -> None:
     assert res["extract_unified_value_wrong_partial_rate"] == pytest.approx(1 / 6)
     assert res["extract_unified_value_wrong_misread_rate"] == pytest.approx(1 / 6)
     assert res["extract_unified_value_wrong_other_rate"] == pytest.approx(1 / 6)
-    assert res["extract_unified_value_overfill_rate"] == pytest.approx(1 / 7)
-    assert res["extract_unified_value_extra_rate"] == pytest.approx(1 / 7)
+    assert res["extract_unified_value_overfill_rate"] == pytest.approx(1 / 8)
+    assert res["extract_unified_value_extra_rate"] == pytest.approx(1 / 8)
 
 
 def test_infer_doc_tags_and_slicing() -> None:

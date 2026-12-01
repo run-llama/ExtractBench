@@ -1089,9 +1089,12 @@ class Scorer:
         else:
             # Extra predicted subtree: no GT counterpart exists, so its citation
             # bboxes are ungradeable and do not enter the grounded precision
-            # denominator (see _Counts.g_claims).
+            # denominator (see _Counts.g_claims). An explicit ``null`` on a key
+            # gold omitted (e.g. from strict JSON-schema decoding) is not an
+            # invented value and does not count as ``v_extra``.
             c.predicted += 1
-            c.v_extra += 1
+            if value is not None:
+                c.v_extra += 1
 
     def _count_unmatched_nested(
         self,
