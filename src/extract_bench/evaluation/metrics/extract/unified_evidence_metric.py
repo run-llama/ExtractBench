@@ -1772,8 +1772,8 @@ def compute_unified_evidence_metrics(
         data_schema,
         field_rules,
     )
-    expected = unwrap_value(expected_output)
-    actual = unwrap_value(extracted_data)
+    expected = unwrap_value(expected_output, data_schema=data_schema)
+    actual = unwrap_value(extracted_data, data_schema=data_schema)
     if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
         return []
     if normalize_dates:

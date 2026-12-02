@@ -60,3 +60,6 @@ raise an error. Conflicting `match_by` rules or identity hints that reference ex
 raise `ValueError` before matching. This includes composite keys and identity
 objects containing an excluded descendant.
 Exclusion is explicit; `source_policy: open_ended` alone does not exclude a field. Historical scores need rescoring when an exclusion changes.
+
+A schema-declared `value` property is document content and takes precedence over
+transport-wrapper unwrapping, including when exclusions leave it as the only key.

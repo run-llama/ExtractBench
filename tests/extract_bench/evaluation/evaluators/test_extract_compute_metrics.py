@@ -425,3 +425,22 @@ def test_nonexcluded_match_by_keys_are_preserved() -> None:
     assert bundle.inputs.identity_keys_by_path == {("rows",): ["record_id"]}
     assert case.identity_hints == {"rows": ["record_id"]}
     assert next(m.value for m in bundle.metrics if m.metric_name == "accuracy") == 1
+
+
+@pytest.mark.parametrize(("prediction", "expected_score"), [(10, 1), (999, 0)])
+def test_excluded_diagnostics_preserve_literal_value_across_value_metrics(prediction: int, expected_score: int) -> None:
+    case = _test_case()
+    case.data_schema = {"type": "object", "properties": {"value": {"type": "number"}, "confidence": {"type": "number"}}}
+    case.expected_output = {"value": 10, "confidence": 1}
+    case.test_rules = [ExtractFieldTestRule(field_path="confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = {
+        m.metric_name: m.value
+        for m in ExtractEvaluator()
+        .compute_metrics(_inference_result({"value": prediction, "confidence": 0.2}), case)
+        .metrics
+    }
+    assert metrics["extract_unified_value_f1"] == expected_score
+    if expected_score == 1:
+        assert metrics["accuracy"] == 1
+    else:
+        assert metrics["accuracy"] < 1

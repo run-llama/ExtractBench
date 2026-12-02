@@ -187,3 +187,74 @@ def test_direct_scorer_rejects_match_by_over_excluded_fields(array_path: str, ke
     # Even empty inputs must reject conflicting annotations before matching.
     with pytest.raises(ValueError, match="match_by.*excluded"):
         compute_unified_evidence_metrics({}, {}, rules, data_schema={"type": "object"})
+
+
+def test_exclusion_keeps_included_allof_sibling_facts() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "anchor": {"type": "string"},
+            "details": {
+                "type": "object",
+                "properties": {"confidence": {"type": "number"}},
+                "allOf": [{"properties": {"amount": {"type": "number"}}}],
+            },
+        },
+    }
+    rules = [ExtractFieldTestRule(field_path="details.confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = compute_unified_evidence_metrics(
+        {"anchor": "same", "details": {"confidence": 1, "amount": 10}},
+        {"anchor": "same", "details": {"confidence": 0.2, "amount": 999}},
+        rules,
+        data_schema=schema,
+    )
+    result = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    assert result.value == 0.5
+    assert result.metadata["expected_cells"] == result.metadata["predicted_cells"] == 2
+
+
+@pytest.mark.parametrize("combinator", ["anyOf", "oneOf"])
+def test_exclusion_in_one_union_branch_does_not_delete_another_branch_fact(combinator: str) -> None:
+    schema = {
+        "type": "object",
+        "properties": {"anchor": {"type": "string"}},
+        combinator: [
+            {
+                "properties": {
+                    "details": {
+                        "type": "object",
+                        "properties": {"confidence": {"type": "number"}},
+                        "required": ["confidence"],
+                    }
+                },
+                "required": ["details"],
+            },
+            {
+                "properties": {
+                    "details": {"type": "object", "properties": {"amount": {"type": "number"}}, "required": ["amount"]}
+                },
+                "required": ["details"],
+            },
+        ],
+    }
+    rules = [ExtractFieldTestRule(field_path="details.confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = compute_unified_evidence_metrics(
+        {"anchor": "same", "details": {"amount": 10}},
+        {"anchor": "same", "details": {"amount": 999}},
+        rules,
+        data_schema=schema,
+    )
+    result = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    assert result.value == 0.5
+    assert result.metadata["expected_cells"] == result.metadata["predicted_cells"] == 2
+
+
+def test_exclusion_cannot_turn_literal_value_field_into_transport_wrapper() -> None:
+    schema = {"type": "object", "properties": {"value": {"type": "number"}, "confidence": {"type": "number"}}}
+    rules = [ExtractFieldTestRule(field_path="confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = compute_unified_evidence_metrics(
+        {"value": 10, "confidence": 1}, {"value": 999, "confidence": 0.2}, rules, data_schema=schema
+    )
+    result = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    assert result.value == 0
+    assert result.metadata["expected_cells"] == result.metadata["predicted_cells"] == 1

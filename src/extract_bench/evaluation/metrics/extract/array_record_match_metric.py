@@ -87,7 +87,11 @@ def _normalize_text(value: str) -> str:
     return _WS_RE.sub(" ", _PUNCT_RE.sub(" ", value)).strip().lower()
 
 
-def unwrap_value(value: Any) -> Any:
+def unwrap_value(value: Any, *, data_schema: Mapping[str, Any] | None = None) -> Any:
+    # A schema-declared value property is document content, even when it is
+    # the only property left after evaluation exclusions.
+    if data_schema is not None and "value" in schema_properties(resolve_refs(dict(data_schema))):
+        return value
     if isinstance(value, dict) and set(value) == {"value"}:
         return value["value"]
     return value
@@ -636,8 +640,8 @@ def compute_array_record_match_counts(
     exact-row matches are peeled exceeds ``_MAX_RESIDUAL_ASSIGNMENT_CELLS``.
     Otherwise pairing stays keyless.
     """
-    expected = unwrap_value(expected)
-    actual = unwrap_value(actual)
+    expected = unwrap_value(expected, data_schema=data_schema)
+    actual = unwrap_value(actual, data_schema=data_schema)
     if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
         return None
     if normalize_dates:

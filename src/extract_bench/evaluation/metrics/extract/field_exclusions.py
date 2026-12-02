@@ -8,7 +8,7 @@ from typing import Any
 
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import unwrap_value
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import parse_match_by_keys
-from extract_bench.inference.providers.extract.table_codegen.schema_utils import resolve_refs
+from extract_bench.inference.providers.extract.table_codegen.schema_utils import resolve_refs, schema_properties
 from extract_bench.test_cases.schema import ExtractFieldTestRule
 
 _SCHEMA_PATH = re.compile(r"[^.\[\]]+(?:\[\])?(?:\.[^.\[\]]+(?:\[\])?)*")
@@ -39,13 +39,15 @@ def project_evaluation_fields(
         raise ValueError("Evaluation field exclusions require a data schema")
 
     visited: set[str] = set()
-    removed = set(excluded)
+    removed_candidates: set[str] = set()
 
     def prune_schema(node: Mapping[str, Any], path: str) -> dict[str, Any] | None:
         if path in excluded:
             visited.add(path)
             return None
         out = dict(node)
+        changed = False
+        retained_content = False
         properties = node.get("properties")
         if isinstance(properties, Mapping):
             kept = {}
@@ -53,29 +55,41 @@ def project_evaluation_fields(
                 child_path = f"{path}.{key}" if len(path) > 0 else key
                 revised = prune_schema(child, child_path)
                 if revised is None:
-                    removed.add(child_path)
+                    removed_candidates.add(child_path)
+                    changed = True
                 else:
                     kept[key] = revised
             out["properties"] = kept
-            if "required" in out:
-                out["required"] = [key for key in out["required"] if key in kept]
-            if len(properties) > 0 and len(kept) == 0:
-                return None
+            retained_content = len(kept) > 0
         items = node.get("items")
         if isinstance(items, Mapping):
             revised = prune_schema(items, path + "[]")
             if revised is None:
-                return None
-            out["items"] = revised
+                removed_candidates.add(path + "[]")
+                out.pop("items")
+                changed = True
+            else:
+                out["items"] = revised
+                retained_content = True
         for keyword in ("anyOf", "oneOf", "allOf"):
             if keyword in node:
                 branches = [prune_schema(child, path) for child in node[keyword]]
-                out[keyword] = [child for child in branches if child is not None]
-                if len(out[keyword]) == 0 or (
-                    any(child is None for child in branches)
-                    and all(child.get("type") == "null" for child in out[keyword])
-                ):
-                    return None
+                kept_branches = [child for child in branches if child is not None]
+                if len(kept_branches) < len(branches):
+                    changed = True
+                if len(kept_branches) > 0:
+                    out[keyword] = kept_branches
+                else:
+                    out.pop(keyword)
+                retained_content |= any(child.get("type") not in ("null", ["null"]) for child in kept_branches)
+        # Sibling properties and combinators all contribute to the scoring
+        # shape. An empty local properties block does not erase allOf facts.
+        if changed and not retained_content:
+            removed_candidates.add(path)
+            return None
+        if "required" in out:
+            remaining_properties = schema_properties(out)
+            out["required"] = [key for key in out["required"] if key in remaining_properties]
         return out
 
     projected_schema = prune_schema(resolve_refs(schema), "")
@@ -83,6 +97,23 @@ def project_evaluation_fields(
         raise ValueError(f"Evaluation exclusion paths missing from schema: {sorted(excluded - visited)}")
     if projected_schema is None:
         return {}, {}, {}, []
+
+    surviving_paths: set[str] = set()
+
+    def collect_paths(node: Mapping[str, Any], path: str) -> None:
+        surviving_paths.add(path)
+        for key, child in node.get("properties", {}).items():
+            collect_paths(child, f"{path}.{key}" if len(path) > 0 else key)
+        if isinstance(node.get("items"), Mapping):
+            collect_paths(node["items"], path + "[]")
+        for keyword in ("anyOf", "oneOf", "allOf"):
+            for child in node.get(keyword, []):
+                collect_paths(child, path)
+
+    # A container disappears from data only when no surviving branch declares
+    # it. Branch-local deletions must not remove another branch's facts.
+    collect_paths(projected_schema, "")
+    removed = excluded | (removed_candidates - surviving_paths)
 
     def prune_value(value: Any, path: str) -> Any:
         if isinstance(value, Mapping):
@@ -114,8 +145,8 @@ def project_evaluation_fields(
         projected_rules.append(rule.model_copy(update=updates))
 
     return (
-        prune_value(unwrap_value(expected), ""),
-        prune_value(unwrap_value(actual), ""),
+        prune_value(unwrap_value(expected, data_schema=schema), ""),
+        prune_value(unwrap_value(actual, data_schema=schema), ""),
         projected_schema,
         projected_rules,
     )
