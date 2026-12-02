@@ -1508,9 +1508,8 @@ def test_null_equals_false_normalizer_rejects_true_and_zero() -> None:
     )
 
     assert _val(true_vs_null, "extract_unified_value_f1") == 0.0
-    # 0 == False in Python; the normalizer must not launder ints, but the base
-    # ``==`` cell match already treats 0 as False, so this stays a pass there.
-    assert _val(zero_vs_false, "extract_unified_value_f1") == 1.0
+    # The explicit null/false equivalence does not give credit to integer zero.
+    assert _val(zero_vs_false, "extract_unified_value_f1") == 0.0
 
 
 def test_case_insensitive_normalizer_is_field_scoped() -> None:
