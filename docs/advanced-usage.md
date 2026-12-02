@@ -56,5 +56,6 @@ Value F1 and grounding denominators. For example:
 
 Exclusion paths address schema fields: `[]` applies to every array row, including
 extra predicted rows. Concrete row indices and paths missing from the schema
-raise an error. Exclusion is explicit; `source_policy: open_ended` alone does
-not exclude a field. Historical scores need rescoring when an exclusion changes.
+raise an error. Excluded fields are also removed from explicit `match_by` keys and identity hints
+before pairing. If no identity keys remain, that identity restriction is removed.
+Exclusion is explicit; `source_policy: open_ended` alone does not exclude a field. Historical scores need rescoring when an exclusion changes.

@@ -358,3 +358,48 @@ def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_
     assert case.expected_output["rows"][0]["confidence"] == 1
     assert inference.output.extracted_data["rows"][0]["confidence"] == 0.25
     assert "confidence" in case.data_schema["properties"]["rows"]["items"]["properties"]
+
+
+@pytest.mark.parametrize("identity_keys", ["confidence", "confidence,record_id"])
+def test_excluded_identity_keys_cannot_force_pairing_or_remain_in_hints(identity_keys: str) -> None:
+    case = _test_case(HarnessExtractTestCase, identity_hints={"rows": {"fields": identity_keys.split(",")}})
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                        "amount": {"type": "number"},
+                        "confidence": {"type": "number"},
+                    },
+                },
+            }
+        },
+    }
+    case.expected_output = {
+        "rows": [{"record_id": "a", "amount": 10, "confidence": 1}, {"record_id": "b", "amount": 20, "confidence": 0}]
+    }
+    case.test_rules = [
+        ExtractFieldTestRule(field_path="rows", structural="match_by:" + identity_keys, evidence=[]),
+        ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
+    ]
+    bundle = ExtractEvaluator().compute_metrics(
+        _inference_result(
+            {
+                "rows": [
+                    {"record_id": "b", "amount": 20, "confidence": 1},
+                    {"record_id": "a", "amount": 10, "confidence": 0},
+                ]
+            }
+        ),
+        case,
+    )
+    metrics = {m.metric_name: m.value for m in bundle.metrics}
+    assert metrics["accuracy"] == metrics["array_record_f1"] == metrics["extract_unified_value_f1"] == 1
+    retained = [key for key in identity_keys.split(",") if key != "confidence"]
+    assert bundle.inputs.identity_keys_by_path == ({("rows",): retained} if len(retained) > 0 else {})
+    assert bundle.inputs.identity_hints == ({"rows": {"fields": retained}} if len(retained) > 0 else {})
+    assert case.identity_hints == {"rows": {"fields": identity_keys.split(",")}}

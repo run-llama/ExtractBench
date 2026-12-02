@@ -123,3 +123,48 @@ def test_exclusion_applies_inside_supported_top_level_value_wrapper() -> None:
     f1 = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
     assert f1.value == 1
     assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 1
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_excluded_columns_cannot_outvote_facts_in_residual_row_assignment(nested: bool) -> None:
+    from extract_bench.evaluation.metrics.extract.unified_evidence_metric import ValueCell
+
+    item_schema = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number"},
+            "note": {"type": "string"},
+            "confidence": {"type": "number"},
+            "trace": {"type": "string"},
+        },
+    }
+    expected_rows = [
+        {"amount": 10, "note": "aa", "confidence": 1, "trace": "first"},
+        {"amount": 20, "note": "bb", "confidence": 0, "trace": "second"},
+    ]
+    actual_rows = [
+        {"amount": 20, "note": "x", "confidence": 1, "trace": "first"},
+        {"amount": 10, "note": "y", "confidence": 0, "trace": "second"},
+    ]
+    row_path = "rows[]"
+    if nested:
+        item_schema = {"type": "object", "properties": {"entries": {"type": "array", "items": item_schema}}}
+        expected_rows = [{"entries": [row]} for row in expected_rows]
+        actual_rows = [{"entries": [row]} for row in actual_rows]
+        row_path += ".entries[]"
+    schema = {"type": "object", "properties": {"rows": {"type": "array", "items": item_schema}}}
+    rules = [
+        ExtractFieldTestRule(field_path=f"{row_path}.{key}", exclude_from_metrics=True, evidence=[])
+        for key in ["confidence", "trace"]
+    ]
+    cells: list[ValueCell] = []
+    metrics = compute_unified_evidence_metrics(
+        {"rows": expected_rows}, {"rows": actual_rows}, rules, data_schema=schema, value_cells=cells
+    )
+    f1 = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    suffix = ".entries[0].amount" if nested else ".amount"
+    pairings = {
+        cell.gt_path: cell.pred_path for cell in cells if cell.gt_path is not None and cell.gt_path.endswith(".amount")
+    }
+    assert pairings == {"rows[0]" + suffix: "rows[1]" + suffix, "rows[1]" + suffix: "rows[0]" + suffix}
+    assert f1.value == 0.5

@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import unwrap_value
+from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import parse_match_by_keys
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import resolve_refs
 from extract_bench.test_cases.schema import ExtractFieldTestRule
 
@@ -94,15 +95,58 @@ def project_evaluation_fields(
             return [prune_value(child, path + "[]") for child in value]
         return value
 
-    def retained(rule: ExtractFieldTestRule) -> bool:
-        path = _INDEX.sub("[]", rule.field_path)
+    def retained_path(path: str) -> bool:
         return not any(
             path == prefix or path.startswith(prefix + ".") or path.startswith(prefix + "[]") for prefix in removed
         )
+
+    projected_rules = []
+    for rule in rules:
+        path = _INDEX.sub("[]", rule.field_path)
+        if not retained_path(path):
+            continue
+        updates: dict[str, Any] = {}
+        if rule.structural is not None and rule.structural.startswith("match_by:"):
+            keys = [
+                key for key in parse_match_by_keys(rule.structural.split(":", 1)[1]) if retained_path(f"{path}[].{key}")
+            ]
+            updates["structural"] = "match_by:" + ",".join(keys) if len(keys) > 0 else None
+        if rule.evidence is not None:
+            updates["evidence"] = [
+                entry.model_copy(update={"value": prune_value(entry.value, path)}) for entry in rule.evidence
+            ]
+        projected_rules.append(rule.model_copy(update=updates))
 
     return (
         prune_value(unwrap_value(expected), ""),
         prune_value(unwrap_value(actual), ""),
         projected_schema,
-        [rule for rule in rules if retained(rule)],
+        projected_rules,
     )
+
+
+def project_identity_hints(
+    hints: Mapping[str, Any] | None,
+    rules: Sequence[ExtractFieldTestRule],
+) -> Mapping[str, Any] | None:
+    """Drop excluded identity keys from scoring hints, preserving original hints.
+
+    Hint array paths omit array steps (``claims.services``); exclusion paths
+    include them (``claims[].services[].confidence``). Normalize only that path
+    notation so an excluded key cannot survive as an all-null identity column.
+    """
+    excluded = {rule.field_path.replace("[]", "") for rule in rules if rule.exclude_from_metrics}
+    if hints is None or len(excluded) == 0:
+        return hints
+    projected = {}
+    for path, spec in hints.items():
+        fields = spec["fields"] if isinstance(spec, Mapping) else spec
+        fields = [fields] if isinstance(fields, str) else fields
+        kept = [
+            field
+            for field in fields
+            if not any(f"{path}.{field}" == prefix or f"{path}.{field}".startswith(prefix + ".") for prefix in excluded)
+        ]
+        if len(kept) > 0:
+            projected[path] = {**spec, "fields": kept} if isinstance(spec, Mapping) else kept
+    return projected
