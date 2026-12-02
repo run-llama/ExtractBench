@@ -15,6 +15,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+import pytest
 from pydantic import BaseModel
 
 from extract_bench.evaluation.evaluators.extract import (
@@ -24,6 +25,7 @@ from extract_bench.evaluation.evaluators.extract import (
     is_extract_test_case,
 )
 from extract_bench.evaluation.grounded_confidence_payloads import build_doc_payload
+from extract_bench.evaluation.runner import EvaluationRunner
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
@@ -257,3 +259,77 @@ def test_confidence_and_viewer_use_value_f1_after_layout_normalization(tmp_path:
     )
     (row,) = payload["field_rows"]
     assert (row["matched_gt_path"], row["expected_value"], row["correct"]) == (claim_path, "AB123", True)
+
+
+@pytest.mark.parametrize(
+    ("latency_ms", "official", "extended"),
+    [(1_800_000, 1.0, 1.0), (1_800_001, 0.0, 1.0), (10_800_000, 0.0, 1.0), (10_800_001, 0.0, 0.0)],
+)
+def test_late_value_and_grounding_keep_window_boundaries_and_official_alias(
+    latency_ms: int,
+    official: float,
+    extended: float,
+) -> None:
+    case = _test_case()
+    bbox = [0.1, 0.1, 0.2, 0.1]
+    case.test_rules = [
+        ExtractFieldTestRule.model_validate(
+            {"field_path": "po_number", "evidence": [{"page": 1, "bbox": bbox, "value": "PO-1"}]},
+        ),
+    ]
+    inference = _inference_result({"po_number": "PO-1"})
+    inference.latency_in_ms = latency_ms
+    inference.output.field_citations = [FieldCitation(field_path="po_number", page=1, bbox=bbox)]
+    original = inference.model_dump()
+    result = ExtractEvaluator().evaluate(inference, case)
+    metrics = {metric.metric_name: metric for metric in result.metrics}
+    for name in ("extract_unified_value_f1", "extract_unified_grounded_f1"):
+        assert metrics[name].value == metrics[f"{name}@30m"].value == official
+        assert metrics[f"{name}@3h"].value == extended
+    assert metrics["extract_unified_value_f1"].metadata["v_correct"] == official
+    evidence = "extract_evidence_value_pass_rate"
+    assert metrics[evidence].metadata["rule_results"][0]["value_pass"] is bool(official)
+    assert metrics[f"{evidence}@3h"].metadata["rule_results"][0]["value_pass"] is bool(extended)
+    iou = "extract_evidence_bbox_IOU_pass_rate"
+    assert metrics[iou].metadata["bbox_iou_pass_sum"] == pytest.approx(official)
+    assert metrics[f"{iou}@3h"].metadata["bbox_iou_pass_sum"] == pytest.approx(extended)
+    assert result.success is True
+    assert inference.model_dump() == original
+    assert next(stat.value for stat in result.stats if stat.name == "latency_ms") == latency_ms
+
+
+def test_late_default_matches_cannot_earn_official_credit() -> None:
+    case = _test_case()
+    case.data_schema["properties"]["po_number"]["default"] = "PO-1"
+    inference = _inference_result({})
+    inference.latency_in_ms = 1_800_001
+    metrics = {metric.metric_name: metric for metric in ExtractEvaluator().compute_metrics(inference, case).metrics}
+    assert metrics["extract_unified_value_f1"].value == 0.0
+    assert metrics["extract_unified_value_f1@3h"].value == 1.0
+
+
+def test_windowed_aggregates_include_late_and_failed_documents(tmp_path: Path) -> None:
+    evaluator = ExtractEvaluator()
+    case = _test_case()
+    results = []
+    for latency_ms in (1_000, 1_800_001, 10_800_001):
+        inference = _inference_result({"po_number": "PO-1"})
+        inference.latency_in_ms = latency_ms
+        results.append(evaluator.evaluate(inference, case))
+    runner = EvaluationRunner(tmp_path)
+    results.extend(
+        runner._synthesize_failure_results(
+            failure_entries=[{"example_id": "missing", "error": "extraction failed"}],
+            evaluated_result_keys=set(),
+            test_cases_dict={"missing": case.model_copy(update={"test_id": "missing"})},
+            successful_results=results,
+            pipeline_name="fake",
+            product_type="extract",
+        )
+    )
+    aggregate = runner._aggregate_metrics(results)
+    assert aggregate["avg_extract_unified_value_f1"] == aggregate["avg_extract_unified_value_f1@30m"] == 0.25
+    assert aggregate["avg_extract_unified_value_f1@3h"] == 0.5
+    assert aggregate["micro_extract_evidence_value_pass_rate@30m"] == 0.25
+    assert aggregate["micro_extract_evidence_value_pass_rate@3h"] == 0.5
+    assert aggregate["micro_extract_evidence_value_pass_rate"] == 0.25

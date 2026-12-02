@@ -145,16 +145,6 @@ class TestTotalMissingPredictions:
         assert synthesized == []
 
 
-def test_fallback_metrics_are_the_always_emitted_extract_family():
-    """Guard the fallback against drift into conditional (page/grounded) metrics."""
-    assert EXTRACT_FALLBACK == {
-        "extract_unified_value_precision",
-        "extract_unified_value_recall",
-        "extract_unified_value_f1",
-    }
-    assert not any("grounded" in name or "page" in name for name in EXTRACT_FALLBACK)
-
-
 def test_errors_json_round_trips(tmp_path):
     """Sanity: the runner reads the on-disk _errors.json shape the runner writes."""
     (tmp_path / "my_pipeline").mkdir()

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from extract_bench.evaluation.runner import EvaluationRunner
-from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
+from extract_bench.schemas.evaluation import EvaluationResult, MetricValue, RunStat
 
 
 def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> None:
@@ -415,3 +415,33 @@ def test_layout_case_without_annotations_is_not_scored_as_zero(tmp_path: Path, m
     # Unscorable GT (no annotations) is a data issue, not a provider failure
     assert summary.failed == 0
     assert summary.per_example_results == []
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_extract_operational_stats_include_spend_and_time_beyond_both_quality_windows(success: bool) -> None:
+    results = [
+        EvaluationResult(
+            test_id="early",
+            example_id="early",
+            pipeline_name="p",
+            product_type="extract",
+            success=True,
+            stats=[RunStat(name="cost_usd", value=1.0, unit="$"), RunStat(name="latency_ms", value=1_000, unit="ms")],
+        ),
+        EvaluationResult(
+            test_id="late",
+            example_id="late",
+            pipeline_name="p",
+            product_type="extract",
+            success=success,
+            stats=[
+                RunStat(name="cost_usd", value=2.0, unit="$"),
+                RunStat(name="latency_ms", value=10_800_001, unit="ms"),
+            ],
+        ),
+    ]
+    stats = EvaluationRunner(Path("/tmp/unused"))._aggregate_stats(results)
+    assert stats["cost_usd"]["total"] == 3.0
+    assert stats["latency_ms"]["total"] == 10_801_001
+    assert stats["latency_ms"]["avg"] == 10_801_001 / 2
+    assert stats["latency_ms"]["count"] == stats["cost_usd"]["count"] == 2
