@@ -124,6 +124,8 @@ def normalize_ws(value: str) -> str:
 
 def same_json_value(left: Any, right: Any) -> bool:
     """Compare JSON values without treating booleans as numbers."""
+    if left != right:
+        return False
     if isinstance(left, bool) or isinstance(right, bool):
         return left is right
     if isinstance(left, list) and isinstance(right, list):
