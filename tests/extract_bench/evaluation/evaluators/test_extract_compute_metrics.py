@@ -428,19 +428,81 @@ def test_nonexcluded_match_by_keys_are_preserved() -> None:
 
 
 @pytest.mark.parametrize(("prediction", "expected_score"), [(10, 1), (999, 0)])
-def test_excluded_diagnostics_preserve_literal_value_across_value_metrics(prediction: int, expected_score: int) -> None:
+@pytest.mark.parametrize(
+    ("wrapped", "citation_path"),
+    [(False, "value"), (True, "value.amount"), (True, "value")],
+    ids=["literal-value", "transport-leaf", "transport-object"],
+)
+def test_excluded_diagnostics_preserve_literal_value_in_metrics_calibration_and_viewer(
+    prediction: int,
+    expected_score: int,
+    wrapped: bool,
+    citation_path: str,
+    tmp_path: Path,
+) -> None:
     case = _test_case()
-    case.data_schema = {"type": "object", "properties": {"value": {"type": "number"}, "confidence": {"type": "number"}}}
-    case.expected_output = {"value": 10, "confidence": 1}
+    field = "amount" if wrapped else "value"
+    case.data_schema = {"type": "object", "properties": {field: {"type": "number"}, "confidence": {"type": "number"}}}
+    case.expected_output = {field: 10, "confidence": 1}
     case.test_rules = [ExtractFieldTestRule(field_path="confidence", exclude_from_metrics=True, evidence=[])]
-    metrics = {
-        m.metric_name: m.value
-        for m in ExtractEvaluator()
-        .compute_metrics(_inference_result({"value": prediction, "confidence": 0.2}), case)
-        .metrics
-    }
-    assert metrics["extract_unified_value_f1"] == expected_score
+    predicted = {field: prediction, "confidence": 0.2}
+    inference = _inference_result({"value": predicted} if wrapped else predicted)
+    assert isinstance(inference.output, ExtractOutput)
+    inference.output.field_citations = [FieldCitation(field_path=citation_path, page=1, confidence=0.9)]
+    metrics = {m.metric_name: m for m in ExtractEvaluator().compute_metrics(inference, case).metrics}
+    assert metrics["extract_unified_value_f1"].value == expected_score
     if expected_score == 1:
-        assert metrics["accuracy"] == 1
+        assert metrics["accuracy"].value == 1
     else:
-        assert metrics["accuracy"] < 1
+        assert metrics["accuracy"].value < 1
+    (row,) = metrics["confidence_scoped_auc"].metadata["field_rows_sample"]
+    assert row["predicted_path"] == row["matched_gt_path"] == field
+    assert row["confidence"] == 0.9
+    assert row["correct"] == bool(expected_score)
+    coverage = metrics["confidence_signal_coverage"]
+    assert coverage.value == 1
+    assert coverage.metadata["emitted_leaf_count"] == coverage.metadata["scored_leaf_count"] == 1
+
+    test_json = tmp_path / "doc.test.json"
+    result_json = tmp_path / "doc.result.json"
+    test_json.write_text(
+        json.dumps(
+            {
+                "data_schema": case.data_schema,
+                "expected_output": case.expected_output,
+                "test_rules": [rule.model_dump() for rule in case.get_extract_field_rules()],
+            }
+        ),
+        encoding="utf-8",
+    )
+    result_json.write_text(inference.model_dump_json(), encoding="utf-8")
+    payload = build_doc_payload(
+        {
+            "id": "doc",
+            "description": "",
+            "domain": "",
+            "source": "",
+            "notes": "",
+            "phi_present": False,
+            "schema_leaves": 2,
+            "gt_leaves": 2,
+            "pages": 1,
+            "paths": {
+                "dataset_dir": str(tmp_path),
+                "pdf": str(tmp_path / "doc.pdf"),
+                "test_json": str(test_json),
+                "result_json": str(result_json),
+                "pdf_url": None,
+                "markdown": None,
+            },
+            "metrics_from_report": {},
+        },
+        include_details=True,
+    )
+    (viewer_row,) = payload["field_rows"]
+    assert viewer_row["matched_gt_path"] == field
+    assert viewer_row["correct"] == bool(expected_score)
+    assert viewer_row["confidence"] == 0.9
+    assert payload["metrics"]["confidence_signal_emitted_leaf_count"] == 1
+    assert payload["metrics"]["confidence_signal_scored_leaf_count"] == 1
+    assert inference.output.field_citations[0].field_path == citation_path

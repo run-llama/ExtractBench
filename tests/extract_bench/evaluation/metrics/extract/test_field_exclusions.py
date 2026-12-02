@@ -258,3 +258,61 @@ def test_exclusion_cannot_turn_literal_value_field_into_transport_wrapper() -> N
     result = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
     assert result.value == 0
     assert result.metadata["expected_cells"] == result.metadata["predicted_cells"] == 1
+
+
+@pytest.mark.parametrize("sibling", [{"description": "diagnostic metadata"}, {"type": "object"}])
+def test_metadata_siblings_cannot_credit_fully_excluded_containers(sibling: dict[str, Any]) -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number"},
+            "diagnostics": {
+                "allOf": [
+                    {"type": "object", "properties": {"confidence": {"type": "number"}}},
+                    sibling,
+                ],
+            },
+        },
+    }
+    metrics = compute_unified_evidence_metrics(
+        {"amount": 10, "diagnostics": {"confidence": 1}},
+        {"amount": 999, "diagnostics": {"confidence": 0.2}},
+        [ExtractFieldTestRule(field_path="diagnostics.confidence", exclude_from_metrics=True, evidence=[])],
+        data_schema=schema,
+    )
+    f1 = next(metric for metric in metrics if metric.metric_name == "extract_unified_value_f1")
+    assert f1.value == 0
+    assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 1
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+@pytest.mark.parametrize("citation_path", ["value.amount", "value"])
+def test_transport_citation_projection_preserves_leaf_grounding_without_promoting_root_boxes(
+    as_dict: bool,
+    citation_path: str,
+) -> None:
+    from extract_bench.schemas.extract_output import FieldCitation
+
+    schema = {"properties": {"amount": {"type": "number"}, "confidence": {"type": "number"}}}
+    bbox = [0.1, 0.1, 0.2, 0.1]
+    citation = {"field_path": citation_path, "page": 1, "bbox": bbox, "confidence": 0.9}
+    rules = [
+        ExtractFieldTestRule(field_path="confidence", exclude_from_metrics=True, evidence=[]),
+        ExtractFieldTestRule(field_path="amount", evidence=[{"value": 10, "page": 1, "bbox": bbox}]),
+    ]
+    actual = {"value": {"amount": 10, "confidence": 0.2}}
+    original = copy.deepcopy(actual)
+    metrics = {
+        metric.metric_name: metric
+        for metric in compute_unified_evidence_metrics(
+            {"amount": 10, "confidence": 1},
+            actual,
+            rules,
+            [citation if as_dict else FieldCitation.model_validate(citation)],
+            data_schema=schema,
+        )
+    }
+    assert metrics["extract_unified_value_f1"].value == 1
+    assert metrics["extract_unified_grounded_f1"].value == (1 if citation_path == "value.amount" else 0)
+    assert citation["field_path"] == citation_path
+    assert actual == original

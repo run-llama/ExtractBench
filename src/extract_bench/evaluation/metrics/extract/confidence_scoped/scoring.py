@@ -35,15 +35,17 @@ def _citation_reference_text(citation: FieldCitation) -> str:
     return ""
 
 
-def value_path_prefix(data: Any) -> str:
+def value_path_prefix(data: Any, *, data_schema: dict[str, Any] | None = None) -> str:
     """Translate Value F1 cell paths back to the corresponding input paths."""
-    return "value." if unwrap_value(data) is not data else ""
+    return "value." if unwrap_value(data, data_schema=data_schema) is not data else ""
 
 
 def confidence_signals_by_path(
     extracted_data: Any,
     field_citations: Sequence[FieldCitation],
     value_cells: Sequence[ValueCell],
+    *,
+    data_schema: dict[str, Any] | None = None,
 ) -> dict[str, tuple[float, FieldCitation]]:
     """Resolve confidence for emitted cells, retaining the source citation.
 
@@ -53,8 +55,10 @@ def confidence_signals_by_path(
     remain unchanged; their geometry is not promoted to the array. A cell with
     no direct or element-derived score inherits its nearest scored object ancestor.
     """
-    prefix = value_path_prefix(extracted_data)
+    prefix = value_path_prefix(extracted_data, data_schema=data_schema)
     predictions = dict(iter_field_values(extracted_data, include_containers=True))
+    if isinstance(extracted_data, dict):
+        predictions[""] = extracted_data
     signals: dict[str, tuple[float, FieldCitation]] = {}
     for citation in field_citations:
         score = clamp_confidence(citation.confidence)
@@ -99,6 +103,10 @@ def confidence_signals_by_path(
             if ancestor in signals and isinstance(predictions.get(ancestor), dict):
                 resolved[path] = signals[ancestor]
                 break
+        # A consumed transport wrapper can supply object confidence at the
+        # document root. It contributes confidence without promoting its box.
+        if path not in resolved and "" in signals and isinstance(extracted_data, dict):
+            resolved[path] = signals[""]
     return resolved
 
 
@@ -114,8 +122,8 @@ def build_confidence_field_rows(
     """Join confidence signals to the cells Value F1 actually graded."""
     if len(value_cells) == 0 or not any(clamp_confidence(c.confidence) is not None for c in field_citations):
         return []
-    pred_prefix = value_path_prefix(extracted_data)
-    gt_prefix = value_path_prefix(expected_output)
+    pred_prefix = value_path_prefix(extracted_data, data_schema=data_schema)
+    gt_prefix = value_path_prefix(expected_output, data_schema=data_schema)
     by_path = {cell.pred_path: cell for cell in value_cells if cell.pred_path is not None}
     verified = {rule.field_path for rule in field_rules if rule.verified}
     predictions = dict(iter_field_values(extracted_data, include_containers=True))
@@ -131,6 +139,7 @@ def build_confidence_field_rows(
         extracted_data,
         field_citations,
         value_cells,
+        data_schema=data_schema,
     ).items():
         cell_path = signal_path.removeprefix(pred_prefix)
         cell = by_path.get(cell_path)
@@ -171,6 +180,8 @@ def augrc_groups(
     signals: Mapping[str, tuple[float, FieldCitation]],
     pred_prefix: str,
     expected_output: Any,
+    *,
+    data_schema: dict[str, Any] | None = None,
 ) -> list[tuple[float, int, int]]:
     """Count evaluated fields and errors at each exact score in one document."""
     counts: dict[float, list[int]] = defaultdict(lambda: [0, 0])
@@ -198,7 +209,7 @@ def augrc_groups(
     # Credit a missing blank within a represented record. An entirely absent
     # document or dropped array record contributes no synthetic ranked fields.
     if len(omitted) > 0 and len(counts) > 0:
-        gt_prefix = value_path_prefix(expected_output)
+        gt_prefix = value_path_prefix(expected_output, data_schema=data_schema)
         for gt_path, value in iter_field_values(expected_output):
             path = gt_path.removeprefix(gt_prefix)
             if path not in omitted or not (value is None or isinstance(value, str) and value.strip() == ""):

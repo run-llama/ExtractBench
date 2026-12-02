@@ -113,7 +113,10 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     peel_exact_row_matches,
     unwrap_value,
 )
-from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields
+from extract_bench.evaluation.metrics.extract.field_exclusions import (
+    project_evaluation_citations,
+    project_evaluation_fields,
+)
 from extract_bench.evaluation.metrics.extract.json_subset_match import normalize_date_string
 from extract_bench.inference.providers.extract.citations import format_field_path
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import (
@@ -1766,6 +1769,7 @@ def compute_unified_evidence_metrics(
     ``value_cells`` collects every Value-F1 leaf, including one-sided misses
     and cells with no citations. Paths address the normalized scoring inputs.
     """
+    field_citations = project_evaluation_citations(extracted_data, data_schema, field_rules, field_citations or [])
     expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
         expected_output,
         extracted_data,

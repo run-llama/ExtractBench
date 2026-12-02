@@ -15,6 +15,20 @@ _SCHEMA_PATH = re.compile(r"[^.\[\]]+(?:\[\])?(?:\.[^.\[\]]+(?:\[\])?)*")
 _INDEX = re.compile(r"\[\d+\]")
 
 
+def _has_scored_content(node: Mapping[str, Any]) -> bool:
+    """Distinguish declared values from metadata and empty container shells."""
+    if len(node.get("properties", {})) > 0 or isinstance(node.get("items"), Mapping):
+        return True
+    types = node.get("type", [])
+    if isinstance(types, str):
+        types = [types]
+    if any(kind in ("string", "number", "integer", "boolean") for kind in types):
+        return True
+    if node.get("const") is not None or any(value is not None for value in node.get("enum", [])):
+        return True
+    return any(_has_scored_content(child) for keyword in ("anyOf", "oneOf", "allOf") for child in node.get(keyword, []))
+
+
 def project_evaluation_fields(
     expected: Any,
     actual: Any,
@@ -81,9 +95,9 @@ def project_evaluation_fields(
                     out[keyword] = kept_branches
                 else:
                     out.pop(keyword)
-                retained_content |= any(child.get("type") not in ("null", ["null"]) for child in kept_branches)
+                retained_content |= any(_has_scored_content(child) for child in kept_branches)
         # Sibling properties and combinators all contribute to the scoring
-        # shape. An empty local properties block does not erase allOf facts.
+        # shape. Metadata and object shells cannot preserve an excluded container.
         if changed and not retained_content:
             removed_candidates.add(path)
             return None
@@ -150,6 +164,32 @@ def project_evaluation_fields(
         projected_schema,
         projected_rules,
     )
+
+
+def project_evaluation_citations(
+    actual: Any,
+    schema: dict[str, Any] | None,
+    rules: Sequence[ExtractFieldTestRule],
+    citations: Sequence[Any],
+) -> list[Any]:
+    """Translate citation copies when exclusion consumes a transport wrapper.
+
+    Recognition uses the original schema, so an excluded literal ``value``
+    property cannot redirect its citations to a surviving factual sibling.
+    The wrapper's object citation becomes a root confidence signal; its box
+    stays at the root and is never copied to individual factual fields.
+    """
+    if not any(rule.exclude_from_metrics for rule in rules) or unwrap_value(actual, data_schema=schema) is actual:
+        return list(citations)
+    projected = []
+    for citation in citations:
+        path = citation.get("field_path", "") if isinstance(citation, Mapping) else citation.field_path
+        path = "" if path == "value" else path.removeprefix("value.")
+        if isinstance(citation, Mapping):
+            projected.append({**citation, "field_path": path})
+        else:
+            projected.append(citation.model_copy(update={"field_path": path}))
+    return projected
 
 
 def validate_matching_exclusions(

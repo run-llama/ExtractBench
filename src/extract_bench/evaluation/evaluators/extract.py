@@ -19,6 +19,7 @@ from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
 )
 from extract_bench.evaluation.metrics.extract.field_exclusions import (
+    project_evaluation_citations,
     project_evaluation_fields,
     validate_matching_exclusions,
 )
@@ -173,6 +174,7 @@ def prepare_extract_scoring_inputs(
         data_schema=test_case.data_schema,
     )
     extracted_data, expected_output = _normalize_eob_layouts(normalization.extracted_data, test_case.expected_output)
+    field_citations = project_evaluation_citations(extracted_data, test_case.data_schema, field_rules, field_citations)
     expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
         expected_output,
         extracted_data,

@@ -457,8 +457,9 @@ def confidence_signal_coverage_summary(
     value_cells: Sequence[ValueCell],
     *,
     expected_output: Any | None = None,
+    data_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    prefix = value_path_prefix(extracted_data)
+    prefix = value_path_prefix(extracted_data, data_schema=data_schema)
     if len(value_cells) > 0:
         scored_cell_paths = {prefix + cell.pred_path for cell in value_cells if cell.pred_path is not None}
         emitted_paths = scored_cell_paths.intersection(
@@ -468,7 +469,7 @@ def confidence_signal_coverage_summary(
     else:
         emitted_paths = {path for path, _ in iter_field_values(extracted_data)}
         coverage_scope = "emitted_scalar_leaves"
-    signals = confidence_signals_by_path(extracted_data, field_citations, value_cells)
+    signals = confidence_signals_by_path(extracted_data, field_citations, value_cells, data_schema=data_schema)
     scored_paths = emitted_paths.intersection(signals)
     source_paths = {
         source if source in signals else prefix + source.removeprefix(prefix)
@@ -518,7 +519,14 @@ def confidence_signal_coverage_summary(
         "coverage_scope": coverage_scope,
     }
     if expected_output is not None:
-        result[AUGRC_GROUPS] = augrc_groups(value_cells, emitted_paths, signals, prefix, expected_output)
+        result[AUGRC_GROUPS] = augrc_groups(
+            value_cells,
+            emitted_paths,
+            signals,
+            prefix,
+            expected_output,
+            data_schema=data_schema,
+        )
     return result
 
 
@@ -527,12 +535,14 @@ def _confidence_signal_coverage_metric(
     field_citations: Sequence[FieldCitation],
     value_cells: Sequence[ValueCell],
     expected_output: Any | None,
+    data_schema: dict[str, Any] | None,
 ) -> MetricValue:
     coverage = confidence_signal_coverage_summary(
         extracted_data,
         field_citations,
         value_cells,
         expected_output=expected_output,
+        data_schema=data_schema,
     )
     return MetricValue(
         metric_name="confidence_signal_coverage",
@@ -581,6 +591,7 @@ def compute_confidence_scoped_metrics(
         field_citations,
         value_cells,
         expected_output,
+        data_schema,
     )
     if (
         not rows
