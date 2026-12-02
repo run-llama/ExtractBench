@@ -39,9 +39,8 @@ Dataset JSONL stores `_identity_hints` as a JSON string. Downloaded sidecars and
 
 ## Excluding diagnostic fields from evaluation
 
-Set `exclude_from_metrics: true` on an evaluation field rule to retain a field
-in extraction requests and saved outputs while excluding it from row alignment,
-Value F1 and grounding denominators. For example:
+Set `exclude_from_metrics: true` to keep a field in extraction outputs while
+excluding it from matching and scoring:
 
 ```json
 {
@@ -54,12 +53,6 @@ Value F1 and grounding denominators. For example:
 }
 ```
 
-Exclusion paths address schema fields: `[]` applies to every array row, including
-extra predicted rows. Concrete row indices and paths missing from the schema
-raise an error. Conflicting `match_by` rules or identity hints that reference excluded fields
-raise `ValueError` before matching. This includes composite keys and identity
-objects containing an excluded descendant.
-Exclusion is explicit; `source_policy: open_ended` alone does not exclude a field. Historical scores need rescoring when an exclusion changes.
-
-A schema-declared `value` property is document content and takes precedence over
-transport-wrapper unwrapping, including when exclusions leave it as the only key.
+`[]` applies to every record. Excluded fields cannot be used by `match_by` or
+identity hints. `source_policy: open_ended` alone does not exclude a field.
+Rescore saved outputs after changing exclusions.
