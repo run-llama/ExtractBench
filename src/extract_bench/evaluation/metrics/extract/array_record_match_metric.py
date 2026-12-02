@@ -88,13 +88,13 @@ def _normalize_text(value: str) -> str:
 
 
 def unwrap_value(value: Any, *, data_schema: Mapping[str, Any] | None = None) -> Any:
+    if not isinstance(value, dict) or len(value) != 1 or "value" not in value:
+        return value
     # A schema-declared value property is document content, even when it is
     # the only property left after evaluation exclusions.
     if data_schema is not None and "value" in schema_properties(resolve_refs(dict(data_schema))):
         return value
-    if isinstance(value, dict) and set(value) == {"value"}:
-        return value["value"]
-    return value
+    return value["value"]
 
 
 def normalize_dates_deep(value: Any) -> Any:

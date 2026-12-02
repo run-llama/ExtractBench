@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -710,3 +711,9 @@ def test_numeric_minus_glyphs_match_without_changing_ranges_or_identifiers(
 ) -> None:
     assert cell_match(expected, actual, "min", fuzzy_field_thresholds={}) is matches
     assert (_cell_key(expected) == _cell_key(actual)) is matches
+
+
+@pytest.mark.parametrize("data", [{"amount": 10}, {"value": 10, "confidence": 0.2}])
+def test_non_wrapper_outputs_skip_schema_resolution(data: dict[str, float]) -> None:
+    with patch.object(array_record_match_metric, "resolve_refs", side_effect=AssertionError("Unnecessary schema copy")):
+        assert array_record_match_metric.unwrap_value(data, data_schema=_schema()) is data
