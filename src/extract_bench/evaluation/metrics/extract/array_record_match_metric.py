@@ -122,6 +122,17 @@ def normalize_ws(value: str) -> str:
     return normalized
 
 
+def same_json_value(left: Any, right: Any) -> bool:
+    """Compare JSON values without treating booleans as numbers."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(same_json_value(a, b) for a, b in zip(left, right, strict=True))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(same_json_value(value, right[key]) for key, value in left.items())
+    return bool(left == right)
+
+
 def cell_match[K: CellKey](
     expected: Any,
     actual: Any,
@@ -141,15 +152,14 @@ def cell_match[K: CellKey](
         )
     if isinstance(expected, str) and isinstance(actual, str):
         return normalize_ws(expected) == normalize_ws(actual)
-    # JSON scalars compare with ``==`` (``0 != None``).
-    return bool(expected == actual)
+    return same_json_value(expected, actual)
 
 
 _UNHASHABLE = object()
 
 
 def _eq_key(value: Any) -> Any:
-    """Hashable snapshot of Python ``==`` for intern (not the string-cell rule).
+    """Hashable snapshot of typed JSON equality (not the string-cell rule).
 
     JSON containers freeze to tagged tuples so intern keys stay plain hashable
     values (no FrozenDict) and JSON-dump after replacing tuples with lists:
@@ -160,6 +170,8 @@ def _eq_key(value: Any) -> Any:
     freeze (mixed incomparable dict keys, a set, ...) stays ``_UNHASHABLE`` so
     that column falls back to pairwise compare.
     """
+    if isinstance(value, bool):
+        return ("b", value)
     if isinstance(value, list):
         parts = tuple(_eq_key(item) for item in value)
         if any(part is _UNHASHABLE for part in parts):
@@ -192,7 +204,7 @@ def _cell_key(
     """Hashable interning key that mirrors ``cell_match`` for non-fuzzy fields.
 
     Two cells share a key iff ``cell_match`` returns True (strings compared
-    with ``normalize_ws``, everything else by ``==``). Strings are tagged
+    with ``normalize_ws``, everything else by ``same_json_value``). Strings are tagged
     apart from non-strings so a normalized string can never collide with a
     look-alike scalar, exactly as ``cell_match`` keeps its str/str branch
     distinct from the ``==`` fallback. List and dict cells freeze to tagged
@@ -205,13 +217,7 @@ def _cell_key(
     """
     if isinstance(value, str):
         return ("s", normalize_ws(value))
-    if isinstance(value, (list, dict)):
-        return _eq_key(value)
-    try:
-        hash(value)
-    except TypeError:
-        return _UNHASHABLE
-    return ("v", value)
+    return _eq_key(value)
 
 
 def _intern_field[K: CellKey](
@@ -375,8 +381,8 @@ def _add_fuzzy_column_mismatches[K: CellKey](
                 )
                 if expected_norm is not None and actual_norm is not None
                 # Not two strings: ``cell_match`` skips both string branches
-                # and falls through to the plain ``==`` compare.
-                else not bool(expected_value == actual_value)
+                # and falls through to typed JSON equality.
+                else not same_json_value(expected_value, actual_value)
             )
             for expected_norm, expected_value in expected_cells
         ]

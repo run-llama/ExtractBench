@@ -111,6 +111,7 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     normalize_dates_deep,
     normalize_ws,
     peel_exact_row_matches,
+    same_json_value,
     unwrap_value,
 )
 from extract_bench.evaluation.metrics.extract.json_subset_match import normalize_date_string
@@ -821,7 +822,7 @@ class Scorer:
                 if alt is None or len(alt) == 0:
                     continue
                 canon = _read_segments(erow, segments=path, item_sch=item_sch)
-                if any(value != canon for value in alt):
+                if any(not same_json_value(value, canon) for value in alt):
                     return True
         return False
 
@@ -899,7 +900,7 @@ class Scorer:
                     alt = self._alt.get(f"{gt_field}[{i}].{_gt_rel_path(path)}")
                     cand = [canon]
                     if alt:
-                        cand += [v for v in alt if v != canon and v not in cand]
+                        cand.extend(v for v in alt if not any(same_json_value(v, old) for old in cand))
                     row_cands.append(cand)
                 exp_cands.append(row_cands)
             for j, arow in enumerate(act_rows):
@@ -1142,7 +1143,7 @@ class Scorer:
                 if (
                     ids is not None
                     and path not in self._normalizers
-                    and all(alt == value for alt in self._alt.get(path, ()))
+                    and all(same_json_value(alt, value) for alt in self._alt.get(path, ()))
                 ):
                     actual_ids, expected_ids = ids
                     weights += actual_ids == expected_ids[i]
@@ -1185,10 +1186,10 @@ class Scorer:
             exp_end, act_end = len(exp_rows), len(act_rows)
             start = 0
             pairs: dict[int, int] = {}
-            while start < min(exp_end, act_end) and exp_rows[start] == act_rows[start]:
+            while start < min(exp_end, act_end) and same_json_value(exp_rows[start], act_rows[start]):
                 pairs[start] = start
                 start += 1
-            while start < min(exp_end, act_end) and exp_rows[exp_end - 1] == act_rows[act_end - 1]:
+            while start < min(exp_end, act_end) and same_json_value(exp_rows[exp_end - 1], act_rows[act_end - 1]):
                 exp_end -= 1
                 act_end -= 1
                 pairs[exp_end] = act_end
@@ -1597,7 +1598,7 @@ def build_value_evidence(
                 continue
             value = normalize_dates_deep(entry.value) if normalize_dates else entry.value
             for group_value, group_pages, group_boxes in entries_by_value:
-                if group_value == value:
+                if same_json_value(group_value, value):
                     pages, boxes = group_pages, group_boxes
                     break
             else:
