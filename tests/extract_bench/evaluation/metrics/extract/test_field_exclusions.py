@@ -1,0 +1,125 @@
+from __future__ import annotations
+
+import copy
+from typing import Any
+
+import pytest
+
+from extract_bench.evaluation.metrics.extract.unified_evidence_metric import compute_unified_evidence_metrics
+from extract_bench.test_cases.schema import ExtractFieldTestRule
+
+
+def test_excluded_diagnostics_do_not_affect_alignment_counts_or_mutate_requests() -> None:
+    schema = {
+        "type": "object",
+        "properties": {"rows": {"type": "array", "items": {"$ref": "#/$defs/row"}}},
+        "$defs": {
+            "row": {
+                "type": "object",
+                "required": ["amount", "confidence"],
+                "properties": {"amount": {"type": "number"}, "confidence": {"type": "number"}},
+            }
+        },
+    }
+    expected = {"rows": [{"amount": 1, "confidence": 1}, {"amount": 2, "confidence": 0}]}
+    actual = {"rows": [{"amount": 2, "confidence": 1}, {"amount": 1, "confidence": 0}]}
+    originals = copy.deepcopy((expected, actual, schema))
+    rules = [ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[])]
+
+    def scored(prediction: Any) -> Any:
+        return next(
+            m
+            for m in compute_unified_evidence_metrics(expected, prediction, rules, data_schema=schema)
+            if m.metric_name == "extract_unified_value_f1"
+        )
+
+    result = scored(actual)
+    assert result.value == 1
+    assert result.metadata["expected_cells"] == result.metadata["predicted_cells"] == 2
+    assert (expected, actual, schema) == originals
+    assert scored({"rows": [{"amount": 2}, {"amount": 1}]}).value == 1
+    extra = scored({"rows": actual["rows"] + [{"amount": 3, "confidence": 0.5}]})
+    assert extra.metadata["predicted_cells"] == 3
+    assert extra.value == pytest.approx(0.8)
+    assert scored({"rows": [{"amount": 9, "confidence": 1}, {"amount": 2, "confidence": 0}]}).value == 0.5
+
+
+def test_exclusion_removes_fully_excluded_nested_containers_and_grounding() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number"},
+            "diagnostics": {"type": "object", "properties": {"confidence": {"type": "number"}}},
+        },
+    }
+    rules = [
+        ExtractFieldTestRule(
+            field_path="diagnostics.confidence",
+            exclude_from_metrics=True,
+            evidence=[{"value": 1, "page": 1, "bbox": [0, 0, 1, 1]}],
+        )
+    ]
+    metrics = compute_unified_evidence_metrics(
+        {"amount": 1, "diagnostics": {"confidence": 1}},
+        {"amount": 1, "diagnostics": {"confidence": 0.1}},
+        rules,
+        data_schema=schema,
+    )
+    f1 = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    assert f1.value == 1
+    assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 1
+    assert not any(m.metric_name.startswith("extract_unified_grounded") for m in metrics)
+
+
+@pytest.mark.parametrize("path", ["rows[0].confidence", "rows[].missing"])
+def test_exclusion_rejects_row_specific_or_missing_schema_paths(path: str) -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "rows": {"type": "array", "items": {"type": "object", "properties": {"confidence": {"type": "number"}}}}
+        },
+    }
+    with pytest.raises(ValueError):
+        compute_unified_evidence_metrics(
+            {"rows": []},
+            {"rows": []},
+            [ExtractFieldTestRule(field_path=path, exclude_from_metrics=True)],
+            data_schema=schema,
+        )
+
+
+@pytest.mark.parametrize("diagnostics", [{"confidence": 0.2}, None])
+def test_excluding_only_child_of_nullable_object_cannot_credit_an_empty_container(diagnostics: Any) -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "amount": {"type": "number"},
+            "diagnostics": {
+                "anyOf": [{"type": "object", "properties": {"confidence": {"type": "number"}}}, {"type": "null"}]
+            },
+        },
+    }
+    rules = [ExtractFieldTestRule(field_path="diagnostics.confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = compute_unified_evidence_metrics(
+        {"amount": 1, "diagnostics": {"confidence": 1}},
+        {"amount": 0, "diagnostics": diagnostics},
+        rules,
+        data_schema=schema,
+    )
+    f1 = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    assert f1.value == 0
+    assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 1
+
+
+def test_exclusion_applies_inside_supported_top_level_value_wrapper() -> None:
+    schema = {"type": "object", "properties": {"amount": {"type": "number"}, "confidence": {"type": "number"}}}
+    rules = [ExtractFieldTestRule(field_path="confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = compute_unified_evidence_metrics(
+        {"value": {"amount": 1, "confidence": 1}},
+        {"value": {"amount": 1, "confidence": 0.2}},
+        rules,
+        data_schema=schema,
+    )
+    f1 = next(m for m in metrics if m.metric_name == "extract_unified_value_f1")
+    assert f1.value == 1
+    assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 1

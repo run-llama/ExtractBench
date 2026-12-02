@@ -333,3 +333,28 @@ def test_windowed_aggregates_include_late_and_failed_documents(tmp_path: Path) -
     assert aggregate["micro_extract_evidence_value_pass_rate@30m"] == 0.25
     assert aggregate["micro_extract_evidence_value_pass_rate@3h"] == 0.5
     assert aggregate["micro_extract_evidence_value_pass_rate"] == 0.25
+
+
+def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_case() -> None:
+    case = _test_case()
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"amount": {"type": "number"}, "confidence": {"type": "number"}},
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"amount": 42, "confidence": 1}]}
+    case.test_rules = [ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[])]
+    inference = _inference_result({"rows": [{"amount": 42, "confidence": 0.25}]})
+    bundle = ExtractEvaluator().compute_metrics(inference, case)
+    metrics = {m.metric_name: m.value for m in bundle.metrics}
+    assert metrics["accuracy"] == metrics["array_record_f1"] == metrics["extract_unified_value_f1"] == 1
+    assert case.expected_output["rows"][0]["confidence"] == 1
+    assert inference.output.extracted_data["rows"][0]["confidence"] == 0.25
+    assert "confidence" in case.data_schema["properties"]["rows"]["items"]["properties"]

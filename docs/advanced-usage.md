@@ -36,3 +36,25 @@ are skipped. These describe client admission, not backend worker capacity.
 For `.test.json` annotations, `_identity_hints` can declare row identity beside `data_schema`, for example `"_identity_hints": {"holdings": ["cusip"]}`. Array-record metrics use these hints to partition top-level arrays only when the residual assignment exceeds 100 million cells after exact-row matching. Each bucket keeps the same cap; smaller assignments remain keyless. Hints are evaluation-only and are not added to the schema sent to providers.
 
 Dataset JSONL stores `_identity_hints` as a JSON string. Downloaded sidecars and Harbor verifier references decode it into an object.
+
+## Excluding diagnostic fields from evaluation
+
+Set `exclude_from_metrics: true` on an evaluation field rule to retain a field
+in extraction requests and saved outputs while excluding it from row alignment,
+Value F1 and grounding denominators. For example:
+
+```json
+{
+  "_field_rules": {
+    "records[].confidence": {
+      "exclude_from_metrics": true,
+      "evidence": []
+    }
+  }
+}
+```
+
+Exclusion paths address schema fields: `[]` applies to every array row, including
+extra predicted rows. Concrete row indices and paths missing from the schema
+raise an error. Exclusion is explicit; `source_policy: open_ended` alone does
+not exclude a field. Historical scores need rescoring when an exclusion changes.

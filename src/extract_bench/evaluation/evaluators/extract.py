@@ -18,6 +18,7 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
 )
+from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields
 from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
     JsonSubsetMatchMetric,
 )
@@ -140,6 +141,7 @@ class ExtractScoringInputs:
     identity_keys_by_path: dict[tuple[str, ...], list[str]]
     skip_field_paths: list[str]
     field_rules: list[ExtractFieldTestRule]
+    data_schema: dict[str, Any] | None
 
     def compute_unified_metrics(
         self,
@@ -150,7 +152,7 @@ class ExtractScoringInputs:
             extracted_data=self.extracted_data,
             field_rules=self.field_rules,
             field_citations=self.field_citations,
-            data_schema=self.test_case.data_schema,
+            data_schema=self.data_schema,
             value_cells=value_cells,
         )
 
@@ -167,8 +169,15 @@ def prepare_extract_scoring_inputs(
         data_schema=test_case.data_schema,
     )
     extracted_data, expected_output = _normalize_eob_layouts(normalization.extracted_data, test_case.expected_output)
+    expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
+        expected_output,
+        extracted_data,
+        test_case.data_schema,
+        field_rules,
+    )
     return ExtractScoringInputs(
         test_case=test_case,
+        data_schema=data_schema,
         extracted_data=extracted_data,
         expected_output=expected_output,
         field_citations=field_citations,
@@ -306,7 +315,7 @@ class ExtractEvaluator(BaseEvaluator):
                 expected=expected_output,
                 actual=extracted_data,
                 identity_keys_by_path=identity_keys_by_path,
-                data_schema=test_case.data_schema,
+                data_schema=inputs.data_schema,
             )
             metrics.append(accuracy_metric)
 
@@ -314,7 +323,7 @@ class ExtractEvaluator(BaseEvaluator):
                 self._array_record_metric.compute(
                     expected=expected_output,
                     actual=extracted_data,
-                    data_schema=test_case.data_schema,
+                    data_schema=inputs.data_schema,
                     identity_keys_by_field=top_level_identity_fields(getattr(test_case, "identity_hints", None)),
                 )
             )
@@ -325,9 +334,7 @@ class ExtractEvaluator(BaseEvaluator):
 
             # Calculate field-level accuracy if both are dicts
             if isinstance(expected_output, dict) and isinstance(extracted_data, dict):
-                schema_props = (
-                    test_case.data_schema.get("properties") if isinstance(test_case.data_schema, dict) else None
-                )
+                schema_props = inputs.data_schema.get("properties") if isinstance(inputs.data_schema, dict) else None
                 for key in expected_output.keys():
                     expected_value = expected_output.get(key)
                     actual_value = extracted_data.get(key)
@@ -364,7 +371,7 @@ class ExtractEvaluator(BaseEvaluator):
                 expected_output=expected_output,
                 field_rules=inputs.field_rules,
                 field_citations=inputs.field_citations,
-                data_schema=test_case.data_schema,
+                data_schema=inputs.data_schema,
                 value_cells=scored_cells,
             )
         )
