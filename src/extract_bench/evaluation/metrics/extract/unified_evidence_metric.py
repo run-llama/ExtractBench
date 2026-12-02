@@ -114,6 +114,10 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     same_json_value,
     unwrap_value,
 )
+from extract_bench.evaluation.metrics.extract.field_exclusions import (
+    project_evaluation_citations,
+    project_evaluation_fields,
+)
 from extract_bench.evaluation.metrics.extract.json_subset_match import normalize_date_string
 from extract_bench.inference.providers.extract.citations import format_field_path
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import (
@@ -1766,8 +1770,15 @@ def compute_unified_evidence_metrics(
     ``value_cells`` collects every Value-F1 leaf, including one-sided misses
     and cells with no citations. Paths address the normalized scoring inputs.
     """
-    expected = unwrap_value(expected_output)
-    actual = unwrap_value(extracted_data)
+    field_citations = project_evaluation_citations(extracted_data, data_schema, field_rules, field_citations or [])
+    expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
+        expected_output,
+        extracted_data,
+        data_schema,
+        field_rules,
+    )
+    expected = unwrap_value(expected_output, data_schema=data_schema)
+    actual = unwrap_value(extracted_data, data_schema=data_schema)
     if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
         return []
     if normalize_dates:

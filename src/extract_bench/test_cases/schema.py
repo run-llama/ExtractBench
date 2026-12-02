@@ -308,6 +308,14 @@ class ExtractFieldTestRule(BaseModel):
             "{'text': 'case_insensitive', 'category': 'enum'}. None = legacy default."
         ),
     )
+    exclude_from_metrics: bool = Field(
+        default=False,
+        description=(
+            "Evaluation-only exclusion from matching and metric denominators. "
+            "Use a schema field path with [] for all array rows, such as rows[].confidence. "
+            "This does not alter the extraction schema, request, reference or saved prediction."
+        ),
+    )
     normalizers: list[str] = Field(
         default_factory=list,
         description=(

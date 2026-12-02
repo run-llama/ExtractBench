@@ -333,3 +333,176 @@ def test_windowed_aggregates_include_late_and_failed_documents(tmp_path: Path) -
     assert aggregate["micro_extract_evidence_value_pass_rate@30m"] == 0.25
     assert aggregate["micro_extract_evidence_value_pass_rate@3h"] == 0.5
     assert aggregate["micro_extract_evidence_value_pass_rate"] == 0.25
+
+
+def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_case() -> None:
+    case = _test_case()
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"amount": {"type": "number"}, "confidence": {"type": "number"}},
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"amount": 42, "confidence": 1}]}
+    case.test_rules = [ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[])]
+    inference = _inference_result({"rows": [{"amount": 42, "confidence": 0.25}]})
+    bundle = ExtractEvaluator().compute_metrics(inference, case)
+    metrics = {m.metric_name: m.value for m in bundle.metrics}
+    assert metrics["accuracy"] == metrics["array_record_f1"] == metrics["extract_unified_value_f1"] == 1
+    assert case.expected_output["rows"][0]["confidence"] == 1
+    assert inference.output.extracted_data["rows"][0]["confidence"] == 0.25
+    assert "confidence" in case.data_schema["properties"]["rows"]["items"]["properties"]
+
+
+@pytest.mark.parametrize(
+    ("identity_keys", "hints"),
+    [
+        ("confidence", None),
+        ("record_id,confidence", None),
+        ("record_id", {"rows": "confidence"}),
+        ("record_id", {"rows": ["record_id", "confidence"]}),
+        ("record_id", {"rows": {"fields": ["confidence"]}}),
+    ],
+)
+def test_excluded_matching_keys_are_rejected(identity_keys: str, hints: dict[str, Any] | None) -> None:
+    case = _test_case(HarnessExtractTestCase, identity_hints=hints)
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                        "amount": {"type": "number"},
+                        "confidence": {"type": "number"},
+                    },
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"record_id": "a", "amount": 10, "confidence": 1}]}
+    case.test_rules = [
+        ExtractFieldTestRule(field_path="rows", structural="match_by:" + identity_keys, evidence=[]),
+        ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
+    ]
+    with pytest.raises(ValueError, match="excluded.*confidence"):
+        ExtractEvaluator().compute_metrics(_inference_result(case.expected_output), case)
+
+
+def test_nonexcluded_match_by_keys_are_preserved() -> None:
+    case = _test_case(HarnessExtractTestCase, identity_hints={"rows": ["record_id"]})
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                        "confidence": {"type": "number"},
+                    },
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"record_id": "a", "confidence": 1}, {"record_id": "b", "confidence": 0}]}
+    case.test_rules = [
+        ExtractFieldTestRule(field_path="rows", structural="match_by:record_id", evidence=[]),
+        ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
+    ]
+    bundle = ExtractEvaluator().compute_metrics(
+        _inference_result({"rows": [{"record_id": "b", "confidence": 1}, {"record_id": "a", "confidence": 0}]}), case
+    )
+    assert bundle.inputs.identity_keys_by_path == {("rows",): ["record_id"]}
+    assert case.identity_hints == {"rows": ["record_id"]}
+    assert next(m.value for m in bundle.metrics if m.metric_name == "accuracy") == 1
+
+
+@pytest.mark.parametrize(("prediction", "expected_score"), [(10, 1), (999, 0)])
+@pytest.mark.parametrize(
+    ("wrapped", "citation_path"),
+    [(False, "value"), (True, "value.amount"), (True, "value")],
+    ids=["literal-value", "transport-leaf", "transport-object"],
+)
+def test_excluded_diagnostics_preserve_literal_value_in_metrics_calibration_and_viewer(
+    prediction: int,
+    expected_score: int,
+    wrapped: bool,
+    citation_path: str,
+    tmp_path: Path,
+) -> None:
+    case = _test_case()
+    field = "amount" if wrapped else "value"
+    case.data_schema = {"type": "object", "properties": {field: {"type": "number"}, "confidence": {"type": "number"}}}
+    case.expected_output = {field: 10, "confidence": 1}
+    case.test_rules = [ExtractFieldTestRule(field_path="confidence", exclude_from_metrics=True, evidence=[])]
+    predicted = {field: prediction, "confidence": 0.2}
+    inference = _inference_result({"value": predicted} if wrapped else predicted)
+    assert isinstance(inference.output, ExtractOutput)
+    inference.output.field_citations = [FieldCitation(field_path=citation_path, page=1, confidence=0.9)]
+    metrics = {m.metric_name: m for m in ExtractEvaluator().compute_metrics(inference, case).metrics}
+    assert metrics["extract_unified_value_f1"].value == expected_score
+    if expected_score == 1:
+        assert metrics["accuracy"].value == 1
+    else:
+        assert metrics["accuracy"].value < 1
+    (row,) = metrics["confidence_scoped_auc"].metadata["field_rows_sample"]
+    assert row["predicted_path"] == row["matched_gt_path"] == field
+    assert row["confidence"] == 0.9
+    assert row["correct"] == bool(expected_score)
+    coverage = metrics["confidence_signal_coverage"]
+    assert coverage.value == 1
+    assert coverage.metadata["emitted_leaf_count"] == coverage.metadata["scored_leaf_count"] == 1
+
+    test_json = tmp_path / "doc.test.json"
+    result_json = tmp_path / "doc.result.json"
+    test_json.write_text(
+        json.dumps(
+            {
+                "data_schema": case.data_schema,
+                "expected_output": case.expected_output,
+                "test_rules": [rule.model_dump() for rule in case.get_extract_field_rules()],
+            }
+        ),
+        encoding="utf-8",
+    )
+    result_json.write_text(inference.model_dump_json(), encoding="utf-8")
+    payload = build_doc_payload(
+        {
+            "id": "doc",
+            "description": "",
+            "domain": "",
+            "source": "",
+            "notes": "",
+            "phi_present": False,
+            "schema_leaves": 2,
+            "gt_leaves": 2,
+            "pages": 1,
+            "paths": {
+                "dataset_dir": str(tmp_path),
+                "pdf": str(tmp_path / "doc.pdf"),
+                "test_json": str(test_json),
+                "result_json": str(result_json),
+                "pdf_url": None,
+                "markdown": None,
+            },
+            "metrics_from_report": {},
+        },
+        include_details=True,
+    )
+    (viewer_row,) = payload["field_rows"]
+    assert viewer_row["matched_gt_path"] == field
+    assert viewer_row["correct"] == bool(expected_score)
+    assert viewer_row["confidence"] == 0.9
+    assert payload["metrics"]["confidence_signal_emitted_leaf_count"] == 1
+    assert payload["metrics"]["confidence_signal_scored_leaf_count"] == 1
+    assert inference.output.field_citations[0].field_path == citation_path
