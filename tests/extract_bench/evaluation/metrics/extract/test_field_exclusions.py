@@ -316,3 +316,26 @@ def test_transport_citation_projection_preserves_leaf_grounding_without_promotin
     assert metrics["extract_unified_grounded_f1"].value == (1 if citation_path == "value.amount" else 0)
     assert citation["field_path"] == citation_path
     assert actual == original
+
+
+@pytest.mark.parametrize("array_schema", [{"type": "array"}, {"type": "array", "items": True}])
+def test_exclusion_preserves_factual_arrays_without_object_items(array_schema: dict[str, Any]) -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "anchor": {"type": "string"},
+            "result": {
+                "anyOf": [
+                    {"type": "object", "properties": {"confidence": {"type": "number"}}},
+                    array_schema,
+                ],
+            },
+        },
+    }
+    expected = {"anchor": "same", "result": ["right"]}
+    actual = {"anchor": "same", "result": ["wrong"]}
+    rules = [ExtractFieldTestRule(field_path="result.confidence", exclude_from_metrics=True, evidence=[])]
+    metrics = compute_unified_evidence_metrics(expected, actual, rules, data_schema=schema)
+    f1 = next(metric for metric in metrics if metric.metric_name == "extract_unified_value_f1")
+    assert f1.value == 0.5
+    assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 2

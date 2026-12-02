@@ -22,7 +22,7 @@ def _has_scored_content(node: Mapping[str, Any]) -> bool:
     types = node.get("type", [])
     if isinstance(types, str):
         types = [types]
-    if any(kind in ("string", "number", "integer", "boolean") for kind in types):
+    if any(kind in ("string", "number", "integer", "boolean", "array") for kind in types):
         return True
     if node.get("const") is not None or any(value is not None for value in node.get("enum", [])):
         return True
