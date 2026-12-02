@@ -78,9 +78,7 @@ def test_a_wrong_value_lowers_f1(tmp_path: Path) -> None:
         ({"flag": True, "count": 0.0}, 1.0),
     ],
 )
-def test_json_boolean_and_number_are_distinct(
-    tmp_path: Path, prediction: dict, expected_f1: float
-) -> None:
+def test_json_boolean_and_number_are_distinct(tmp_path: Path, prediction: dict, expected_f1: float) -> None:
     config = {
         "data_schema": {
             "type": "object",
