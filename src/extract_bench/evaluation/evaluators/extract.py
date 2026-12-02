@@ -7,7 +7,7 @@ package's metric selection, adds its own metrics, and builds its own result —
 without either side having to copy the other's metric wiring.
 """
 
-from collections.abc import Mapping, MutableSequence
+from collections.abc import MutableSequence
 from dataclasses import dataclass, field
 from typing import Any, TypeGuard
 
@@ -18,7 +18,10 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
 )
-from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields, project_identity_hints
+from extract_bench.evaluation.metrics.extract.field_exclusions import (
+    project_evaluation_fields,
+    validate_matching_exclusions,
+)
 from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
     JsonSubsetMatchMetric,
 )
@@ -142,7 +145,6 @@ class ExtractScoringInputs:
     skip_field_paths: list[str]
     field_rules: list[ExtractFieldTestRule]
     data_schema: dict[str, Any] | None
-    identity_hints: Mapping[str, Any] | None
 
     def compute_unified_metrics(
         self,
@@ -164,13 +166,13 @@ def prepare_extract_scoring_inputs(
     field_citations: list[FieldCitation],
 ) -> ExtractScoringInputs:
     field_rules = test_case.get_extract_field_rules()
+    validate_matching_exclusions(field_rules, getattr(test_case, "identity_hints", None))
     normalization = normalize_list_prediction(
         extracted_data,
         field_rules,
         data_schema=test_case.data_schema,
     )
     extracted_data, expected_output = _normalize_eob_layouts(normalization.extracted_data, test_case.expected_output)
-    identity_hints = project_identity_hints(getattr(test_case, "identity_hints", None), field_rules)
     expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
         expected_output,
         extracted_data,
@@ -180,7 +182,6 @@ def prepare_extract_scoring_inputs(
     return ExtractScoringInputs(
         test_case=test_case,
         data_schema=data_schema,
-        identity_hints=identity_hints,
         extracted_data=extracted_data,
         expected_output=expected_output,
         field_citations=field_citations,
@@ -327,7 +328,7 @@ class ExtractEvaluator(BaseEvaluator):
                     expected=expected_output,
                     actual=extracted_data,
                     data_schema=inputs.data_schema,
-                    identity_keys_by_field=top_level_identity_fields(inputs.identity_hints),
+                    identity_keys_by_field=top_level_identity_fields(getattr(test_case, "identity_hints", None)),
                 )
             )
 

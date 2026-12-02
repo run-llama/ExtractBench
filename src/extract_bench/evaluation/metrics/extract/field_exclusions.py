@@ -34,6 +34,7 @@ def project_evaluation_fields(
     for path in excluded:
         if _SCHEMA_PATH.fullmatch(path) is None:
             raise ValueError(f"Evaluation exclusion needs a schema path with [] array steps: {path!r}")
+    validate_matching_exclusions(rules)
     if schema is None:
         raise ValueError("Evaluation field exclusions require a data schema")
 
@@ -106,11 +107,6 @@ def project_evaluation_fields(
         if not retained_path(path):
             continue
         updates: dict[str, Any] = {}
-        if rule.structural is not None and rule.structural.startswith("match_by:"):
-            keys = [
-                key for key in parse_match_by_keys(rule.structural.split(":", 1)[1]) if retained_path(f"{path}[].{key}")
-            ]
-            updates["structural"] = "match_by:" + ",".join(keys) if len(keys) > 0 else None
         if rule.evidence is not None:
             updates["evidence"] = [
                 entry.model_copy(update={"value": prune_value(entry.value, path)}) for entry in rule.evidence
@@ -125,28 +121,41 @@ def project_evaluation_fields(
     )
 
 
-def project_identity_hints(
-    hints: Mapping[str, Any] | None,
+def validate_matching_exclusions(
     rules: Sequence[ExtractFieldTestRule],
-) -> Mapping[str, Any] | None:
-    """Drop excluded identity keys from scoring hints, preserving original hints.
+    identity_hints: Mapping[str, Any] | None = None,
+) -> None:
+    """Reject matching declarations that reference excluded fields.
 
-    Hint array paths omit array steps (``claims.services``); exclusion paths
-    include them (``claims[].services[].confidence``). Normalize only that path
-    notation so an excluded key cannot survive as an all-null identity column.
+    Array indexes and [] steps are normalized for comparisons with hint paths.
+    An identity key overlapping an excluded subtree is invalid too: matching
+    that object would depend on how its excluded children were projected.
     """
-    excluded = {rule.field_path.replace("[]", "") for rule in rules if rule.exclude_from_metrics}
-    if hints is None or len(excluded) == 0:
-        return hints
-    projected = {}
-    for path, spec in hints.items():
+    excluded = {
+        _INDEX.sub("", rule.field_path).replace("[]", ""): rule.field_path
+        for rule in rules
+        if rule.exclude_from_metrics
+    }
+    if len(excluded) == 0:
+        return
+
+    def check_key(path: str, declaration: str) -> None:
+        conflicts = sorted(
+            original
+            for prefix, original in excluded.items()
+            if path == prefix or path.startswith(prefix + ".") or prefix.startswith(path + ".")
+        )
+        if len(conflicts) > 0:
+            raise ValueError(f"{declaration} references excluded fields: {conflicts}")
+
+    for rule in rules:
+        if rule.structural is None or not rule.structural.startswith("match_by:"):
+            continue
+        array_path = _INDEX.sub("", rule.field_path).replace("[]", "")
+        for key in parse_match_by_keys(rule.structural.split(":", 1)[1]):
+            check_key(f"{array_path}.{key}", f"match_by at {rule.field_path!r}")
+    for array_path, spec in ({} if identity_hints is None else identity_hints).items():
         fields = spec["fields"] if isinstance(spec, Mapping) else spec
         fields = [fields] if isinstance(fields, str) else fields
-        kept = [
-            field
-            for field in fields
-            if not any(f"{path}.{field}" == prefix or f"{path}.{field}".startswith(prefix + ".") for prefix in excluded)
-        ]
-        if len(kept) > 0:
-            projected[path] = {**spec, "fields": kept} if isinstance(spec, Mapping) else kept
-    return projected
+        for key in fields:
+            check_key(f"{array_path}.{key}", f"_identity_hints at {array_path!r}")

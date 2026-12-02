@@ -360,9 +360,18 @@ def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_
     assert "confidence" in case.data_schema["properties"]["rows"]["items"]["properties"]
 
 
-@pytest.mark.parametrize("identity_keys", ["confidence", "confidence,record_id"])
-def test_excluded_identity_keys_cannot_force_pairing_or_remain_in_hints(identity_keys: str) -> None:
-    case = _test_case(HarnessExtractTestCase, identity_hints={"rows": {"fields": identity_keys.split(",")}})
+@pytest.mark.parametrize(
+    ("identity_keys", "hints"),
+    [
+        ("confidence", None),
+        ("record_id,confidence", None),
+        ("record_id", {"rows": "confidence"}),
+        ("record_id", {"rows": ["record_id", "confidence"]}),
+        ("record_id", {"rows": {"fields": ["confidence"]}}),
+    ],
+)
+def test_excluded_matching_keys_are_rejected(identity_keys: str, hints: dict[str, Any] | None) -> None:
+    case = _test_case(HarnessExtractTestCase, identity_hints=hints)
     case.data_schema = {
         "type": "object",
         "properties": {
@@ -379,27 +388,40 @@ def test_excluded_identity_keys_cannot_force_pairing_or_remain_in_hints(identity
             }
         },
     }
-    case.expected_output = {
-        "rows": [{"record_id": "a", "amount": 10, "confidence": 1}, {"record_id": "b", "amount": 20, "confidence": 0}]
-    }
+    case.expected_output = {"rows": [{"record_id": "a", "amount": 10, "confidence": 1}]}
     case.test_rules = [
         ExtractFieldTestRule(field_path="rows", structural="match_by:" + identity_keys, evidence=[]),
         ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
     ]
-    bundle = ExtractEvaluator().compute_metrics(
-        _inference_result(
-            {
-                "rows": [
-                    {"record_id": "b", "amount": 20, "confidence": 1},
-                    {"record_id": "a", "amount": 10, "confidence": 0},
-                ]
+    with pytest.raises(ValueError, match="excluded.*confidence"):
+        ExtractEvaluator().compute_metrics(_inference_result(case.expected_output), case)
+
+
+def test_nonexcluded_match_by_keys_are_preserved() -> None:
+    case = _test_case(HarnessExtractTestCase, identity_hints={"rows": ["record_id"]})
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "record_id": {"type": "string"},
+                        "confidence": {"type": "number"},
+                    },
+                },
             }
-        ),
-        case,
+        },
+    }
+    case.expected_output = {"rows": [{"record_id": "a", "confidence": 1}, {"record_id": "b", "confidence": 0}]}
+    case.test_rules = [
+        ExtractFieldTestRule(field_path="rows", structural="match_by:record_id", evidence=[]),
+        ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
+    ]
+    bundle = ExtractEvaluator().compute_metrics(
+        _inference_result({"rows": [{"record_id": "b", "confidence": 1}, {"record_id": "a", "confidence": 0}]}), case
     )
-    metrics = {m.metric_name: m.value for m in bundle.metrics}
-    assert metrics["accuracy"] == metrics["array_record_f1"] == metrics["extract_unified_value_f1"] == 1
-    retained = [key for key in identity_keys.split(",") if key != "confidence"]
-    assert bundle.inputs.identity_keys_by_path == ({("rows",): retained} if len(retained) > 0 else {})
-    assert bundle.inputs.identity_hints == ({"rows": {"fields": retained}} if len(retained) > 0 else {})
-    assert case.identity_hints == {"rows": {"fields": identity_keys.split(",")}}
+    assert bundle.inputs.identity_keys_by_path == {("rows",): ["record_id"]}
+    assert case.identity_hints == {"rows": ["record_id"]}
+    assert next(m.value for m in bundle.metrics if m.metric_name == "accuracy") == 1

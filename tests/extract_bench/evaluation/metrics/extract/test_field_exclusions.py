@@ -168,3 +168,22 @@ def test_excluded_columns_cannot_outvote_facts_in_residual_row_assignment(nested
     }
     assert pairings == {"rows[0]" + suffix: "rows[1]" + suffix, "rows[1]" + suffix: "rows[0]" + suffix}
     assert f1.value == 0.5
+
+
+@pytest.mark.parametrize(
+    ("array_path", "key", "excluded"),
+    [
+        ("rows", "confidence", "rows[].confidence"),
+        ("rows", "amount,confidence", "rows[].confidence"),
+        ("groups[0].rows", "confidence", "groups[].rows[].confidence"),
+        ("rows", "diagnostics", "rows[].diagnostics.confidence"),
+    ],
+)
+def test_direct_scorer_rejects_match_by_over_excluded_fields(array_path: str, key: str, excluded: str) -> None:
+    rules = [
+        ExtractFieldTestRule(field_path=array_path, structural="match_by:" + key, evidence=[]),
+        ExtractFieldTestRule(field_path=excluded, exclude_from_metrics=True, evidence=[]),
+    ]
+    # Even empty inputs must reject conflicting annotations before matching.
+    with pytest.raises(ValueError, match="match_by.*excluded"):
+        compute_unified_evidence_metrics({}, {}, rules, data_schema={"type": "object"})
