@@ -10,8 +10,8 @@ from typing import Any
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     BBox,
     build_rule_indexes,
-    index_citations,
     iou_xywh,
+    validated_bbox,
 )
 from extract_bench.evaluation.metrics.field_grounding.core import ValueComparison
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
@@ -110,16 +110,20 @@ def _build_v02_family_citations(
         cit_pages.update(_as_int(getattr(cit, "page", None)) for cit in cits)
     cit_pages.discard(None)
 
-    boxes, _ = index_citations(exact_cits)
     # Coverage includes finite point/line locations, while IoU needs area.
-    # Descendants can supply coverage; IoU remains scoped to exact citations.
-    coverage_boxes, _ = index_citations([*exact_cits, *descendant_cits], allow_zero_area=True)
-    bbox_cit_pages = {page for entries in coverage_boxes.values() for page, _ in entries}
-
+    # Parse each citation once; retain only pages and exact positive-area boxes.
+    bbox_cit_pages: set[int] = set()
     pred_boxes_by_page: dict[int, list[BBox]] = defaultdict(list)
-    for entries in boxes.values():
-        for page, box in entries:
-            pred_boxes_by_page[page].append(box)
+    for cits, include_geometry in ((exact_cits, True), (descendant_cits, False)):
+        for cit in cits:
+            raw_box = getattr(cit, "bbox", None)
+            box = validated_bbox(raw_box, allow_zero_area=True) if isinstance(raw_box, (list, tuple)) else None
+            page = _as_int(getattr(cit, "page", None))
+            if box is None or page is None:
+                continue
+            bbox_cit_pages.add(page)
+            if include_geometry and box[2] > 0 and box[3] > 0:
+                pred_boxes_by_page[page].append(box)
 
     return _V02FamilyCitations(
         page_qual=bool(exact_cits or coarse_cits or descendant_cits),

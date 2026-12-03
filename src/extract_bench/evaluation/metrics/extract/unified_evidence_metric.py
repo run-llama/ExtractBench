@@ -294,7 +294,7 @@ ENVELOPE_DUPLICATE_IOU = 0.9
 ENVELOPE_PART_COVERAGE = 0.5
 
 
-def _validated_bbox(raw: Sequence[SupportsFloat], *, allow_zero_area: bool = False) -> BBox | None:
+def validated_bbox(raw: Sequence[SupportsFloat], *, allow_zero_area: bool = False) -> BBox | None:
     """Four finite COCO xywh floats; coverage may admit zero-area locations."""
     if len(raw) < 4:
         return None
@@ -1552,7 +1552,7 @@ def build_rule_indexes(
         for e in entries:
             if e.page is not None:
                 pages.setdefault(path, set()).add(int(e.page))
-                parsed = _validated_bbox(e.bbox) if e.bbox is not None else None
+                parsed = validated_bbox(e.bbox) if e.bbox is not None else None
                 if parsed is not None:
                     boxes.setdefault(path, []).append((int(e.page), parsed))
     return alt, boxes, pages, normalizers
@@ -1574,7 +1574,7 @@ def build_evidence_targets(field_rules: Sequence[ExtractFieldTestRule]) -> Targe
         for e in iter_rule_evidence(rule):
             if e.page is None or e.bbox is None:
                 continue
-            parsed = _validated_bbox(e.bbox)
+            parsed = validated_bbox(e.bbox)
             if parsed is None:
                 continue
             items.setdefault(rule.field_path, []).append((int(e.page), parsed, bool(e.coarse)))
@@ -1610,7 +1610,7 @@ def build_value_evidence(
             else:
                 pages, boxes = set(), []
                 entries_by_value.append((value, pages, boxes))
-            box = _validated_bbox(entry.bbox) if entry.bbox is not None else None
+            box = validated_bbox(entry.bbox) if entry.bbox is not None else None
             if box is None:
                 pages.add(page)
             else:
@@ -1718,15 +1718,12 @@ def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou
 
 def index_citations(
     field_citations: list[Any],
-    *,
-    allow_zero_area: bool = False,
 ) -> tuple[BoxIndex, dict[str, set[int]]]:
     """field_path -> citation boxes; field_path -> citation pages.
 
     A page-only citation (page present, bbox missing) is indexed for pages but
     not for boxes, so it can satisfy a page match without ever being credited as
-    a bbox match. ``allow_zero_area`` includes finite point/line locations for
-    coverage; area-based scoring uses the default positive-area requirement.
+    a bbox match.
     """
     boxes: BoxIndex = {}
     pages: dict[str, set[int]] = {}
@@ -1737,7 +1734,7 @@ def index_citations(
         if not path or page is None:
             continue
         pages.setdefault(path, set()).add(int(page))
-        parsed = _validated_bbox(bbox, allow_zero_area=allow_zero_area) if isinstance(bbox, (list, tuple)) else None
+        parsed = validated_bbox(bbox) if isinstance(bbox, (list, tuple)) else None
         if parsed is not None:
             boxes.setdefault(path, []).append((int(page), parsed))
     return boxes, pages
