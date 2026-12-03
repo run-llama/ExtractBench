@@ -180,12 +180,21 @@ def prepare_extract_scoring_inputs(
     extracted_data, expected_output = _normalize_eob_layouts(normalization.extracted_data, test_case.expected_output)
     shared_layout = expected_output is test_case.expected_output and extracted_data is normalization.extracted_data
     original_rules = field_rules
-    field_citations = project_evaluation_citations(extracted_data, test_case.data_schema, field_rules, field_citations)
+    source_data = extracted_data
+    removed_paths: set[str] = set()
     expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
         expected_output,
         extracted_data,
         test_case.data_schema,
         field_rules,
+        removed_paths=removed_paths,
+    )
+    field_citations = project_evaluation_citations(
+        source_data,
+        test_case.data_schema,
+        original_rules,
+        field_citations,
+        removed_paths=removed_paths,
     )
     if shared_layout:
         native_expected_output, native_extracted_data = expected_output, extracted_data

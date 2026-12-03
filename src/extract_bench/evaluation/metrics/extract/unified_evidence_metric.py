@@ -1770,12 +1770,21 @@ def compute_unified_evidence_metrics(
     ``value_cells`` collects every Value-F1 leaf, including one-sided misses
     and cells with no citations. Paths address the normalized scoring inputs.
     """
-    field_citations = project_evaluation_citations(extracted_data, data_schema, field_rules, field_citations or [])
+    source_data, source_schema, source_rules = extracted_data, data_schema, field_rules
+    removed_paths: set[str] = set()
     expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
         expected_output,
         extracted_data,
         data_schema,
         field_rules,
+        removed_paths=removed_paths,
+    )
+    field_citations = project_evaluation_citations(
+        source_data,
+        source_schema,
+        source_rules,
+        field_citations or [],
+        removed_paths=removed_paths,
     )
     expected = unwrap_value(expected_output, data_schema=data_schema)
     actual = unwrap_value(extracted_data, data_schema=data_schema)

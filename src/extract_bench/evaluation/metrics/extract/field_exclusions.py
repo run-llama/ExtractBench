@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, MutableSet, Sequence
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import unwrap_value
@@ -29,11 +29,19 @@ def _has_scored_content(node: Mapping[str, Any]) -> bool:
     return any(_has_scored_content(child) for keyword in ("anyOf", "oneOf", "allOf") for child in node.get(keyword, []))
 
 
+def _retained_path(path: str, removed: Collection[str]) -> bool:
+    return not any(
+        path == prefix or path.startswith(prefix + ".") or path.startswith(prefix + "[]") for prefix in removed
+    )
+
+
 def project_evaluation_fields(
     expected: Any,
     actual: Any,
     schema: dict[str, Any] | None,
     rules: Sequence[ExtractFieldTestRule],
+    *,
+    removed_paths: MutableSet[str] | None = None,
 ) -> tuple[Any, Any, dict[str, Any] | None, list[ExtractFieldTestRule]]:
     """Remove excluded schema paths from scoring copies before row alignment.
 
@@ -41,6 +49,8 @@ def project_evaluation_fields(
     every reference and prediction row, including unmatched rows. Concrete
     array indices are deliberately rejected: exclusions describe fields, not
     selected records. Original requests, predictions and references stay intact.
+    ``removed_paths`` collects discarded schema paths, including empty containers,
+    so citation projection can reuse the same schema walk.
     """
     excluded = {rule.field_path for rule in rules if rule.exclude_from_metrics}
     if len(excluded) == 0:
@@ -110,6 +120,8 @@ def project_evaluation_fields(
     if visited != excluded:
         raise ValueError(f"Evaluation exclusion paths missing from schema: {sorted(excluded - visited)}")
     if projected_schema is None:
+        if removed_paths is not None:
+            removed_paths.update(excluded | removed_candidates)
         return {}, {}, {}, []
 
     surviving_paths: set[str] = set()
@@ -128,6 +140,8 @@ def project_evaluation_fields(
     # it. Branch-local deletions must not remove another branch's facts.
     collect_paths(projected_schema, "")
     removed = excluded | (removed_candidates - surviving_paths)
+    if removed_paths is not None:
+        removed_paths.update(removed)
 
     def prune_value(value: Any, path: str) -> Any:
         if isinstance(value, Mapping):
@@ -141,15 +155,10 @@ def project_evaluation_fields(
             return [prune_value(child, path + "[]") for child in value]
         return value
 
-    def retained_path(path: str) -> bool:
-        return not any(
-            path == prefix or path.startswith(prefix + ".") or path.startswith(prefix + "[]") for prefix in removed
-        )
-
     projected_rules = []
     for rule in rules:
         path = _INDEX.sub("[]", rule.field_path)
-        if not retained_path(path):
+        if not _retained_path(path, removed):
             continue
         updates: dict[str, Any] = {}
         if rule.evidence is not None:
@@ -171,21 +180,34 @@ def project_evaluation_citations(
     schema: dict[str, Any] | None,
     rules: Sequence[ExtractFieldTestRule],
     citations: Sequence[Any],
+    *,
+    removed_paths: Collection[str] | None = None,
 ) -> list[Any]:
-    """Translate citation copies when exclusion consumes a transport wrapper.
+    """Exclude citation subtrees and translate transport-wrapper paths on copies.
 
-    Recognition uses the original schema, so an excluded literal ``value``
-    property cannot redirect its citations to a surviving factual sibling.
-    The wrapper's object citation becomes a root confidence signal; its box
-    stays at the root and is never copied to individual factual fields.
+    Wrapper recognition uses the original schema. Its object citation becomes
+    a root confidence signal; geometry stays at the root rather than being
+    promoted to individual factual fields. Reuse ``removed_paths`` from field
+    projection to include containers with no surviving evaluated fields.
     """
-    if not any(rule.exclude_from_metrics for rule in rules) or unwrap_value(actual, data_schema=schema) is actual:
+    if removed_paths is None:
+        if not any(rule.exclude_from_metrics for rule in rules):
+            return list(citations)
+        removed_paths = set()
+        project_evaluation_fields({}, {}, schema, rules, removed_paths=removed_paths)
+    if len(removed_paths) == 0:
         return list(citations)
+    wrapped = unwrap_value(actual, data_schema=schema) is not actual
     projected = []
     for citation in citations:
         path = citation.get("field_path", "") if isinstance(citation, Mapping) else citation.field_path
-        path = "" if path == "value" else path.removeprefix("value.")
-        if isinstance(citation, Mapping):
+        if wrapped:
+            path = "" if path == "value" else path.removeprefix("value.")
+        if not _retained_path(_INDEX.sub("[]", path), removed_paths):
+            continue
+        if not wrapped:
+            projected.append(citation)
+        elif isinstance(citation, Mapping):
             projected.append({**citation, "field_path": path})
         else:
             projected.append(citation.model_copy(update={"field_path": path}))
