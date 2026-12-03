@@ -294,13 +294,15 @@ ENVELOPE_DUPLICATE_IOU = 0.9
 ENVELOPE_PART_COVERAGE = 0.5
 
 
-def _validated_bbox(raw: Sequence[SupportsFloat]) -> BBox | None:
-    """Four finite COCO xywh floats with positive size, else None."""
+def validated_bbox(raw: Sequence[SupportsFloat], *, allow_zero_area: bool = False) -> BBox | None:
+    """Four finite COCO xywh floats; coverage may admit zero-area locations."""
     if len(raw) < 4:
         return None
     box = (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3]))
     _, _, w, h = box
-    if not all(map(math.isfinite, box)) or w <= 0 or h <= 0:
+    if not all(map(math.isfinite, box)) or w < 0 or h < 0:
+        return None
+    if not allow_zero_area and (w == 0 or h == 0):
         return None
     return box
 
@@ -1550,7 +1552,7 @@ def build_rule_indexes(
         for e in entries:
             if e.page is not None:
                 pages.setdefault(path, set()).add(int(e.page))
-                parsed = _validated_bbox(e.bbox) if e.bbox is not None else None
+                parsed = validated_bbox(e.bbox) if e.bbox is not None else None
                 if parsed is not None:
                     boxes.setdefault(path, []).append((int(e.page), parsed))
     return alt, boxes, pages, normalizers
@@ -1572,7 +1574,7 @@ def build_evidence_targets(field_rules: Sequence[ExtractFieldTestRule]) -> Targe
         for e in iter_rule_evidence(rule):
             if e.page is None or e.bbox is None:
                 continue
-            parsed = _validated_bbox(e.bbox)
+            parsed = validated_bbox(e.bbox)
             if parsed is None:
                 continue
             items.setdefault(rule.field_path, []).append((int(e.page), parsed, bool(e.coarse)))
@@ -1608,7 +1610,7 @@ def build_value_evidence(
             else:
                 pages, boxes = set(), []
                 entries_by_value.append((value, pages, boxes))
-            box = _validated_bbox(entry.bbox) if entry.bbox is not None else None
+            box = validated_bbox(entry.bbox) if entry.bbox is not None else None
             if box is None:
                 pages.add(page)
             else:
@@ -1732,7 +1734,7 @@ def index_citations(
         if not path or page is None:
             continue
         pages.setdefault(path, set()).add(int(page))
-        parsed = _validated_bbox(bbox) if isinstance(bbox, (list, tuple)) else None
+        parsed = validated_bbox(bbox) if isinstance(bbox, (list, tuple)) else None
         if parsed is not None:
             boxes.setdefault(path, []).append((int(page), parsed))
     return boxes, pages

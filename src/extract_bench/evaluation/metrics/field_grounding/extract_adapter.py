@@ -10,8 +10,8 @@ from typing import Any
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     BBox,
     build_rule_indexes,
-    index_citations,
     iou_xywh,
+    validated_bbox,
 )
 from extract_bench.evaluation.metrics.field_grounding.core import ValueComparison
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
@@ -110,20 +110,20 @@ def _build_v02_family_citations(
         cit_pages.update(_as_int(getattr(cit, "page", None)) for cit in cits)
     cit_pages.discard(None)
 
+    # Coverage includes finite point/line locations, while IoU needs area.
+    # Parse each citation once; retain only pages and exact positive-area boxes.
     bbox_cit_pages: set[int] = set()
-    for cits in (exact_cits, descendant_cits):
-        for cit in cits:
-            if getattr(cit, "bbox", None) is None:
-                continue
-            page = _as_int(getattr(cit, "page", None))
-            if page is not None:
-                bbox_cit_pages.add(page)
-
     pred_boxes_by_page: dict[int, list[BBox]] = defaultdict(list)
-    boxes, _ = index_citations(exact_cits)
-    for entries in boxes.values():
-        for page, box in entries:
-            pred_boxes_by_page[page].append(box)
+    for cits, include_geometry in ((exact_cits, True), (descendant_cits, False)):
+        for cit in cits:
+            raw_box = getattr(cit, "bbox", None)
+            box = validated_bbox(raw_box, allow_zero_area=True) if isinstance(raw_box, (list, tuple)) else None
+            page = _as_int(getattr(cit, "page", None))
+            if box is None or page is None:
+                continue
+            bbox_cit_pages.add(page)
+            if include_geometry and box[2] > 0 and box[3] > 0:
+                pred_boxes_by_page[page].append(box)
 
     return _V02FamilyCitations(
         page_qual=bool(exact_cits or coarse_cits or descendant_cits),
@@ -207,7 +207,7 @@ def _compute_v02_evidence_metrics(
         # that matches some evidence page. A bbox emitted on the wrong page is
         # not "the correct bbox at the correct position" — it's a wrong-page
         # bbox, which should not count as covered. We require both:
-        #   1. an exact-path or descendant-path citation with a non-null bbox,
+        #   1. an exact-path or descendant-path citation with a valid bbox,
         #   2. that citation's page intersects the evidence page set.
         # If no evidence carries a page, we cannot validate; leaf is uncovered.
         ev_pages = {ev.page for ev in evidence_entries if ev.page is not None}

@@ -196,6 +196,64 @@ class TestCoarseParentPrefixWalk:
 
 
 class TestCoverage:
+    @pytest.mark.parametrize("descendant", [False, True], ids=["exact", "descendant"])
+    @pytest.mark.parametrize(
+        ("bbox", "covered"),
+        [
+            ([0.1, 0.1, 0.0, 0.2], True),
+            ([0.1, 0.1, -0.2, 0.2], False),
+            ([0.1, 0.1, 0.2, 0.0], True),
+            ([0.1, 0.1, 0.0, 0.0], True),
+            ([0.1, 0.1, 0.2, -0.2], False),
+            ([float("nan"), 0.1, 0.2, 0.2], False),
+            ([0.1, 0.1, float("inf"), 0.2], False),
+            ([0.1, 0.1, 0.2, 0.2], True),
+        ],
+        ids=[
+            "vertical-line",
+            "negative-width",
+            "horizontal-line",
+            "point",
+            "negative-height",
+            "nan",
+            "infinity",
+            "area",
+        ],
+    )
+    def test_point_and_line_coverage_accepts_only_finite_nonnegative_dimensions(
+        self,
+        descendant: bool,
+        bbox: list[float],
+        covered: bool,
+    ) -> None:
+        value = {"name": "bar"} if descendant else "bar"
+        rule = ExtractFieldTestRule(
+            field_path="foo",
+            evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value=value)],
+            structural="match_by:name" if descendant else None,
+        )
+        metrics = _named(
+            compute_extract_field_grounding_metrics(
+                extracted_data={"foo": [value] if descendant else value},
+                field_rules=[rule],
+                field_citations=[
+                    FieldCitation(
+                        field_path="foo[0].name" if descendant else "foo",
+                        page=1,
+                        bbox=bbox,
+                        source="test",
+                    ),
+                ],
+            )
+        )
+        assert metrics["extract_evidence_value_pass_rate"].value == 1.0
+        assert metrics["extract_evidence_page_pass_rate"].value == 1.0
+        assert metrics["extract_evidence_bbox_coverage"].value == float(covered)
+        assert metrics["extract_evidence_bbox_covered_pass_rate"].value == float(covered)
+        if bbox[2] == 0.0 or bbox[3] == 0.0:
+            assert metrics["extract_evidence_bbox_IOU_alignment"].value == 0.0
+            assert metrics["extract_evidence_bbox_IOU_pass_rate"].value == 0.0
+
     def test_zero_when_no_citations(self):
         rule = ExtractFieldTestRule(
             field_path="foo", evidence=[FieldEvidence(page=1, bbox=[0.1, 0.1, 0.2, 0.2], value="bar")]
