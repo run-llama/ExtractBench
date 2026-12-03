@@ -110,17 +110,13 @@ def _build_v02_family_citations(
         cit_pages.update(_as_int(getattr(cit, "page", None)) for cit in cits)
     cit_pages.discard(None)
 
-    bbox_cit_pages: set[int] = set()
-    for cits in (exact_cits, descendant_cits):
-        for cit in cits:
-            if getattr(cit, "bbox", None) is None:
-                continue
-            page = _as_int(getattr(cit, "page", None))
-            if page is not None:
-                bbox_cit_pages.add(page)
+    boxes, _ = index_citations(exact_cits)
+    descendant_boxes, _ = index_citations(descendant_cits)
+    # Coverage and geometry share finite, positive-area box validation.
+    # Descendants can supply coverage; IoU remains scoped to exact citations.
+    bbox_cit_pages = {page for index in (boxes, descendant_boxes) for entries in index.values() for page, _ in entries}
 
     pred_boxes_by_page: dict[int, list[BBox]] = defaultdict(list)
-    boxes, _ = index_citations(exact_cits)
     for entries in boxes.values():
         for page, box in entries:
             pred_boxes_by_page[page].append(box)
@@ -207,7 +203,7 @@ def _compute_v02_evidence_metrics(
         # that matches some evidence page. A bbox emitted on the wrong page is
         # not "the correct bbox at the correct position" — it's a wrong-page
         # bbox, which should not count as covered. We require both:
-        #   1. an exact-path or descendant-path citation with a non-null bbox,
+        #   1. an exact-path or descendant-path citation with a valid bbox,
         #   2. that citation's page intersects the evidence page set.
         # If no evidence carries a page, we cannot validate; leaf is uncovered.
         ev_pages = {ev.page for ev in evidence_entries if ev.page is not None}
