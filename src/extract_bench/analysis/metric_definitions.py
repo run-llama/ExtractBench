@@ -361,7 +361,7 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "Table Top Header",
         "Pass rate for rules checking top header row identification in tables.",
     ),
-    # Extract metric labels also cover saved reports from earlier scorers.
+    # Extract metrics.
     "extract_unified_value_f1": MetricInfo(
         "Value F1",
         "The headline metric. Output is flattened into cells (one per scalar field and per "
@@ -371,16 +371,6 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "enters both denominators and an omitted key scores as an explicit null, so a "
         "faithful null is credited and a hallucinated value costs both precision and recall. "
         "Per-document micro F1; slice scores are unweighted means over documents.",
-    ),
-    "extract_unified_grounded_f1": MetricInfo(
-        "Bounding Box F1",
-        "Historical metric, no longer emitted by the scorer. A cell counts only when its value is accepted "
-        "AND its predicted "
-        "citation box overlaps an accepted evidence box for that field at IoU >= 0.5 on the "
-        "correct page. Precision counts only gradeable claims (citations on cells aligned to "
-        "box-bearing ground truth); recall counts ground-truth cells carrying a verified box. "
-        "Documents whose ground truth has no verified boxes emit no score at all rather than a "
-        "zero, so this averages over box-bearing documents only.",
     ),
     "extract_unified_page_f1": MetricInfo(
         "Page F1",
@@ -550,8 +540,7 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
 # ---------------------------------------------------------------------------
 # Headline metric ordering.
 # ---------------------------------------------------------------------------
-# Current headline metrics appear first. Historical metrics and diagnostics
-# follow a separator so reports open on Value F1.
+# Headline metrics appear first; diagnostics follow a separator.
 EXTRACT_HEADLINE_METRICS: tuple[str, ...] = (
     "extract_unified_value_f1",
     "extract_unified_page_f1",

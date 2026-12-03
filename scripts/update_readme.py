@@ -3,8 +3,8 @@
 Three tables are generated:
 
     LEADERBOARD    unified value F1 (the headline metric)
-    GROUNDING      word-level and page-level grounding F1, side by side
-    PRO_LEADERBOARD  perfect documents, value F1, grounding and cost on Pro
+    GROUNDING      page-level grounding F1
+    PRO_LEADERBOARD  perfect documents, value F1, confidence and cost on Pro
 
 Run: uv run python scripts/update_readme.py
 """
@@ -108,12 +108,12 @@ def value_table(rows: list[dict]) -> str:
     )
 
 
-GROUNDING_PREFIXES = ("Word_Grounding", "Page_Grounding")
-GROUNDING_SPANS = ("Word-level grounding F1", "Page-level grounding F1")
+GROUNDING_PREFIXES = ("Page_Grounding",)
+GROUNDING_SPANS = ("Page-level grounding F1",)
 
 
 def _grounding_cells(row: dict, ranks: dict[str, dict[float, str]]) -> list[str]:
-    """The eight grounding numbers, word block then page block."""
+    """Page grounding scores for the overall dataset and length splits."""
     return [
         fmt_ranked(row[key], ranks[key].get(float(row[key])), html=True) if row[key] != "" else "—"
         for prefix in GROUNDING_PREFIXES
@@ -122,12 +122,9 @@ def _grounding_cells(row: dict, ranks: dict[str, dict[float, str]]) -> list[str]
 
 
 def grounding_table(rows: list[dict]) -> str:
-    """Show the top grounding providers by overall word-level F1."""
+    """Show the top grounding providers by overall page F1."""
     scoring = [r for r in rows if any(r[p] != "" and float(r[p]) > 0 for p in GROUNDING_PREFIXES)]
-    scoring.sort(
-        key=lambda r: float(r[GROUNDING_PREFIXES[0]]) if r[GROUNDING_PREFIXES[0]] != "" else float("-inf"),
-        reverse=True,
-    )
+    scoring.sort(key=lambda r: float(r[GROUNDING_PREFIXES[0]]), reverse=True)
     ranked = scoring[:TOP_N]
     score_columns = tuple(
         key
@@ -137,10 +134,10 @@ def grounding_table(rows: list[dict]) -> str:
     ranks = column_ranks(scoring, score_columns)
 
     span = "".join(f'<th colspan="4">{s}</th>' for s in GROUNDING_SPANS)
-    sub = "".join(f'<th align="right">{c}</th>' for c in ("Overall", "Short", "Medium", "Long") * 2)
+    sub = "".join(f'<th align="right">{c}</th>' for c in ("Overall", "Short", "Medium", "Long"))
     body = [
         "    <tr>"
-        f'<td align="right">{i if r["Word_Grounding"] != "" else "—"}</td><td>{r["Provider"]}</td>'
+        f'<td align="right">{i}</td><td>{r["Provider"]}</td>'
         + "".join(f'<td align="right">{c}</td>' for c in _grounding_cells(r, ranks))
         + "</tr>"
         for i, r in enumerate(ranked, 1)
@@ -174,11 +171,11 @@ def pro_table(rows: list[dict[str, str]]) -> str:
             row["Provider"],
         ),
     )[:TOP_N]
-    columns = ("Perfect_Documents", "Value_F1", "Word_Grounding")
+    columns = ("Perfect_Documents", "Value_F1")
     ranks = column_ranks(overall, columns)
     body = table(
-        "| Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |",
-        "|---:|---|---|---:|---:|---:|---:|---:|",
+        "| Rank | Provider | Category | % Perfect | Value F1 | AUGRC | ¢ / Page |",
+        "|---:|---|---|---:|---:|---:|---:|",
         [
             [
                 str(index),
@@ -231,7 +228,7 @@ def main() -> None:
     readme = replace_block(
         readme,
         "GROUNDING",
-        "**Grounding F1** — rows are ordered by overall word-level grounding F1.\n\n" + grounding_table(rows),
+        "**Page grounding F1** — rows are ordered by overall page-level grounding F1.\n\n" + grounding_table(rows),
     )
     readme = replace_block(
         readme,
