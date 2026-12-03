@@ -50,7 +50,7 @@ Seven of the eight short documents are single plotter sheets 13 to 17 feet long 
 
 Every document is synthetic: its values are fictional and fixed before the page is rendered, so the expected output is exact by construction. Each value's scoring rule lists its accepted readings with their source locations (`page`, `bbox`, `quote`, `value`), and any accepted reading counts as correct.
 
-Grounding F1 (box level) and page-level grounding F1 are computed on the 81 documents with verified ground-truth evidence. Value F1 and % Perfect use all 100 documents.
+Published Grounding F1 (box level) scores are historical; the current scorer no longer emits strict `extract_unified_grounded_f1`. Page-level grounding F1 and bbox precision/recall diagnostics use the 81 documents with ground-truth evidence. Value F1 and % Perfect use all 100 documents.
 
 Evaluation reports emit `@30m` and `@3h` metric families, with unsuffixed official metrics aliasing `@30m`. The published leaderboard’s historical **no time limit** columns are uncapped and differ from the explicit `@3h` window.
 
@@ -111,6 +111,6 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 | Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
 | Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
 
-Score columns above are percentages. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
+Score columns above are percentages. Leave `Word_Grounding` and `Word_Grounding_No_Time_Limit` blank for new results without the historical strict Grounding F1 score. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
 Inference runs use a three-hour execution limit per document. Job-status polling defaults to three seconds, with backoff for rate limits and transient errors.

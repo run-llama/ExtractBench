@@ -1076,13 +1076,13 @@ def test_indexers_drop_non_finite_or_non_positive_bboxes() -> None:
 
 def test_no_citations_yields_zero_grounded() -> None:
     # GT carries bboxes (grounding IS applicable) but the prediction emits no
-    # citation: a real grounding miss -> grounded F1 is emitted as 0.0.
+    # citation: a real grounding miss -> bbox recall is emitted as 0.0.
     expected = {"as_of": None, "holdings": [{"security": "AAA", "coupon": 1.0, "note": "n"}]}
     actual = {"as_of": None, "holdings": [{"security": "AAA", "coupon": 1.0, "note": "n"}]}
     rules = _bbox_rules(expected, page=1, bbox=[0.1, 0.1, 0.2, 0.05])
     uni = compute_unified_evidence_metrics(expected, actual, rules, [], _schema())
     assert _val(uni, "extract_unified_value_f1") == 1.0
-    assert _val(uni, "extract_unified_grounded_f1") == 0.0
+    assert _val(uni, "extract_unified_grounded_recall") == 0.0
 
 
 def test_no_gt_bbox_omits_grounded_metrics() -> None:
@@ -1101,7 +1101,6 @@ def test_no_gt_bbox_omits_grounded_metrics() -> None:
     ]
     uni = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
     assert _val(uni, "extract_unified_value_f1") == 1.0
-    assert _val(uni, "extract_unified_grounded_f1") is None
     assert _val(uni, "extract_unified_grounded_precision") is None
     assert _val(uni, "extract_unified_grounded_recall") is None
 
@@ -1112,7 +1111,7 @@ def test_sparse_gt_bbox_does_not_punish_unannotated_claims() -> None:
     # value-only cells). A pipeline that cites EVERY cell must not have its
     # grounded precision divided by all those ungradeable claims -- only the
     # claim on the bbox-bearing cell is gradeable. Correct grounding there
-    # means grounded P/R/F1 == 1.0.
+    # means bbox precision and recall are both 1.0.
     expected = {"as_of": "2024-01-01", "holdings": [{"security": "AAA", "coupon": 1.0, "note": "n"}]}
     actual = {"as_of": "2024-01-01", "holdings": [{"security": "AAA", "coupon": 1.0, "note": "n"}]}
     gt_box = [0.1, 0.1, 0.2, 0.05]
@@ -1125,8 +1124,7 @@ def test_sparse_gt_bbox_does_not_punish_unannotated_claims() -> None:
     uni = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
     assert _val(uni, "extract_unified_grounded_recall") == 1.0
     assert _val(uni, "extract_unified_grounded_precision") == 1.0  # 3 unannotated claims excluded, not counted wrong
-    assert _val(uni, "extract_unified_grounded_f1") == 1.0
-    meta = next(m.metadata for m in uni if m.metric_name == "extract_unified_grounded_f1")
+    meta = next(m.metadata for m in uni if m.metric_name == "extract_unified_grounded_recall")
     assert meta["grounded_expected_cells"] == 1
     assert meta["grounded_pred_claims"] == 1
 
@@ -1144,7 +1142,7 @@ def test_extra_predicted_rows_claims_stay_out_of_grounded_precision() -> None:
     rules = _bbox_rules(expected, page=1, bbox=gt_box)
     cits = [{"field_path": f"holdings[{j}].{k}", "page": 1, "bbox": gt_box} for j in (0, 1) for k in ("security",)]
     uni = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
-    meta = next(m.metadata for m in uni if m.metric_name == "extract_unified_grounded_f1")
+    meta = next(m.metadata for m in uni if m.metric_name == "extract_unified_grounded_recall")
     assert meta["grounded_pred_claims"] == 1  # only the claim aligned to GT row 0's bbox-bearing cell
     assert _val(uni, "extract_unified_grounded_precision") == 1.0
     assert _val(uni, "extract_unified_value_precision") < 1.0  # the extra row still costs value precision
@@ -1160,11 +1158,10 @@ def _page_rules(expected: dict[str, Any], page: int) -> list[ExtractFieldTestRul
     return rules
 
 
-def test_page_correct_but_bbox_wrong_nests_between_value_and_grounded() -> None:
+def test_page_correct_but_bbox_wrong_keeps_page_credit() -> None:
     # The core of the page family: a citation on the RIGHT page but with a
     # non-overlapping bbox is value-correct and page-correct, yet bbox-wrong.
-    # So value_f1 == page_f1 == 1.0 while grounded_f1 == 0.0, and the three
-    # nest: value_f1 >= page_f1 >= grounded_f1.
+    # Value/page F1 retain full credit while bbox recall is zero.
     expected = {"as_of": None, "holdings": [{"security": "AAA", "coupon": 1.0, "note": "n"}]}
     actual = {"as_of": None, "holdings": [{"security": "AAA", "coupon": 1.0, "note": "n"}]}
     rules = _bbox_rules(expected, page=1, bbox=[0.1, 0.1, 0.2, 0.05])
@@ -1175,11 +1172,10 @@ def test_page_correct_but_bbox_wrong_nests_between_value_and_grounded() -> None:
     uni = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
     vf1 = _val(uni, "extract_unified_value_f1")
     pf1 = _val(uni, "extract_unified_page_f1")
-    gf1 = _val(uni, "extract_unified_grounded_f1")
+    bbox_recall = _val(uni, "extract_unified_grounded_recall")
     assert vf1 == 1.0
     assert pf1 == 1.0
-    assert gf1 == 0.0
-    assert vf1 >= pf1 >= gf1
+    assert bbox_recall == 0.0
 
 
 def test_page_only_gt_emits_page_metrics_but_omits_grounded() -> None:
@@ -1194,7 +1190,7 @@ def test_page_only_gt_emits_page_metrics_but_omits_grounded() -> None:
     assert _val(uni, "extract_unified_page_recall") == 1.0
     assert _val(uni, "extract_unified_page_precision") == 1.0
     assert _val(uni, "extract_unified_page_f1") == 1.0
-    assert _val(uni, "extract_unified_grounded_f1") is None  # no GT bbox -> grounded undefined
+    assert _val(uni, "extract_unified_grounded_recall") is None  # no GT bbox -> grounded undefined
     meta = next(m.metadata for m in uni if m.metric_name == "extract_unified_page_f1")
     assert meta["page_expected_cells"] == 3
     assert meta["page_pred_claims"] == 3
@@ -1963,7 +1959,7 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
 
     # Full-matrix reference (skip disabled): grounding present, value computed.
     full = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
-    assert _val(full, "extract_unified_grounded_f1") is not None
+    assert _val(full, "extract_unified_grounded_recall") is not None
 
     monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
     calls = _spy_on_peel(monkeypatch)
@@ -1981,7 +1977,7 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
     assert partial[0].metadata["value_incomplete"] is True
     assert partial[0].metadata["grounded_incomplete"] is True
     assert _val(partial, "extract_unified_page_f1") is None
-    assert _val(partial, "extract_unified_grounded_f1") is None
+    assert _val(partial, "extract_unified_grounded_recall") is None
 
 
 def test_giant_threshold_does_not_touch_nested_or_below_threshold(monkeypatch: Any) -> None:
@@ -1993,7 +1989,7 @@ def test_giant_threshold_does_not_touch_nested_or_below_threshold(monkeypatch: A
     cits = [{"field_path": f"holdings[0].{k}", "page": 1, "bbox": box} for k in ("security", "coupon", "note")]
     # Below threshold (default 100M): grounding kept.
     kept = compute_unified_evidence_metrics(expected, expected, rules, cits, _schema())
-    assert _val(kept, "extract_unified_grounded_f1") == 1.0
+    assert _val(kept, "extract_unified_grounded_recall") == 1.0
     assert next(m for m in kept if m.metric_name == "extract_unified_value_f1").metadata["grounded_incomplete"] is False
 
     # An object-array nested over the threshold must NOT skip (stays grounded via
@@ -2010,7 +2006,7 @@ def test_giant_threshold_does_not_touch_nested_or_below_threshold(monkeypatch: A
     ]
     out = compute_unified_evidence_metrics(nested, nested, nrules, ncits, _NESTED_PEEL_SCHEMA)
     # Outer array has an object-array subfield -> not eligible for the skip -> grounding kept.
-    assert _val(out, "extract_unified_grounded_f1") == 1.0
+    assert _val(out, "extract_unified_grounded_recall") == 1.0
 
 
 _HEADLINE_UNIFIED_PREFIXES = (
@@ -2205,7 +2201,7 @@ def test_alternate_values_require_their_own_citations(
     assert [group.value for group in cells[0].eligible_evidence] == [value]
     assert _val(metrics, "extract_unified_value_f1") == 1.0
     assert _val(metrics, "extract_unified_page_f1") == float(correct)
-    assert _val(metrics, "extract_unified_grounded_f1") == float(correct)
+    assert _val(metrics, "extract_unified_grounded_recall") == float(correct)
 
 
 def test_alternate_values_on_same_page_keep_separate_envelopes() -> None:
@@ -2222,7 +2218,7 @@ def test_alternate_values_on_same_page_keep_separate_envelopes() -> None:
         [{"field_path": "as_of", "page": 1, "bbox": box} for box in (_L1, _L2)],
         _schema(),
     )
-    assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+    assert _val(metrics, "extract_unified_grounded_recall") == 1.0
 
 
 def test_value_only_alternate_retains_existing_grounding() -> None:
@@ -2237,7 +2233,7 @@ def test_value_only_alternate_retains_existing_grounding() -> None:
         [{"field_path": "as_of", "page": 1, "bbox": _L1}],
         _schema(),
     )
-    assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+    assert _val(metrics, "extract_unified_grounded_recall") == 1.0
 
 
 @pytest.mark.parametrize(

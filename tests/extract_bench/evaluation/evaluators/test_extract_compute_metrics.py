@@ -285,7 +285,7 @@ def test_late_value_and_grounding_keep_window_boundaries_and_official_alias(
     original = inference.model_dump()
     result = ExtractEvaluator().evaluate(inference, case)
     metrics = {metric.metric_name: metric for metric in result.metrics}
-    for name in ("extract_unified_value_f1", "extract_unified_grounded_f1"):
+    for name in ("extract_unified_value_f1", "extract_unified_grounded_recall"):
         assert metrics[name].value == metrics[f"{name}@30m"].value == official
         assert metrics[f"{name}@3h"].value == extended
     assert metrics["extract_unified_value_f1"].metadata["v_correct"] == official

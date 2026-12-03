@@ -39,15 +39,14 @@ Both assignments score the same value leaves.
    and both nesting under the value score. A cell is *grounded-correct* when the
    value matches AND the prediction's citation has a bbox that overlaps an
    evidence bbox on the same page (IoU >= threshold) -- a value-gated
-   **bbox-IoU** metric, emitted as ``*_grounded_*``. A cell is *page-correct*
+   **bbox-IoU** diagnostic, emitted as ``*_grounded_precision/recall``. A cell is *page-correct*
    when the value matches AND the citation's page is in the evidence's page set
    -- the coarser **page** check (no IoU), emitted as ``*_page_*``. Page is a
-   per-cell superset of bbox (a box match requires equal pages, and page
-   evidence/claims are supersets of bbox evidence/claims), so the three F1s
-   nest: ``value_f1 >= page_f1 >= grounded_f1``. When a field locates multiple
-   alternative values, grounding uses the locations for the matched value and
-   any shared evidence. Together ``*_grounded_*`` and ``*_page_*`` are one
-   nested precision/recall/F1 trio.
+   per-cell superset of bbox: a box match requires equal pages, and page
+   evidence/claims are supersets of bbox evidence/claims. When a field locates
+   multiple alternative values, grounding uses the locations for the matched
+   value and any shared evidence. Bbox grounding emits precision and recall;
+   page grounding also emits F1.
 
    Grounding is only defined where the GT carries the corresponding annotation
    (a page for ``*_page_*``, a bbox for ``*_grounded_*``), on BOTH sides of the
@@ -403,7 +402,7 @@ class _Counts:
     # GT evidence's page set. Coarser than bbox (no IoU), so page is a superset:
     # every bbox-bearing cell also carries a page, and a bbox match implies a
     # page match -- hence p_correct >= g_correct and p_expected >= g_expected,
-    # giving value_f1 >= page_f1 >= grounded_f1.
+    # so accepted bbox matches are also accepted page matches.
     p_correct: int = 0  # value+page correct cells (page tp)
     p_expected: int = 0  # GT cells whose evidence carries a page (page recall denom)
     p_claims: int = 0  # predicted page claims on cells aligned to a page-bearing GT cell (page precision denom)
@@ -1852,7 +1851,7 @@ def compute_unified_evidence_metrics(
     # bbox-bearing-only guard shape as grounded (``c.p_expected`` counts GT cells
     # whose evidence carries a page; ``grounded_incomplete`` withholds it when a
     # giant array skipped pairing-sensitive scoring), and it sits between value
-    # and grounded so the three F1s nest: value_f1 >= page_f1 >= grounded_f1.
+    # and bbox matching so accepted bbox matches also count for page credit.
     # (Page is a per-cell superset of bbox -- box match implies page match and
     # page evidence/claims are supersets of bbox evidence/claims -- so a
     # document that emits a grounded metric always emits a page metric too.)
@@ -1867,7 +1866,7 @@ def compute_unified_evidence_metrics(
     # A document whose GT has NO evidence bbox (``c.g_expected == 0``) cannot be
     # scored for grounding at all, so we emit NO ``*_grounded_*`` metric for it
     # -- rather than a 0.0 that the runner would average in as if the pipeline
-    # had failed to ground. This makes the dataset-level grounded P/R/F1 an
+    # had failed to ground. This makes the dataset-level bbox precision/recall an
     # average over bbox-bearing documents only (mirroring how the runner already
     # excludes docs that don't emit a metric). Within a bbox-bearing document the
     # same principle applies per cell: precision's denominator (``g_claims``)
@@ -1882,12 +1881,11 @@ def compute_unified_evidence_metrics(
     # misleading. Withhold all grounded metrics for the document instead (the
     # value metrics above are unaffected -- they are exact).
     if c.g_expected > 0 and not c.grounded_incomplete:
-        gp, gr, gf1 = _prf(c.g_correct, c.g_claims, c.g_expected)
+        gp, gr, _ = _prf(c.g_correct, c.g_claims, c.g_expected)
         metrics += [
             MetricValue(
                 metric_name="extract_unified_grounded_precision", value=gp, metadata={**meta, "tp": c.g_correct}
             ),
             MetricValue(metric_name="extract_unified_grounded_recall", value=gr, metadata={**meta, "tp": c.g_correct}),
-            MetricValue(metric_name="extract_unified_grounded_f1", value=gf1, metadata=meta),
         ]
     return metrics

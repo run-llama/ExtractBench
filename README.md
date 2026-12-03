@@ -39,10 +39,12 @@ Report costs using each provider's official public prices intended to remain in 
 <summary><strong>Metric details</strong></summary>
 
 - **Value F1:** F1 of extracted values, averaged across documents. Each document has equal weight, regardless of its length.
-- **Grounding F1:** requires both a correct value and correct evidence: the predicted box must overlap an accepted evidence box at IoU 0.5 or higher (word level). Grounding is evaluated on the subset with verified ground-truth evidence for the corresponding metric.
+- **Historical Grounding F1:** required both a correct value and correct evidence: the predicted box must overlap an accepted evidence box at IoU 0.5 or higher (word level). Grounding is evaluated on the subset with verified ground-truth evidence for the corresponding metric.
 - **% Perfect:** percentage of documents with 100% Value F1.
 
 Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffixed metrics alias the official `@30m` scores. A document completed after a window receives zero credit for that window; completion exactly at the deadline counts. Confidence is pooled over predictions returned within each window. Saved predictions are retained. Cost and latency statistics always include recorded spend and time from all Extract attempts, including failed attempts and predictions beyond either quality window.
+
+The current scorer no longer emits strict `extract_unified_grounded_f1`, including its timed variants. Published Grounding F1 scores are historical. Bbox precision/recall diagnostics, Page F1 and Value F1 remain available; historical results remain readable.
 
 </details>
 

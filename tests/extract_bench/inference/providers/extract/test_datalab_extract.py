@@ -198,7 +198,7 @@ def test_phrase_citations_use_tight_boxes_and_keep_verification_separate(multili
             "properties": {"items": {"type": "array", "items": {"properties": {"number": {"type": "string"}}}}}
         },
     )
-    assert next(m.value for m in metrics if m.metric_name == "extract_unified_grounded_f1") == 1.0
+    assert next(m.value for m in metrics if m.metric_name == "extract_unified_grounded_recall") == 1.0
     expected = [envelope]
     if multiline:
         expected.extend([[0.1, 0.1, 0.3, 0.05], [0.1, 0.25, 0.2, 0.05]])

@@ -115,7 +115,7 @@ GROUNDING_SPANS = ("Word-level grounding F1", "Page-level grounding F1")
 def _grounding_cells(row: dict, ranks: dict[str, dict[float, str]]) -> list[str]:
     """The eight grounding numbers, word block then page block."""
     return [
-        fmt_ranked(row[key], ranks[key].get(float(row[key])), html=True)
+        fmt_ranked(row[key], ranks[key].get(float(row[key])), html=True) if row[key] != "" else "—"
         for prefix in GROUNDING_PREFIXES
         for key in (prefix, f"{prefix}_Short", f"{prefix}_Medium", f"{prefix}_Long")
     ]
@@ -123,8 +123,11 @@ def _grounding_cells(row: dict, ranks: dict[str, dict[float, str]]) -> list[str]
 
 def grounding_table(rows: list[dict]) -> str:
     """Show the top grounding providers by overall word-level F1."""
-    scoring = [r for r in rows if any(float(r[p]) > 0 for p in GROUNDING_PREFIXES)]
-    scoring.sort(key=lambda r: float(r[GROUNDING_PREFIXES[0]]), reverse=True)
+    scoring = [r for r in rows if any(r[p] != "" and float(r[p]) > 0 for p in GROUNDING_PREFIXES)]
+    scoring.sort(
+        key=lambda r: float(r[GROUNDING_PREFIXES[0]]) if r[GROUNDING_PREFIXES[0]] != "" else float("-inf"),
+        reverse=True,
+    )
     ranked = scoring[:TOP_N]
     score_columns = tuple(
         key
@@ -137,7 +140,7 @@ def grounding_table(rows: list[dict]) -> str:
     sub = "".join(f'<th align="right">{c}</th>' for c in ("Overall", "Short", "Medium", "Long") * 2)
     body = [
         "    <tr>"
-        f'<td align="right">{i}</td><td>{r["Provider"]}</td>'
+        f'<td align="right">{i if r["Word_Grounding"] != "" else "—"}</td><td>{r["Provider"]}</td>'
         + "".join(f'<td align="right">{c}</td>' for c in _grounding_cells(r, ranks))
         + "</tr>"
         for i, r in enumerate(ranked, 1)

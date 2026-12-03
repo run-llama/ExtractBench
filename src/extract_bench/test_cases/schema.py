@@ -199,8 +199,8 @@ EXTRACT_FIELD_NORMALIZERS: frozenset[str] = frozenset(
 )
 
 
-# Named grounding geometries on a FieldEvidence bbox. Headline
-# extract_unified_grounded_f1 ORs every box regardless of layer. Unknown names
+# Named grounding geometries on a FieldEvidence bbox. The shared bbox matcher
+# ORs every box regardless of layer. Unknown names
 # are rejected at load time so a typo cannot silently create a new layer.
 EVIDENCE_LAYERS: frozenset[str] = frozenset(
     {

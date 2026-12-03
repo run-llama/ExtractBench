@@ -70,3 +70,22 @@ def test_malformed_ranking_flag_cannot_silently_include_a_row(tmp_path: Path, in
     path.write_text(f"Provider,include_in_rankings\nSystem,{included}\n", encoding="utf-8")
     with pytest.raises(ValueError, match="must be true or false"):
         script["read_ranked_rows"](path)
+
+
+def test_grounding_table_renders_page_scores_when_box_f1_is_unmeasured() -> None:
+    script = runpy.run_path(str(Path(__file__).parents[1] / "scripts/update_readme.py"))
+    columns = [
+        f"{prefix}{suffix}"
+        for prefix in ("Word_Grounding", "Page_Grounding")
+        for suffix in ("", "_Short", "_Medium", "_Long")
+    ]
+    historical = {"Provider": "Historical scorer", **dict.fromkeys(columns, "90")}
+    current = {
+        "Provider": "Current scorer",
+        **{column: "" if column.startswith("Word_") else "80" for column in columns},
+    }
+    rendered = script["grounding_table"]([historical, current])
+    assert "Historical scorer" in rendered and "Current scorer" in rendered
+    assert '<td align="right">—</td><td>Current scorer</td>' in rendered
+    assert rendered.count('<td align="right">—</td>') == 5
+    assert "80" in rendered
