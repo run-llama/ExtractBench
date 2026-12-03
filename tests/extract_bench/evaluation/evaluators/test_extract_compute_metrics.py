@@ -9,11 +9,13 @@ same data the headline numbers did.
 
 from __future__ import annotations
 
+import copy
 import json
 from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
@@ -506,3 +508,80 @@ def test_excluded_diagnostics_preserve_literal_value_in_metrics_calibration_and_
     assert payload["metrics"]["confidence_signal_emitted_leaf_count"] == 1
     assert payload["metrics"]["confidence_signal_scored_leaf_count"] == 1
     assert inference.output.field_citations[0].field_path == citation_path
+
+
+@pytest.mark.parametrize(
+    ("nested_gold", "nested_prediction", "expected_projections"),
+    [(False, False, 1), (True, False, 2), (False, True, 2)],
+)
+def test_native_inputs_preserve_pre_eob_layout_and_exclusions_without_duplicate_projection(
+    nested_gold: bool,
+    nested_prediction: bool,
+    expected_projections: int,
+) -> None:
+    from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields
+
+    claim_schema = {
+        "type": "object",
+        "properties": {
+            "claim_number": {"type": "string"},
+            "confidence": {"type": "number"},
+        },
+    }
+    schema = {
+        "type": "object",
+        "properties": {
+            "claims": {"type": "array", "items": claim_schema},
+            "payment_details": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "amount": {"type": "number"},
+                        "claims": {"type": "array", "items": claim_schema},
+                    },
+                },
+            },
+        },
+    }
+    expected = {"payment_details": [{"amount": 10}], "claims": [{"claim_number": "A", "confidence": 1}]}
+    actual = {"payment_details": [{"amount": 10}], "claims": [{"claim_number": "A", "confidence": 0.2}]}
+    if nested_gold:
+        expected["payment_details"][0]["claims"] = expected.pop("claims")
+    if nested_prediction:
+        actual["payment_details"][0]["claims"] = actual.pop("claims")
+    case = _test_case()
+    case.data_schema, case.expected_output = schema, expected
+    case.test_rules = [
+        ExtractFieldTestRule(field_path=path, exclude_from_metrics=True, evidence=[])
+        for path in ("claims[].confidence", "payment_details[].claims[].confidence")
+    ]
+    originals = copy.deepcopy((expected, actual))
+    with patch(
+        "extract_bench.evaluation.evaluators.extract.project_evaluation_fields", wraps=project_evaluation_fields
+    ) as projection:
+        bundle = ExtractEvaluator().compute_metrics(_inference_result(actual), case, apply_scoring_windows=False)
+    assert projection.call_count == expected_projections
+    assert next(metric.value for metric in bundle.metrics if metric.metric_name == "extract_unified_value_f1") == 1
+    inputs = bundle.inputs
+    assert inputs is not None
+    native_gold = {"payment_details": [{"amount": 10}], "claims": [{"claim_number": "A"}]}
+    native_pred = copy.deepcopy(native_gold)
+    if nested_gold:
+        native_gold["payment_details"][0]["claims"] = native_gold.pop("claims")
+    if nested_prediction:
+        native_pred["payment_details"][0]["claims"] = native_pred.pop("claims")
+    assert inputs.native_expected_output == native_gold
+    assert inputs.normalization.extracted_data == native_pred
+    assert (expected, actual) == originals
+
+
+def test_unwindowed_bundle_retains_late_verdicts_for_harness_reporting() -> None:
+    inference = _inference_result({"po_number": "PO-1"})
+    inference.latency_in_ms = 1_800_001
+    evaluator = ExtractEvaluator()
+    raw = evaluator.compute_metrics(inference, _test_case(), apply_scoring_windows=False)
+    timed = evaluator.compute_metrics(inference, _test_case())
+    assert next(metric.value for metric in raw.metrics if metric.metric_name == "extract_unified_value_f1") == 1
+    assert all("@" not in metric.metric_name for metric in raw.metrics + raw.diagnostic_metrics)
+    assert next(metric.value for metric in timed.metrics if metric.metric_name == "extract_unified_value_f1") == 0
