@@ -294,13 +294,15 @@ ENVELOPE_DUPLICATE_IOU = 0.9
 ENVELOPE_PART_COVERAGE = 0.5
 
 
-def _validated_bbox(raw: Sequence[SupportsFloat]) -> BBox | None:
-    """Four finite COCO xywh floats with positive size, else None."""
+def _validated_bbox(raw: Sequence[SupportsFloat], *, allow_zero_area: bool = False) -> BBox | None:
+    """Four finite COCO xywh floats; coverage may admit zero-area locations."""
     if len(raw) < 4:
         return None
     box = (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3]))
     _, _, w, h = box
-    if not all(map(math.isfinite, box)) or w <= 0 or h <= 0:
+    if not all(map(math.isfinite, box)) or w < 0 or h < 0:
+        return None
+    if not allow_zero_area and (w == 0 or h == 0):
         return None
     return box
 
@@ -1716,12 +1718,15 @@ def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou
 
 def index_citations(
     field_citations: list[Any],
+    *,
+    allow_zero_area: bool = False,
 ) -> tuple[BoxIndex, dict[str, set[int]]]:
     """field_path -> citation boxes; field_path -> citation pages.
 
     A page-only citation (page present, bbox missing) is indexed for pages but
     not for boxes, so it can satisfy a page match without ever being credited as
-    a bbox match.
+    a bbox match. ``allow_zero_area`` includes finite point/line locations for
+    coverage; area-based scoring uses the default positive-area requirement.
     """
     boxes: BoxIndex = {}
     pages: dict[str, set[int]] = {}
@@ -1732,7 +1737,7 @@ def index_citations(
         if not path or page is None:
             continue
         pages.setdefault(path, set()).add(int(page))
-        parsed = _validated_bbox(bbox) if isinstance(bbox, (list, tuple)) else None
+        parsed = _validated_bbox(bbox, allow_zero_area=allow_zero_area) if isinstance(bbox, (list, tuple)) else None
         if parsed is not None:
             boxes.setdefault(path, []).append((int(page), parsed))
     return boxes, pages

@@ -111,10 +111,10 @@ def _build_v02_family_citations(
     cit_pages.discard(None)
 
     boxes, _ = index_citations(exact_cits)
-    descendant_boxes, _ = index_citations(descendant_cits)
-    # Coverage and geometry share finite, positive-area box validation.
+    # Coverage includes finite point/line locations, while IoU needs area.
     # Descendants can supply coverage; IoU remains scoped to exact citations.
-    bbox_cit_pages = {page for index in (boxes, descendant_boxes) for entries in index.values() for page, _ in entries}
+    coverage_boxes, _ = index_citations([*exact_cits, *descendant_cits], allow_zero_area=True)
+    bbox_cit_pages = {page for entries in coverage_boxes.values() for page, _ in entries}
 
     pred_boxes_by_page: dict[int, list[BBox]] = defaultdict(list)
     for entries in boxes.values():
