@@ -196,6 +196,7 @@ EXTRACT_FIELD_NORMALIZERS: frozenset[str] = frozenset(
         "phone_digits",
         "lenient_date",
         "text_fuzzy",
+        "rouge_l",
     }
 )
 

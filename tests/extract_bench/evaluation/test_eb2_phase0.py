@@ -249,3 +249,60 @@ def test_infer_doc_tags_and_slicing() -> None:
     comp = compare_by_slice(docs_a, docs_b, "language", n_resamples=200, seed=0)
     assert comp["cjk"]["deltas"]["value_f1"]["diff"] == pytest.approx(0.3)
 
+
+def test_rouge_l_normalizer_and_safety_guards() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "law": {"type": "string"},
+            "agency": {"type": "string"},
+            "uni_jp": {"type": "string"},
+            "dose": {"type": "string"},
+            "status": {"type": "string"},
+        },
+    }
+    rules = [
+        ExtractFieldTestRule(field_path=k, normalizers=["rouge_l"])
+        for k in ("law", "agency", "uni_jp", "dose", "status")
+    ]
+    expected = {
+        "law": "Laws of the State of California and applicable U.S. federal laws",
+        "agency": "Environmental Protection Agency",
+        "uni_jp": "東都工科大学",
+        "dose": "5 mg — 1 comprimé le matin",
+        "status": "Compliant with safety standards",
+    }
+    actual = {
+        "law": "State of California and applicable U.S. federal laws",  # pass: ROUGE-L ~0.90
+        "agency": "Environmental Protection Agency (EPA)",  # pass: ROUGE-L 0.86
+        "uni_jp": "東都工科大学 情報工学部",  # pass: CJK char ROUGE-L 12/17=0.71
+        "dose": "20 mg — 1 comprimé le matin",  # FAIL: number guard (5 != 20)
+        "status": "Not compliant with safety standards",  # FAIL: negation guard
+    }
+    res = _by_name(
+        compute_unified_evidence_metrics(expected, actual, rules, data_schema=schema, include_eb2_diagnostics=True)
+    )
+    assert res["extract_unified_value_f1"] == pytest.approx(3 / 5)
+
+
+def test_lenient_date_year_omitted_and_prefix() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "tx_date": {"type": "string"},
+            "eff_date": {"type": "string"},
+            "wrong_year": {"type": "string"},
+        },
+    }
+    rules = [
+        ExtractFieldTestRule(field_path=k, normalizers=["lenient_date"])
+        for k in ("tx_date", "eff_date", "wrong_year")
+    ]
+    expected = {"tx_date": "08/03", "eff_date": "December 2, 2026", "wrong_year": "2024-08-03"}
+    actual = {"tx_date": "2025-08-03", "eff_date": "Effective December 2, 2026", "wrong_year": "2025-08-03"}
+    res = _by_name(
+        compute_unified_evidence_metrics(expected, actual, rules, data_schema=schema, include_eb2_diagnostics=True)
+    )
+    assert res["extract_unified_value_f1"] == pytest.approx(2 / 3)
+
+

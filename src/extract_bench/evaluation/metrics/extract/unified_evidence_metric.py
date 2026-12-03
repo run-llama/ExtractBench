@@ -131,10 +131,20 @@ _NULL_EQUALS_FALSE = "null_equals_false"
 _PHONE_DIGITS = "phone_digits"
 _LENIENT_DATE = "lenient_date"
 _TEXT_FUZZY = "text_fuzzy"
+_ROUGE_L = "rouge_l"
 _TEXT_FUZZY_MIN_TOKENS = 3
 _TEXT_FUZZY_THRESHOLD = 0.85
+_ROUGE_L_THRESHOLD = 0.70
 _WORD_TOKEN_RE = re.compile(r"\w+")
+_CJK_RE = re.compile(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]")
+_NUM_TOKEN_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_DATE_PREFIX_RE = re.compile(r"^\s*(?:effective|as\s+of|dated|date:?)\s+", re.IGNORECASE)
+_MONTH_DAY_ONLY_RE = re.compile(r"^\s*(\d{1,2})[/-](\d{1,2})\s*$")
+_NEGATION_TOKENS: frozenset[str] = frozenset(
+    {"not", "no", "non", "never", "without", "none", "absent", "pas", "nicht", "kein", "keine", "sin", "ningun", "ningún", "なし", "不可"}
+)
 _ALNUM_STRIP_RE = re.compile(r"[^\w]+")
+_INDEX_RE = re.compile(r"\[\d+\]")
 _CURRENCY_RE = re.compile(r"[$€£¥,\s%]")
 _PUNCTUATION_SPACING = "punctuation_spacing"
 # Above this many cells (GT rows x predicted rows) in a single flat array, the
@@ -162,6 +172,7 @@ SUPPORTED_NORMALIZERS: frozenset[str] = frozenset(
         _LENIENT_DATE,
         _PUNCTUATION_SPACING,
         _TEXT_FUZZY,
+        _ROUGE_L,
     }
 )
 # One optional terminal punctuation char, not a whole run: "item 5." forgives
@@ -281,7 +292,7 @@ def _validated_bbox(raw: Sequence[SupportsFloat]) -> BBox | None:
 @lru_cache(maxsize=8192)
 def _lenient_date_probes(value: str) -> frozenset[str]:
     """Normalize date transcriptions with spaced hyphens, ordinal days,
-    split years, or two-digit years ("June 17, 43" -> 1943/2043).
+    split years, leading date prefixes, or two-digit years ("June 17, 43" -> 1943/2043).
 
     Guardrails against equating different values:
     - The year rewrites require a digit (a day) before the year token, so a lone
@@ -290,8 +301,9 @@ def _lenient_date_probes(value: str) -> frozenset[str]:
       rewrites are discarded rather than matched as raw strings ("Permit 12-34"
       vs "Permit 12-19 34" must not intersect on a fabricated "Permit 12-1934").
     """
-    probes = {normalize_date_string(value)}
-    plain_day = _MONTH_ORDINAL_DAY_RE.sub(r"\1", value)
+    stripped = _DATE_PREFIX_RE.sub("", value).strip()
+    probes = {normalize_date_string(value), normalize_date_string(stripped)}
+    plain_day = _MONTH_ORDINAL_DAY_RE.sub(r"\1", stripped)
     rewrites = [plain_day]
     m = _SPLIT_YEAR_RE.search(plain_day)
     if m and _DIGIT_RE.search(plain_day[: m.start()]):
@@ -300,12 +312,95 @@ def _lenient_date_probes(value: str) -> frozenset[str]:
         m = _TRAILING_2DIGIT_YEAR_RE.match(base)
         if m and _DIGIT_RE.search(m.group(1)):
             rewrites += [f"{m.group(1)}19{m.group(2)}", f"{m.group(1)}20{m.group(2)}"]
-    rewrites.append(_DATE_HYPHEN_WHITESPACE_RE.sub("-", value))
+    rewrites.append(_DATE_HYPHEN_WHITESPACE_RE.sub("-", stripped))
     for rewrite in rewrites:
         normalized = normalize_date_string(rewrite)
         if _ISO_DATE_RE.match(normalized):
             probes.add(normalized)
     return frozenset(probes)
+
+
+def _month_day_pair(value: str) -> tuple[int, int] | None:
+    """Return ``(month, day)`` if ``value`` is a year-omitted MM/DD (or M/D) string."""
+    m = _MONTH_DAY_ONLY_RE.match(value)
+    if not m:
+        return None
+    a, b = int(m.group(1)), int(m.group(2))
+    if 1 <= a <= 12 and 1 <= b <= 31:
+        return (a, b)
+    return None
+
+
+def _lenient_date_match(expected: str, actual: str) -> bool:
+    exp_probes = _lenient_date_probes(expected)
+    act_probes = _lenient_date_probes(actual)
+    if exp_probes & act_probes:
+        return True
+    # Allow year-omitted MM/DD to match a full ISO date YYYY-MM-DD with the same (month, day),
+    # while still requiring exact year match whenever both sides carry a year.
+    exp_md = _month_day_pair(expected)
+    act_md = _month_day_pair(actual)
+    if exp_md and not act_md:
+        for p in act_probes:
+            if _ISO_DATE_RE.match(p):
+                _, mm, dd = p.split("-")
+                if (int(mm), int(dd)) == exp_md:
+                    return True
+    elif act_md and not exp_md:
+        for p in exp_probes:
+            if _ISO_DATE_RE.match(p):
+                _, mm, dd = p.split("-")
+                if (int(mm), int(dd)) == act_md:
+                    return True
+    return False
+
+
+def _lcs_length(a: Sequence[str], b: Sequence[str]) -> int:
+    """Standard O(min(m, n)) space LCS length for ROUGE-L."""
+    if not a or not b:
+        return 0
+    if len(a) < len(b):
+        a, b = b, a
+    prev = [0] * (len(b) + 1)
+    for x in a:
+        cur = [0] * (len(b) + 1)
+        for j, y in enumerate(b, 1):
+            cur[j] = prev[j - 1] + 1 if x == y else (prev[j] if prev[j] >= cur[j - 1] else cur[j - 1])
+        prev = cur
+    return prev[-1]
+
+
+def _rouge_l_match(expected: str, actual: str, threshold: float = _ROUGE_L_THRESHOLD) -> bool:
+    """Guarded ROUGE-L F1 match for flexible prose / entity strings.
+
+    Guardrails:
+    - All numeric tokens must match in value/order (prevents '5 mg' matching '20 mg').
+    - Negation polarity must match (prevents 'Compliant' matching 'Not compliant').
+    - Uses character-level tokens when either string contains CJK characters,
+      otherwise casefolded word tokens.
+    """
+    exp_nums = [n.replace(",", ".") for n in _NUM_TOKEN_RE.findall(expected)]
+    act_nums = [n.replace(",", ".") for n in _NUM_TOKEN_RE.findall(actual)]
+    if exp_nums != act_nums:
+        return False
+
+    exp_words = set(_WORD_TOKEN_RE.findall(expected.casefold()))
+    act_words = set(_WORD_TOKEN_RE.findall(actual.casefold()))
+    if bool(exp_words & _NEGATION_TOKENS) != bool(act_words & _NEGATION_TOKENS):
+        return False
+
+    if _CJK_RE.search(expected) or _CJK_RE.search(actual):
+        exp_toks = [ch for ch in expected.casefold() if not ch.isspace()]
+        act_toks = [ch for ch in actual.casefold() if not ch.isspace()]
+    else:
+        exp_toks = _WORD_TOKEN_RE.findall(expected.casefold())
+        act_toks = _WORD_TOKEN_RE.findall(actual.casefold())
+
+    if not exp_toks or not act_toks:
+        return False
+    lcs = _lcs_length(exp_toks, act_toks)
+    f1 = 2.0 * lcs / (len(exp_toks) + len(act_toks))
+    return f1 >= threshold
 
 
 def configured_cell_match(
@@ -353,7 +448,7 @@ def configured_cell_match(
         elif expected_digits and expected_digits == actual_digits:
             return True
     if _LENIENT_DATE in normalizers:
-        if _lenient_date_probes(expected) & _lenient_date_probes(actual):
+        if _lenient_date_match(expected, actual):
             return True
     if _TEXT_FUZZY in normalizers:
         exp_toks = _WORD_TOKEN_RE.findall(expected.casefold())
@@ -362,6 +457,9 @@ def configured_cell_match(
             overlap = sum((Counter(exp_toks) & Counter(act_toks)).values())
             if 2.0 * overlap / (len(exp_toks) + len(act_toks)) >= _TEXT_FUZZY_THRESHOLD:
                 return True
+    if _ROUGE_L in normalizers:
+        if _rouge_l_match(expected, actual):
+            return True
     return False
 
 
@@ -777,9 +875,24 @@ class Scorer:
         self._fuzzy = fuzzy
         self._iou = iou_threshold
 
+    def _get_normalizers(self, gt_path: str) -> tuple[str, ...] | None:
+        norms = self._normalizers.get(gt_path)
+        if norms is not None:
+            return norms
+        if "[" in gt_path:
+            wild = _INDEX_RE.sub("[*]", gt_path)
+            norms = self._normalizers.get(wild)
+            if norms is not None:
+                return norms
+            stripped = _INDEX_RE.sub("", gt_path)
+            norms = self._normalizers.get(stripped)
+            if norms is not None:
+                return norms
+        return None
+
     def _configured_cell_match(self, gt_path: str, expected: Any, actual: Any, field: str) -> bool:
         return configured_cell_match(
-            expected, actual, field, fuzzy=self._fuzzy, normalizers=self._normalizers.get(gt_path)
+            expected, actual, field, fuzzy=self._fuzzy, normalizers=self._get_normalizers(gt_path)
         )
 
     def _gold_needs_configured_match(
@@ -799,7 +912,7 @@ class Scorer:
         for i, erow in enumerate(exp_rows):
             for path in pairing_paths:
                 gt_path = f"{gt_field}[{i}].{_gt_rel_path(path)}"
-                normalizers = self._normalizers.get(gt_path)
+                normalizers = self._get_normalizers(gt_path)
                 if normalizers is not None and len(normalizers) > 0:
                     return True
                 alt = self._alt.get(gt_path)
