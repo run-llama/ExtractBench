@@ -39,7 +39,7 @@ Report costs using each provider's official public prices intended to remain in 
 <summary><strong>Metric details</strong></summary>
 
 - **Value F1:** F1 of extracted values, averaged across documents. Each document has equal weight, regardless of its length.
-- **Page F1:** requires an accepted value and a citation to an accepted source page. Evaluated on documents with page annotations.
+- **Grounding F1:** requires both a correct value and correct evidence: the predicted box must overlap an accepted evidence box at IoU 0.5 or higher (word level). Grounding is evaluated on the subset with verified ground-truth evidence for the corresponding metric.
 - **% Perfect:** percentage of documents with 100% Value F1.
 
 Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffixed metrics alias the official `@30m` scores. A document completed after a window receives zero credit for that window; completion exactly at the deadline counts. Confidence is pooled over predictions returned within each window. Saved predictions are retained. Cost and latency statistics always include recorded spend and time from all Extract attempts, including failed attempts and predictions beyond either quality window.
@@ -68,24 +68,24 @@ Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
-**Page grounding F1** — rows are ordered by overall page-level grounding F1.
+**Grounding F1** — rows are ordered by overall word-level grounding F1.
 
 <table>
   <thead>
-    <tr><th rowspan="2">Rank</th><th rowspan="2">Provider</th><th colspan="4">Page-level grounding F1</th></tr>
-    <tr><th align="right">Overall</th><th align="right">Short</th><th align="right">Medium</th><th align="right">Long</th></tr>
+    <tr><th rowspan="2">Rank</th><th rowspan="2">Provider</th><th colspan="4">Word-level grounding F1</th><th colspan="4">Page-level grounding F1</th></tr>
+    <tr><th align="right">Overall</th><th align="right">Short</th><th align="right">Medium</th><th align="right">Long</th><th align="right">Overall</th><th align="right">Short</th><th align="right">Medium</th><th align="right">Long</th></tr>
   </thead>
   <tbody>
-    <tr><td align="right">1</td><td>PageIndex Page Extract (Pro)</td><td align="right"><strong>93.60</strong></td><td align="right"><strong>95.05</strong></td><td align="right">90.01</td><td align="right"><u>94.08</u></td></tr>
-    <tr><td align="right">2</td><td>PageIndex Page Extract (Standard)</td><td align="right"><u>91.98</u></td><td align="right"><u>91.97</u></td><td align="right"><strong>91.37</strong></td><td align="right"><strong>94.96</strong></td></tr>
-    <tr><td align="right">3</td><td>Extend Max Context + Review Agent</td><td align="right">90.14</td><td align="right">91.06</td><td align="right"><u>90.86</u></td><td align="right">75.77</td></tr>
-    <tr><td align="right">4</td><td>LlamaExtract Agentic Plus (Max Effort)</td><td align="right">90.02</td><td align="right">89.92</td><td align="right">90.67</td><td align="right">88.10</td></tr>
-    <tr><td align="right">5</td><td>Extend Performance + Review Agent</td><td align="right">89.59</td><td align="right">90.95</td><td align="right">90.10</td><td align="right">70.90</td></tr>
-    <tr><td align="right">6</td><td>Codex (GPT-6.1 Sol)</td><td align="right">89.37</td><td align="right">89.63</td><td align="right">89.25</td><td align="right">86.80</td></tr>
-    <tr><td align="right">7</td><td>Datalab Balanced</td><td align="right">88.84</td><td align="right">88.99</td><td align="right">87.97</td><td align="right">91.24</td></tr>
-    <tr><td align="right">8</td><td>Datalab Accurate</td><td align="right">88.62</td><td align="right">89.12</td><td align="right">86.94</td><td align="right">90.47</td></tr>
-    <tr><td align="right">9</td><td>Parseur (AI Engine v4)</td><td align="right">88.60</td><td align="right">89.57</td><td align="right">86.11</td><td align="right">89.36</td></tr>
-    <tr><td align="right">10</td><td>LlamaExtract Agentic Plus</td><td align="right">88.26</td><td align="right">87.97</td><td align="right">88.48</td><td align="right">90.61</td></tr>
+    <tr><td align="right">1</td><td>Codex (GPT-6.1 Sol)</td><td align="right"><strong>87.61</strong></td><td align="right"><strong>89.03</strong></td><td align="right">84.38</td><td align="right">85.70</td><td align="right">89.37</td><td align="right">89.63</td><td align="right">89.25</td><td align="right">86.80</td></tr>
+    <tr><td align="right">2</td><td>Codex (GPT-6.1 Terra)</td><td align="right"><u>85.69</u></td><td align="right"><u>88.13</u></td><td align="right">81.32</td><td align="right">77.21</td><td align="right">87.42</td><td align="right">88.49</td><td align="right">86.10</td><td align="right">81.15</td></tr>
+    <tr><td align="right">3</td><td>Gemini CLI (Gemini 4 Hydrogen)</td><td align="right">85.11</td><td align="right">86.89</td><td align="right">80.34</td><td align="right"><u>86.11</u></td><td align="right">85.97</td><td align="right">87.63</td><td align="right">82.27</td><td align="right">84.23</td></tr>
+    <tr><td align="right">4</td><td>LlamaExtract Agentic Plus</td><td align="right">83.25</td><td align="right">83.22</td><td align="right">83.44</td><td align="right">82.84</td><td align="right">88.26</td><td align="right">87.97</td><td align="right">88.48</td><td align="right">90.61</td></tr>
+    <tr><td align="right">5</td><td>Parseur (AI Engine v4)</td><td align="right">82.70</td><td align="right">83.55</td><td align="right">80.81</td><td align="right">81.31</td><td align="right">88.60</td><td align="right">89.57</td><td align="right">86.11</td><td align="right">89.36</td></tr>
+    <tr><td align="right">6</td><td>LlamaExtract Agentic</td><td align="right">82.33</td><td align="right">81.39</td><td align="right"><u>84.94</u></td><td align="right">81.63</td><td align="right">88.20</td><td align="right">86.95</td><td align="right">90.33</td><td align="right">92.59</td></tr>
+    <tr><td align="right">7</td><td>LlamaExtract Agentic Plus (Max Effort)</td><td align="right">81.78</td><td align="right">80.58</td><td align="right"><strong>85.55</strong></td><td align="right">78.74</td><td align="right">90.02</td><td align="right">89.92</td><td align="right">90.67</td><td align="right">88.10</td></tr>
+    <tr><td align="right">8</td><td>Antigravity CLI (Gemini 4 Hydrogen)</td><td align="right">80.37</td><td align="right">81.97</td><td align="right">76.02</td><td align="right">81.38</td><td align="right">82.32</td><td align="right">84.22</td><td align="right">78.27</td><td align="right">79.65</td></tr>
+    <tr><td align="right">9</td><td>LlamaExtract Cost-Effective</td><td align="right">79.80</td><td align="right">80.99</td><td align="right">77.52</td><td align="right">76.16</td><td align="right">86.28</td><td align="right">86.97</td><td align="right">84.60</td><td align="right">86.41</td></tr>
+    <tr><td align="right">10</td><td>Pi (Tencent Hy4)</td><td align="right">79.53</td><td align="right">79.67</td><td align="right">76.60</td><td align="right"><strong>92.19</strong></td><td align="right">76.67</td><td align="right">77.81</td><td align="right">72.67</td><td align="right">82.24</td></tr>
   </tbody>
 </table>
 
@@ -97,18 +97,18 @@ Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv
 <!-- PRO_LEADERBOARD:START -->
 Rows are ordered by % Perfect, then Value F1, then lower cost.
 
-| Rank | Provider | Category | % Perfect | Value F1 | AUGRC | ¢ / Page |
-|---:|---|---|---:|---:|---:|---:|
-| 1 | Codex GPT-6 Astra | Coding Agents | **58** | **94.53** | — | 95.20¢ |
-| 2 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | <u>56</u> | <u>92.71</u> | — | 36.60¢ |
-| 3 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | — | 41.20¢ |
-| 4 | Datalab Accurate | Specialized APIs | 42 | 80.16 | 0.05833 | 7.34¢ |
-| 5 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | — | 43.89¢ |
-| 6 | LlamaExtract Agentic Plus | LlamaExtract | 38 | 77.70 | — | 7.50¢ |
-| 7 | Extend Operator | Specialized APIs | 34 | 73.87 | — | 9.88¢ |
-| 8 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | — | 19.98¢ |
-| 9 | Gemini CLI (Gemini 4 Argon Medium) | Coding Agents | 30 | 42.98 | — | 36.16¢ |
-| 10 | Codex GPT-6.1 Terra Medium | Coding Agents | 27 | 74.19 | — | 4.06¢ |
+| Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |
+|---:|---|---|---:|---:|---:|---:|---:|
+| 1 | Codex GPT-6 Astra | Coding Agents | **58** | **94.53** | **70.97** | — | 95.20¢ |
+| 2 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | <u>56</u> | <u>92.71</u> | <u>66.20</u> | — | 36.60¢ |
+| 3 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
+| 4 | Datalab Accurate | Specialized APIs | 42 | 80.16 | 42.44 | 0.05833 | 7.34¢ |
+| 5 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
+| 6 | LlamaExtract Agentic Plus | LlamaExtract | 38 | 77.70 | 60.39 | — | 7.50¢ |
+| 7 | Extend Operator | Specialized APIs | 34 | 73.87 | 57.75 | — | 9.88¢ |
+| 8 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | 40.47 | — | 19.98¢ |
+| 9 | Gemini CLI (Gemini 4 Argon Medium) | Coding Agents | 30 | 42.98 | 33.90 | — | 36.16¢ |
+| 10 | Codex GPT-6.1 Terra Medium | Coding Agents | 27 | 74.19 | 60.16 | — | 4.06¢ |
 
 Top 10 of 19 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
 <!-- PRO_LEADERBOARD:END -->

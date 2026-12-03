@@ -361,7 +361,11 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "Table Top Header",
         "Pass rate for rules checking top header row identification in tables.",
     ),
-    # Extract metrics.
+    # ── Extract: the three headline metrics ──
+    # Definitions follow the ExtractBench paper (Metric Details appendix). The
+    # three nest by construction on any document where all three are defined:
+    # value F1 >= page F1 >= word-level grounding F1, because a cell is only
+    # eligible for grounding credit once its value is already accepted.
     "extract_unified_value_f1": MetricInfo(
         "Value F1",
         "The headline metric. Output is flattened into cells (one per scalar field and per "
@@ -372,9 +376,19 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "faithful null is credited and a hallucinated value costs both precision and recall. "
         "Per-document micro F1; slice scores are unweighted means over documents.",
     ),
+    "extract_unified_grounded_f1": MetricInfo(
+        "Bounding Box F1",
+        "Word-level grounding. A cell counts only when its value is accepted AND its predicted "
+        "citation box overlaps an accepted evidence box for that field at IoU >= 0.5 on the "
+        "correct page. Precision counts only gradeable claims (citations on cells aligned to "
+        "box-bearing ground truth); recall counts ground-truth cells carrying a verified box. "
+        "Documents whose ground truth has no verified boxes emit no score at all rather than a "
+        "zero, so this averages over box-bearing documents only.",
+    ),
     "extract_unified_page_f1": MetricInfo(
         "Page F1",
-        "Page-level grounding. A cell counts when its value is accepted and the page it cites "
+        "Page-level grounding: the same rule as Bounding Box F1 with page membership replacing "
+        "the box overlap test. A cell counts when its value is accepted and the page it cites "
         "is correct. Like the box metric, documents whose ground truth carries no page evidence "
         "emit no score rather than a zero.",
     ),
@@ -390,11 +404,11 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
     ),
     "extract_unified_grounded_precision": MetricInfo(
         "Bounding Box Precision",
-        "Accepted value-and-box matches divided by gradeable citation claims.",
+        "Precision half of Bounding Box F1, over gradeable citation claims only.",
     ),
     "extract_unified_grounded_recall": MetricInfo(
         "Bounding Box Recall",
-        "Accepted value-and-box matches divided by ground-truth cells carrying a verified box.",
+        "Recall half of Bounding Box F1, over ground-truth cells carrying a verified box.",
     ),
     "extract_unified_page_precision": MetricInfo(
         "Page Precision",
@@ -540,9 +554,13 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
 # ---------------------------------------------------------------------------
 # Headline metric ordering.
 # ---------------------------------------------------------------------------
-# Headline metrics appear first; diagnostics follow a separator.
+# The three metrics the ExtractBench paper reports, in the order they should be
+# shown. Everything else is secondary and sorts after a separator. Without this,
+# metric menus sorted alphabetically and defaulted to whatever came first --
+# "accuracy", a legacy JSON-subset score the paper does not report.
 EXTRACT_HEADLINE_METRICS: tuple[str, ...] = (
     "extract_unified_value_f1",
+    "extract_unified_grounded_f1",
     "extract_unified_page_f1",
 )
 

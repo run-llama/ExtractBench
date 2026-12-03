@@ -313,7 +313,7 @@ def test_transport_citation_projection_preserves_leaf_grounding_without_promotin
         )
     }
     assert metrics["extract_unified_value_f1"].value == 1
-    assert metrics["extract_unified_grounded_recall"].value == (1 if citation_path == "value.amount" else 0)
+    assert metrics["extract_unified_grounded_f1"].value == (1 if citation_path == "value.amount" else 0)
     assert citation["field_path"] == citation_path
     assert actual == original
 
