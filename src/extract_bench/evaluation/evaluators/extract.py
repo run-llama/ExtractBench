@@ -8,7 +8,7 @@ without either side having to copy the other's metric wiring.
 """
 
 from collections.abc import MutableSequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
@@ -26,7 +26,7 @@ from extract_bench.evaluation.metrics.extract.field_exclusions import (
 from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
     JsonSubsetMatchMetric,
 )
-from extract_bench.evaluation.metrics.extract.list_unwrap import normalize_list_prediction
+from extract_bench.evaluation.metrics.extract.list_unwrap import ListPredictionNormalization, normalize_list_prediction
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     ValueCell,
     compute_unified_evidence_metrics,
@@ -146,6 +146,10 @@ class ExtractScoringInputs:
     skip_field_paths: list[str]
     field_rules: list[ExtractFieldTestRule]
     data_schema: dict[str, Any] | None
+    # Dataset-native scorers consume list-normalized inputs before EOB
+    # reconciliation. These copies honor the same evaluation exclusions.
+    normalization: ListPredictionNormalization
+    native_expected_output: Any
 
     def compute_unified_metrics(
         self,
@@ -162,7 +166,7 @@ class ExtractScoringInputs:
 
 
 def prepare_extract_scoring_inputs(
-    test_case: ExtractTestCase,
+    test_case: Any,
     extracted_data: Any,
     field_citations: list[FieldCitation],
 ) -> ExtractScoringInputs:
@@ -174,6 +178,8 @@ def prepare_extract_scoring_inputs(
         data_schema=test_case.data_schema,
     )
     extracted_data, expected_output = _normalize_eob_layouts(normalization.extracted_data, test_case.expected_output)
+    shared_layout = expected_output is test_case.expected_output and extracted_data is normalization.extracted_data
+    original_rules = field_rules
     field_citations = project_evaluation_citations(extracted_data, test_case.data_schema, field_rules, field_citations)
     expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
         expected_output,
@@ -181,6 +187,17 @@ def prepare_extract_scoring_inputs(
         test_case.data_schema,
         field_rules,
     )
+    if shared_layout:
+        native_expected_output, native_extracted_data = expected_output, extracted_data
+    else:
+        native_expected_output, native_extracted_data, _, _ = project_evaluation_fields(
+            test_case.expected_output,
+            normalization.extracted_data,
+            test_case.data_schema,
+            original_rules,
+        )
+    if native_extracted_data is not normalization.extracted_data:
+        normalization = replace(normalization, extracted_data=native_extracted_data)
     return ExtractScoringInputs(
         test_case=test_case,
         data_schema=data_schema,
@@ -190,6 +207,8 @@ def prepare_extract_scoring_inputs(
         identity_keys_by_path=_identity_keys_by_path(field_rules),
         skip_field_paths=[*normalization.skipped_field_paths, *normalization.alias_skipped_field_paths],
         field_rules=field_rules,
+        normalization=normalization,
+        native_expected_output=native_expected_output,
     )
 
 
@@ -281,16 +300,20 @@ class ExtractEvaluator(BaseEvaluator):
 
     def compute_metrics(
         self,
-        inference_result: InferenceResult,
-        test_case: TestCase,
+        inference_result: Any,
+        test_case: Any,
         *,
         value_cells: MutableSequence[ValueCell] | None = None,
+        apply_scoring_windows: bool = True,
     ) -> ExtractMetricBundle:
         """
         Compute this package's extract metrics, without building a result model.
 
+        Harness-owned result and case models pass the same structural guards.
+
         :param inference_result: The inference result to score
         :param test_case: The test case with expected output or field rules
+        :param apply_scoring_windows: Disable to combine metrics with a harness's own metrics before windowing once.
         :return: Headline and diagnostic metrics, plus the normalized inputs they scored
         :raises ValueError: If neither expected_output nor test_rules are provided
         """
@@ -382,11 +405,10 @@ class ExtractEvaluator(BaseEvaluator):
             )
         )
 
-        return ExtractMetricBundle(
-            metrics=windowed_metrics(metrics=metrics, latency_ms=inference_result.latency_in_ms),
-            diagnostic_metrics=windowed_metrics(metrics=diagnostic_metrics, latency_ms=inference_result.latency_in_ms),
-            inputs=inputs,
-        )
+        if apply_scoring_windows:
+            metrics = windowed_metrics(metrics=metrics, latency_ms=inference_result.latency_in_ms)
+            diagnostic_metrics = windowed_metrics(metrics=diagnostic_metrics, latency_ms=inference_result.latency_in_ms)
+        return ExtractMetricBundle(metrics=metrics, diagnostic_metrics=diagnostic_metrics, inputs=inputs)
 
 
 def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tuple[str, ...], list[str]]:
