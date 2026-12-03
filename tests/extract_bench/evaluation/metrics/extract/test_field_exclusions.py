@@ -350,7 +350,21 @@ def test_excluded_subtree_citations_are_removed_after_wrapper_translation_withou
     from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_citations
     from extract_bench.schemas.extract_output import FieldCitation
 
-    schema = {"type": "object", "properties": {"rows": {"type": "array"}}}
+    schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "amount": {"type": "number"},
+                        "diagnostics": {"type": "object", "properties": {"confidence": {"type": "number"}}},
+                    },
+                },
+            }
+        },
+    }
     actual = {"rows": [{"amount": 10, "diagnostics": {"confidence": 0.2}}]}
     rules = [ExtractFieldTestRule(field_path="rows[].diagnostics", exclude_from_metrics=True)]
     paths = ["rows[0].amount", "rows[0].diagnostics.confidence", "rows[0].diagnostics_extra", "rows[0]"]
@@ -361,3 +375,26 @@ def test_excluded_subtree_citations_are_removed_after_wrapper_translation_withou
     retained = [citation["field_path"] if as_dict else citation.field_path for citation in projected]
     assert retained == [paths[0], paths[2], paths[3]]
     assert citations == before
+
+
+@pytest.mark.parametrize("shape", ["object", "union", "array"])
+@pytest.mark.parametrize("has_fact", [False, True])
+def test_container_citations_follow_surviving_schema_branches(shape: str, has_fact: bool) -> None:
+    from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_citations
+
+    fields = {"confidence": {"type": "number"}}
+    if has_fact:
+        fields["amount"] = {"type": "number"}
+    container = {"type": "object", "properties": fields}
+    if shape == "union":
+        container = {"anyOf": [container, {"type": "null"}]}
+    if shape == "array":
+        container = {"type": "array", "items": container}
+    schema = {"type": "object", "properties": {"anchor": {"type": "string"}, "diagnostics": container}}
+    rule_path = "diagnostics[].confidence" if shape == "array" else "diagnostics.confidence"
+    paths = ["anchor", "diagnostics", "diagnostics[0]"] if shape == "array" else ["anchor", "diagnostics"]
+    citations = [{"field_path": path, "page": 1} for path in paths]
+    rules = [ExtractFieldTestRule(field_path=rule_path, exclude_from_metrics=True)]
+    projected = project_evaluation_citations({}, schema, rules, citations)
+    assert [citation["field_path"] for citation in projected] == (paths if has_fact else ["anchor"])
+    assert [citation["field_path"] for citation in citations] == paths
