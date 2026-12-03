@@ -339,3 +339,25 @@ def test_exclusion_preserves_factual_arrays_without_object_items(array_schema: d
     f1 = next(metric for metric in metrics if metric.metric_name == "extract_unified_value_f1")
     assert f1.value == 0.5
     assert f1.metadata["expected_cells"] == f1.metadata["predicted_cells"] == 2
+
+
+@pytest.mark.parametrize("as_dict", [False, True])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_excluded_subtree_citations_are_removed_after_wrapper_translation_without_mutation(
+    as_dict: bool,
+    wrapped: bool,
+) -> None:
+    from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_citations
+    from extract_bench.schemas.extract_output import FieldCitation
+
+    schema = {"type": "object", "properties": {"rows": {"type": "array"}}}
+    actual = {"rows": [{"amount": 10, "diagnostics": {"confidence": 0.2}}]}
+    rules = [ExtractFieldTestRule(field_path="rows[].diagnostics", exclude_from_metrics=True)]
+    paths = ["rows[0].amount", "rows[0].diagnostics.confidence", "rows[0].diagnostics_extra", "rows[0]"]
+    raw = [{"field_path": ("value." if wrapped else "") + path, "page": 1} for path in paths]
+    citations = raw if as_dict else [FieldCitation.model_validate(citation) for citation in raw]
+    before = copy.deepcopy(citations)
+    projected = project_evaluation_citations({"value": actual} if wrapped else actual, schema, rules, citations)
+    retained = [citation["field_path"] if as_dict else citation.field_path for citation in projected]
+    assert retained == [paths[0], paths[2], paths[3]]
+    assert citations == before
