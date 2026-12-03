@@ -204,12 +204,19 @@ class SarvamExtractProvider(Provider):
                 if not transient or errors >= MAX_POLL_ERRORS:
                     raise ProviderPermanentError(f"Polling job {job_id} failed: {exc}", job_id=job_id) from exc
         state = status.get("status")
-        if state in ("failed", "rejected") or state == "partially_completed":
-            # A failed job bills no pages and a new one may finish: the runner's retry starts one.
-            # A partial result is not scored as if it were whole: its failed pages would read as blanks.
-            record_response_cost(0.0, status.get("usage") or {}, component_id=f"sarvam/extract/{job_id}")
-            error = ProviderTransientError if state != "rejected" else ProviderPermanentError
-            raise error(f"Job {job_id} {state}: usage={status.get('usage')}", job_id=job_id, debug_payload=status)
+        if state in ("failed", "rejected", "partially_completed"):
+            # Pages that succeeded in an unusable job are still billed, so they count toward the
+            # document's cost. A new job may finish: the runner's retry starts one. A partial result
+            # is not scored as if it were whole: its failed pages would read as blanks.
+            usage = status.get("usage") or {}
+            billed = int(usage.get("pages_succeeded") or 0) * self._price_per_page_usd
+            record_response_cost(billed, usage, component_id=f"sarvam/extract/{job_id}")
+            error = ProviderPermanentError if state == "rejected" else ProviderTransientError
+            raise error(
+                f"Job {job_id} {state}: usage={usage}",
+                job_id=job_id,
+                debug_payload={**status, COST_ACCOUNTING: {KNOWN_COST_USD: billed, COMPLETE: True}},
+            )
         if state != "completed":
             raise ProviderPermanentError(f"Job {job_id} ended in {state!r}", job_id=job_id, debug_payload=status)
         return status
@@ -236,7 +243,11 @@ class SarvamExtractProvider(Provider):
             self._wait_for_job(job)
             results = self._request("GET", f"{API_URL}/job/{job['job_id']}/results")
         except (ProviderTransientError, ProviderRateLimitError) as exc:
-            exc.debug_payload = {**(exc.debug_payload or {}), COST_ACCOUNTING: {KNOWN_COST_USD: 0.0, COMPLETE: True}}
+            # A job that failed after billing pages carries its own cost; otherwise nothing was billed.
+            exc.debug_payload = {
+                COST_ACCOUNTING: {KNOWN_COST_USD: 0.0, COMPLETE: True},
+                **(exc.debug_payload or {}),
+            }
             raise
         except _ApiError as exc:
             raise ProviderPermanentError(
