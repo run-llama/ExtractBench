@@ -53,18 +53,18 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 
 | Rank | Provider | Category | Overall | Short | Medium | Long | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|---:|
-| 1 | PageIndex Page Extract (Pro) | Specialized APIs | **96.72** | **97.44** | <u>95.27</u> | <u>94.78</u> | — | 5.00¢ |
-| 2 | PageIndex Page Extract (Standard) | Specialized APIs | <u>96.54</u> | 97.21 | 95.09 | **95.21** | — | 3.00¢ |
-| 3 | LlamaExtract Agentic Plus | LlamaExtract | 96.17 | 97.02 | 94.30 | 94.65 | 0.01504 | 7.50¢ |
-| 4 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 96.17 | 96.82 | **95.48** | 91.36 | — | 19.11¢ |
-| 5 | Reducto Deep Extract | Specialized APIs | 96.08 | 96.84 | 94.80 | 92.85 | 0.02477 | 6.35¢ |
-| 6 | Pulse (Effort) | Specialized APIs | 96.07 | 96.83 | 94.70 | 93.24 | — | 10.50¢ |
-| 7 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
-| 8 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
-| 9 | LlamaExtract Agentic | LlamaExtract | 95.65 | 96.06 | 94.79 | 94.73 | 0.01635 | 3.12¢ |
-| 10 | Codex (GPT-6.1 Sol) | Coding Agents | 95.31 | 97.01 | 92.96 | 85.46 | — | 7.13¢ |
+| 1 | PageIndex Page Extract (Max) | Specialized APIs | **97.10** | **97.53** | **96.33** | **95.40** | — | 10.00¢ |
+| 2 | PageIndex Page Extract (Pro) | Specialized APIs | <u>96.72</u> | <u>97.44</u> | 95.27 | 94.78 | — | 5.00¢ |
+| 3 | PageIndex Page Extract (Standard) | Specialized APIs | 96.54 | 97.21 | 95.09 | <u>95.21</u> | — | 3.00¢ |
+| 4 | LlamaExtract Agentic Plus | LlamaExtract | 96.17 | 97.02 | 94.30 | 94.65 | 0.01504 | 7.50¢ |
+| 5 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 96.17 | 96.82 | <u>95.48</u> | 91.36 | — | 19.11¢ |
+| 6 | Reducto Deep Extract | Specialized APIs | 96.08 | 96.84 | 94.80 | 92.85 | 0.02477 | 6.35¢ |
+| 7 | Pulse (Effort) | Specialized APIs | 96.07 | 96.83 | 94.70 | 93.24 | — | 10.50¢ |
+| 8 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
+| 9 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
+| 10 | LlamaExtract Agentic | LlamaExtract | 95.65 | 96.06 | 94.79 | 94.73 | 0.01635 | 3.12¢ |
 
-Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -89,7 +89,7 @@ Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard

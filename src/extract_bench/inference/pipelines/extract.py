@@ -648,7 +648,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
     )
 
     # PageIndex Page Extract (REST API: a job started with the PDF, then polled), one pipeline per tier.
-    for _tier in ("standard", "pro"):
+    for _tier in ("standard", "pro", "max"):
         register_fn(
             _pipeline_spec(
                 pipeline_name=f"pageindex_extract_{_tier}",
