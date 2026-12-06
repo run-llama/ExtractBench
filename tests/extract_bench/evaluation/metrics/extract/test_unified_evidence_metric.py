@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from typing import Any
 
 import pytest
@@ -1440,6 +1441,16 @@ def test_exact_peel_skipped_when_cell_grounding_present(monkeypatch: Any) -> Non
     ]
     compute_unified_evidence_metrics({"rows": rows}, {"rows": rows}, rules, citations, schema)
     assert calls == [], "per-cell grounding makes scoring pairing-sensitive; must use full assignment"
+
+
+def test_undeclared_deep_child_field_does_not_prevent_matching() -> None:
+    extra: Any = None
+    for _ in range(sys.getrecursionlimit() // 2):
+        extra = [extra]
+    gold = {"rows": [{"kids": [{"v": "a"}]}, {"kids": [{"v": "b"}]}]}
+    pred = {"rows": [{"kids": [{"v": "b", "extra": extra}]}, {"kids": [{"v": "a"}]}]}
+    metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
 
 
 def test_repeated_child_arrays_keep_parent_positions_and_typed_values() -> None:

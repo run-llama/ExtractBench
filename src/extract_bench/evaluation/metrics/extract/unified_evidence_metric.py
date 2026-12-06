@@ -596,7 +596,11 @@ def _flatten_pairing_rows(
 
 def _distinct_arrays(arrays: list[list[Any]]) -> tuple[list[list[Any]], np.ndarray]:
     """Return one representative per typed JSON array and the mapping back to parent rows."""
-    ids = intern_cell_values(arrays, ())
+    try:
+        ids = intern_cell_values(arrays, ())
+    except RecursionError:
+        # Interning traverses even undeclared fields, which can be deeper than the scored schema.
+        ids = None
     if ids is None:
         return arrays, np.arange(len(arrays))
     _, first, positions = np.unique(ids[0], return_index=True, return_inverse=True)
