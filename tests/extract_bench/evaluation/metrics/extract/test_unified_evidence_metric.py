@@ -1457,8 +1457,8 @@ def test_repeated_child_arrays_keep_parent_positions_and_typed_values() -> None:
     """Two matching children outweigh one matching parent ID, even though False == 0 in Python."""
     flags = [{"v": False}, {"v": False}]
     zeros = [{"v": 0}, {"v": 0}]
-    gold = {"rows": [{"id": "A", "kids": flags}, {"id": "B", "kids": zeros}, {"id": "C", "kids": flags}]}
-    pred = {"rows": [{"id": "A", "kids": zeros}, {"id": "B", "kids": flags}, {"id": "C", "kids": flags}]}
+    gold = {"rows": [{"id": "A", "kids": zeros}, {"id": "B", "kids": flags}, {"id": "C", "kids": flags}]}
+    pred = {"rows": [{"id": "A", "kids": flags}, {"id": "B", "kids": zeros}, {"id": "C", "kids": flags}]}
     metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
     # Swapping A and B matches all six children and C's ID. Pairing on IDs alone matches only five fields.
     assert _val(metrics, "extract_unified_value_f1") == 7 / 9
