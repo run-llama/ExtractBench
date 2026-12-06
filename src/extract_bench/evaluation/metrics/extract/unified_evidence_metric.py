@@ -586,12 +586,23 @@ def _item_pairing_fields(
 
 
 def _flatten_pairing_rows(
-    rows: Sequence[Any],
+    rows: Iterable[Any],
     *,
     paths: Sequence[PairingPath],
     item_sch: Mapping[str, Any],
 ) -> Sequence[Mapping[PairingPath, Any]]:
     return [{path: _read_segments(row, segments=path, item_sch=item_sch) for path in paths} for row in rows]
+
+
+def _child_assignment_cost(inner: np.ndarray, actual: list[int], expected: list[int]) -> int:
+    """Apply missing-row penalties after assignment so they cannot change the selected pairs."""
+    rows, cols = linear_sum_assignment(inner)
+    paired = int(inner[rows, cols].sum())
+    if len(actual) > len(expected):
+        paired += sum(actual) - sum(actual[i] for i in rows)
+    elif len(expected) > len(actual):
+        paired += sum(expected) - sum(expected[i] for i in cols)
+    return paired
 
 
 def _distinct_arrays(arrays: list[list[Any]]) -> tuple[list[list[Any]], np.ndarray]:
@@ -841,50 +852,66 @@ class Scorer:
                     return True
         return False
 
-    def _object_array_pair_cost(
+    def _child_cost_columns(
         self,
-        exp_val: Any,
-        act_val: Any,
+        predicted: list[list[Any]],
+        expected: list[list[Any]],
         *,
         schema: Mapping[str, Any],
-        gt_path: str,
-    ) -> int:
-        """F1-aligned mismatch for one nested object-array under an already-paired parent."""
-        exp_rows = as_rows(exp_val)
-        act_rows = as_rows(act_val)
+        gt_paths: list[str],
+    ) -> Iterator[np.ndarray]:
+        """Share child comparisons across parents, but solve each pair's assignment separately."""
         item_sch = array_item_properties(schema)
         names = array_subfield_names(schema)
-        if len(names) == 0:
-            return 0
-        if len(exp_rows) == 0 or len(act_rows) == 0:
-            return sum(_row_leaf_count(row, item_sch=item_sch, names=names) for row in exp_rows) + sum(
-                _row_leaf_count(row, item_sch=item_sch, names=names) for row in act_rows
+        paths, schemas, children = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
+        configured = [
+            self._gold_needs_configured_match(exp_rows=rows, pairing_paths=paths, gt_field=gt_path, item_sch=item_sch)
+            for rows, gt_path in zip(expected, gt_paths, strict=True)
+        ]
+
+        def prepare(groups: list[list[Any]]) -> list[tuple[slice, list[int]]]:
+            offset = 0
+            spans = []
+            for group in groups:
+                penalties = [_row_leaf_count(row, item_sch=item_sch, names=names) for row in group]
+                spans.append((slice(offset, offset + len(group)), penalties))
+                offset += len(group)
+            return spans
+
+        act_spans = prepare(predicted)
+        exp_spans = prepare(expected)
+        # Only pool comparisons when child costs are independent of their gold
+        # path. Keep the original matrix boundaries for deeper arrays, custom
+        # comparisons and tables that would exceed the dense matrix budget.
+        cells = sum(map(len, predicted)) * sum(map(len, expected))
+        pooled = None
+        if len(children) == 0 and not any(configured) and 0 < cells <= _GROUNDED_MAX_CELLS:
+            pooled = mismatch_cost_matrix(
+                _flatten_pairing_rows(chain.from_iterable(predicted), paths=paths, item_sch=item_sch),
+                _flatten_pairing_rows(chain.from_iterable(expected), paths=paths, item_sch=item_sch),
+                subfields=paths,
+                fuzzy_field_thresholds=_fuzzy_for_paths(paths, fuzzy=self._fuzzy),
+                field_schemas=schemas,
             )
-        inner_paths, _, _ = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
-        inner = self._pairing_cost_matrix(
-            act_rows,
-            exp_rows,
-            item_sch=item_sch,
-            subfield_names=names,
-            gt_field=gt_path,
-            use_alts=self._gold_needs_configured_match(
-                exp_rows=exp_rows, pairing_paths=inner_paths, gt_field=gt_path, item_sch=item_sch
-            ),
-        )
-        row_ind, col_ind = linear_sum_assignment(inner)
-        paired = int(inner[row_ind, col_ind].sum())
-        matched_exp = {int(i) for i in col_ind}
-        matched_act = {int(j) for j in row_ind}
-        unmatched = sum(
-            _row_leaf_count(exp_rows[i], item_sch=item_sch, names=names)
-            for i in range(len(exp_rows))
-            if i not in matched_exp
-        ) + sum(
-            _row_leaf_count(act_rows[j], item_sch=item_sch, names=names)
-            for j in range(len(act_rows))
-            if j not in matched_act
-        )
-        return paired + unmatched
+        for i, (exp_slice, exp_counts) in enumerate(exp_spans):
+            column = np.empty(len(predicted), dtype=np.int32)
+            for j, (act_slice, act_counts) in enumerate(act_spans):
+                if len(act_counts) == 0 or len(exp_counts) == 0:
+                    column[j] = sum(act_counts) + sum(exp_counts)
+                    continue
+                if pooled is not None:
+                    inner = pooled[act_slice, exp_slice]
+                else:
+                    inner = self._pairing_cost_matrix(
+                        predicted[j],
+                        expected[i],
+                        item_sch=item_sch,
+                        subfield_names=names,
+                        gt_field=gt_paths[i],
+                        use_alts=configured[i],
+                    )
+                column[j] = _child_assignment_cost(inner, act_counts, exp_counts)
+            yield column
 
     def _pairing_cost_matrix(
         self,
@@ -947,16 +974,15 @@ class Scorer:
         # same child path. Reuse costs only across identical predicted arrays,
         # keeping every parent row in its original position for assignment.
         for path, array_schema in array_fields:
+            if len(array_item_properties(array_schema)) == 0:
+                continue
             predicted = [as_rows(_read_segments(row, segments=path, item_sch=item_sch)) for row in act_rows]
             distinct, positions = _distinct_arrays(predicted)
-            for i, row in enumerate(exp_rows):
-                expected = _read_segments(row, segments=path, item_sch=item_sch)
-                gt_path = f"{gt_field}[{i}].{_gt_rel_path(path)}"
-                costs = [
-                    self._object_array_pair_cost(expected, actual, schema=array_schema, gt_path=gt_path)
-                    for actual in distinct
-                ]
-                cost[:, i] += np.asarray(costs, dtype=np.int32)[positions]
+            expected = [as_rows(_read_segments(row, segments=path, item_sch=item_sch)) for row in exp_rows]
+            gt_paths = [f"{gt_field}[{i}].{_gt_rel_path(path)}" for i in range(ne)]
+            columns = self._child_cost_columns(distinct, expected, schema=array_schema, gt_paths=gt_paths)
+            for i, column in enumerate(columns):
+                cost[:, i] += column[positions]
         return cost
 
     def _value_match(self, gt_path: str, canonical: Any, actual: Any, field: str) -> bool:

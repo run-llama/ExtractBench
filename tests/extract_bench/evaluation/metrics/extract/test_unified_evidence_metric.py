@@ -1453,6 +1453,16 @@ def test_repeated_child_arrays_keep_parent_positions_and_typed_values() -> None:
     assert _val(metrics, "extract_unified_value_f1") == 7 / 9
 
 
+def test_unmatched_children_can_outweigh_matching_parent_ids() -> None:
+    short = [{"v": "x"}]
+    long = [{"v": "x"}, {"v": "y"}, {"v": "z"}, {"v": "w"}]
+    gold = {"rows": [{"id": "A", "kids": short}, {"id": "B", "kids": long}]}
+    pred = {"rows": [{"id": "A", "kids": long}, {"id": "B", "kids": short}]}
+    metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
+    # Pairing by ID matches four fields. Swapping the parents matches all five children.
+    assert _val(metrics, "extract_unified_value_f1") == 5 / 7
+
+
 def test_object_array_full_assignment_scores_perfect_match() -> None:
     # Sanity: the full-assignment fallback still scores a perfect nested match.
     rows = [{"id": "A", "kids": [{"v": "x"}]}, {"id": "B", "kids": [{"v": "y"}]}]
