@@ -595,7 +595,7 @@ def _flatten_pairing_rows(
     return [{path: _read_segments(row, segments=path, item_sch=item_sch) for path in paths} for row in rows]
 
 
-def _child_assignment_cost(inner: np.ndarray, actual: list[int], expected: list[int]) -> int:
+def _child_assignment_cost(inner: np.ndarray, actual: Sequence[int], expected: Sequence[int]) -> int:
     """Apply missing-row penalties after assignment so they cannot change the selected pairs."""
     rows, cols = linear_sum_assignment(inner)
     paired = int(inner[rows, cols].sum())
@@ -859,11 +859,11 @@ class Scorer:
 
     def _child_cost_columns(
         self,
-        predicted: list[list[Any]],
-        expected: list[list[Any]],
+        predicted: Sequence[Sequence[Any]],
+        expected: Sequence[Sequence[Any]],
         *,
         schema: Mapping[str, Any],
-        gt_paths: list[str],
+        gt_paths: Sequence[str],
     ) -> Iterator[np.ndarray]:
         """Share child comparisons across parents, but solve each pair's assignment separately."""
         item_sch = array_item_properties(schema)
@@ -874,7 +874,7 @@ class Scorer:
             for rows, gt_path in zip(expected, gt_paths, strict=True)
         ]
 
-        def prepare(groups: list[list[Any]]) -> list[tuple[slice, list[int]]]:
+        def prepare(groups: Sequence[Sequence[Any]]) -> list[tuple[slice, list[int]]]:
             offset = 0
             spans = []
             for group in groups:
