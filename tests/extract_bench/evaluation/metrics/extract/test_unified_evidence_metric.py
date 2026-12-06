@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -1462,6 +1463,23 @@ def test_repeated_child_arrays_keep_parent_positions_and_typed_values() -> None:
     metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
     # Swapping A and B matches all six children and C's ID. Pairing on IDs alone matches only five fields.
     assert _val(metrics, "extract_unified_value_f1") == 7 / 9
+
+
+def test_sparse_children_do_not_materialize_all_rows_by_all_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    schema = deepcopy(_NESTED_PEEL_SCHEMA)
+    fields = schema["properties"]["rows"]["items"]["properties"]["kids"]["items"]["properties"]
+    fields.update({f"unused{i}": {"type": "string"} for i in range(20)})
+    rows = [{"kids": [{"v": str(i)}]} for i in range(10)]
+    flatten = unified_evidence_metric._flatten_pairing_rows
+
+    def check_projection(*args: Any, **kwargs: Any) -> Any:
+        projected = flatten(*args, **kwargs)
+        assert sum(map(len, projected)) < len(rows) * len(fields)
+        return projected
+
+    monkeypatch.setattr(unified_evidence_metric, "_flatten_pairing_rows", check_projection)
+    metrics = compute_unified_evidence_metrics({"rows": rows}, {"rows": rows[::-1]}, [], [], schema)
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
 
 
 def test_unmatched_children_can_outweigh_matching_parent_ids() -> None:

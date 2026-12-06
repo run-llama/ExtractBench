@@ -101,6 +101,7 @@ from scipy.optimize import linear_sum_assignment
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     DEFAULT_FUZZY_FIELD_THRESHOLDS,
     RESERVED_OUTPUT_KEYS,
+    add_column_mismatches,
     array_item_properties,
     array_subfield_names,
     as_rows,
@@ -887,16 +888,22 @@ class Scorer:
         # Only pool comparisons when child costs are independent of their gold
         # path. Keep the original matrix boundaries for deeper arrays, custom
         # comparisons and tables that would exceed the dense matrix budget.
-        cells = sum(map(len, predicted)) * sum(map(len, expected))
+        na, ne = sum(map(len, predicted)), sum(map(len, expected))
         pooled = None
-        if len(children) == 0 and not any(configured) and 0 < cells <= _GROUNDED_MAX_CELLS:
-            pooled = mismatch_cost_matrix(
-                _flatten_pairing_rows(chain.from_iterable(predicted), paths=paths, item_sch=item_sch),
-                _flatten_pairing_rows(chain.from_iterable(expected), paths=paths, item_sch=item_sch),
-                subfields=paths,
-                fuzzy_field_thresholds=_fuzzy_for_paths(paths, fuzzy=self._fuzzy),
-                field_schemas=schemas,
-            )
+        if len(children) == 0 and not any(configured) and 0 < na * ne <= _GROUNDED_MAX_CELLS:
+            # A wide, sparse schema can have many more projected values than
+            # matrix cells. Keep only one field per child row in memory.
+            pooled = np.zeros((na, ne), dtype=np.int16)
+            fuzzy = _fuzzy_for_paths(paths, fuzzy=self._fuzzy)
+            for path in paths:
+                add_column_mismatches(
+                    pooled,
+                    _flatten_pairing_rows(chain.from_iterable(predicted), paths=(path,), item_sch=item_sch),
+                    _flatten_pairing_rows(chain.from_iterable(expected), paths=(path,), item_sch=item_sch),
+                    path,
+                    fuzzy_field_thresholds=fuzzy,
+                    field_schema=schemas[path],
+                )
         for i, (exp_slice, exp_counts) in enumerate(exp_spans):
             column = np.empty(len(predicted), dtype=np.int32)
             for j, (act_slice, act_counts) in enumerate(act_spans):
