@@ -12,7 +12,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 - Field annotations accept `source_policy: "open_ended"` for generative tasks, distinct from `inferred` classification or regression tasks with a specific target answer. This metadata does not change scoring.
 
-- Auxiliary evidence value metrics grade all applicable fields; page and bbox metrics grade only references with boxes. Verification and evidence-required flags no longer filter these metrics. Failed-document denominators follow the same cohorts. Rescore cached predictions when comparing these auxiliary metrics across versions.
+- Removed the seven `extract_evidence_*` metrics and their reporting windows. Use `extract_unified_value_f1`, `extract_unified_page_f1` and `extract_unified_grounded_f1` for comparisons. Existing unified scores are unchanged.
 
 - Value, page, and grounding metrics accept equivalent leading minus glyphs in numeric strings. Rescore cached predictions with the same scorer version when comparing results across this change.
 

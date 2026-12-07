@@ -217,8 +217,7 @@ class FieldEvidence(BaseModel):
     """One accepted location for a field's value (v0.2 evidence list entry).
 
     A leaf can have multiple evidence entries (the same answer printed in different
-    places, or alternate canonical forms). Pipelines pass v0.2 evidence metrics
-    if they match an accepted entry. Values may be scalars, arrays, or shallow
+    places, or alternate canonical forms). Values may be scalars, arrays, or shallow
     objects depending on the extraction schema.
     """
 

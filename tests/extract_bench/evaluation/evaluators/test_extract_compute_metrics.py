@@ -172,7 +172,6 @@ def test_report_uses_the_assigned_row_and_only_the_accepted_answers_location() -
         for row in grounding["rules"]
     )
     assert any(r["fieldPath"] == "items" and r["page"] == 3 for r in grounding["pred"])
-    assert not any(name.startswith("extract_evidence_") for name in example["metrics"])
     assert example["metrics"]["extract_unified_page_f1"] == 0.5
     assert example["metrics"]["extract_unified_grounded_f1"] == 0.0
 
@@ -397,12 +396,6 @@ def test_late_value_and_grounding_keep_window_boundaries_and_official_alias(
         assert metrics[name].value == metrics[f"{name}@30m"].value == official
         assert metrics[f"{name}@3h"].value == extended
     assert metrics["extract_unified_value_f1"].metadata["v_correct"] == official
-    evidence = "extract_evidence_value_pass_rate"
-    assert metrics[evidence].metadata["rule_results"][0]["value_pass"] is bool(official)
-    assert metrics[f"{evidence}@3h"].metadata["rule_results"][0]["value_pass"] is bool(extended)
-    iou = "extract_evidence_bbox_IOU_pass_rate"
-    assert metrics[iou].metadata["bbox_iou_pass_sum"] == pytest.approx(official)
-    assert metrics[f"{iou}@3h"].metadata["bbox_iou_pass_sum"] == pytest.approx(extended)
     assert result.success is True
     assert inference.model_dump() == original
     assert next(stat.value for stat in result.stats if stat.name == "latency_ms") == latency_ms
@@ -440,9 +433,6 @@ def test_windowed_aggregates_include_late_and_failed_documents(tmp_path: Path) -
     aggregate = runner._aggregate_metrics(results)
     assert aggregate["avg_extract_unified_value_f1"] == aggregate["avg_extract_unified_value_f1@30m"] == 0.25
     assert aggregate["avg_extract_unified_value_f1@3h"] == 0.5
-    assert aggregate["micro_extract_evidence_value_pass_rate@30m"] == 0.25
-    assert aggregate["micro_extract_evidence_value_pass_rate@3h"] == 0.5
-    assert aggregate["micro_extract_evidence_value_pass_rate"] == 0.25
 
 
 def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_case() -> None:

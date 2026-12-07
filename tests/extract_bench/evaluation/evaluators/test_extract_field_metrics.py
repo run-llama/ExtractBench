@@ -115,7 +115,7 @@ def test_parse_rules_do_not_enter_extract_metrics() -> None:
     metrics = _metrics_by_name(result.metrics)
     assert "rule_pass_rate" not in metrics
     assert "rule_table_pass_rate" not in metrics
-    assert metrics["extract_evidence_value_pass_rate"].value == 1.0
+    assert metrics["extract_unified_value_f1"].value == 1.0
 
 
 def test_evaluator_emits_confidence_scoped_metrics_from_field_citations() -> None:
@@ -250,10 +250,9 @@ def test_list_unwrap_applied_on_list_rooted_prediction() -> None:
     result = ExtractEvaluator().evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
 
-    evidence = metrics["extract_evidence_value_pass_rate"]
-    assert evidence.metadata.get("skipped_field_paths") == ["client_id"]
-    assert evidence.metadata["total"] == 1
-    assert evidence.value == 1.0
+    # The row matches, but the document-level client ID is missing.
+    assert metrics["extract_unified_value_precision"].value == 1.0
+    assert metrics["extract_unified_value_recall"].value == 0.5
 
 
 def test_list_unwrap_flattens_per_table_row_document_wrappers() -> None:
@@ -278,10 +277,7 @@ def test_list_unwrap_flattens_per_table_row_document_wrappers() -> None:
     )
     result = ExtractEvaluator().evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
-    evidence = metrics["extract_evidence_value_pass_rate"]
-    assert evidence.metadata.get("skipped_field_paths") == []
-    assert evidence.metadata["total"] == 5
-    assert evidence.value == 1.0
+    assert metrics["extract_unified_value_f1"].value == 1.0
 
 
 def test_list_unwrap_keeps_duplicate_wrapper_rows_as_precision_loss() -> None:
@@ -314,36 +310,6 @@ def test_list_unwrap_keeps_duplicate_wrapper_rows_as_precision_loss() -> None:
     assert metrics["extract_unified_value_recall"].value == 1.0
 
 
-def test_list_unwrap_not_applied_on_dict_rooted_prediction() -> None:
-    tc = _make_test_case(
-        expected_output={"personnel": [{"name": "Alice"}], "client_id": "C-1"},
-        test_rules=[
-            _v02_rule("personnel[0].name", "Alice"),
-            _v02_rule("client_id", "C-1"),
-        ],
-    )
-    ir = _make_inference_result({"personnel": [{"name": "Alice"}], "client_id": "C-1"})
-    result = ExtractEvaluator().evaluate(ir, tc)
-    metrics = _metrics_by_name(result.metrics)
-    evidence = metrics["extract_evidence_value_pass_rate"]
-    assert evidence.metadata.get("skipped_field_paths") == []
-    assert evidence.metadata["total"] == 2
-
-
-def test_list_unwrap_ambiguous_multi_array_not_applied() -> None:
-    tc = _make_test_case(
-        expected_output={},
-        test_rules=[
-            _v02_rule("personnel[0].name", "Alice"),
-            _v02_rule("transactions[0].amount", 50),
-        ],
-    )
-    ir = _make_inference_result_list([{"name": "Alice"}])
-    result = ExtractEvaluator().evaluate(ir, tc)
-    metrics = _metrics_by_name(result.metrics)
-    assert metrics["extract_evidence_value_pass_rate"].metadata.get("skipped_field_paths") == []
-
-
 def test_list_unwrap_scores_multi_array_wrapper_rows() -> None:
     tc = _make_test_case(
         expected_output={
@@ -365,9 +331,7 @@ def test_list_unwrap_scores_multi_array_wrapper_rows() -> None:
     )
     result = ExtractEvaluator().evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
-    evidence = metrics["extract_evidence_value_pass_rate"]
-    assert evidence.metadata["total"] == 3
-    assert evidence.value == 1.0
+    assert metrics["extract_unified_value_f1"].value == 1.0
 
 
 def test_list_unwrap_scores_singleton_scalar_document_list() -> None:
@@ -381,30 +345,7 @@ def test_list_unwrap_scores_singleton_scalar_document_list() -> None:
     ir = _make_inference_result_list([{"tax_year": "2024", "employee_name": "Jane Doe"}])
     result = ExtractEvaluator().evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
-    evidence = metrics["extract_evidence_value_pass_rate"]
-    assert evidence.value == 1.0
-    assert evidence.metadata["total"] == 2
-
-
-def test_list_unwrap_skips_case_only_alias_rules_from_schema() -> None:
-    tc = _make_test_case(
-        expected_output={
-            "Employee": [{"Name": "Alice"}],
-            "employee": [{"Name": "Alice"}],
-        },
-        data_schema={"type": "object", "properties": {"Employee": {"type": "array"}}},
-        test_rules=[
-            _v02_rule("Employee[0].Name", "Alice"),
-            _v02_rule("employee[0].Name", "Alice"),
-        ],
-    )
-    ir = _make_inference_result_list([{"Employee": [{"Name": "Alice"}]}])
-    result = ExtractEvaluator().evaluate(ir, tc)
-    metrics = _metrics_by_name(result.metrics)
-    evidence = metrics["extract_evidence_value_pass_rate"]
-    assert evidence.metadata.get("skipped_field_paths") == ["employee[0].Name"]
-    assert evidence.metadata["total"] == 1
-    assert evidence.value == 1.0
+    assert metrics["extract_unified_value_f1"].value == 1.0
 
 
 def test_accuracy_uses_match_by_identity_keys_for_row_pairing() -> None:

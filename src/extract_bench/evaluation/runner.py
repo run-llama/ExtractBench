@@ -36,9 +36,6 @@ from extract_bench.evaluation.evaluators.parse import ParseEvaluator
 from extract_bench.evaluation.evaluators.qa import QAEvaluator
 from extract_bench.evaluation.layout_adapters import create_layout_adapter_for_result
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import pooled_leaderboard_confidence
-from extract_bench.evaluation.metrics.field_grounding.extract_adapter import (
-    compute_failure_field_denominator,
-)
 from extract_bench.evaluation.scoring_windows import (
     CONFIDENCE_SIGNAL_COVERAGE,
     ScoringWindowValues,
@@ -128,20 +125,6 @@ _NON_SCORE_METRICS = frozenset(
     }
 )
 
-# Failed documents contribute 0/N to pooled pass rates using each metric's
-# reference cohort. Citation-conditioned and IoU diagnostics do not have a
-# reference-only tp/fp/fn denominator and retain their existing zero metadata.
-_EXTRACT_GROUNDING_PREFIXES = ("extract_evidence_page_", "extract_evidence_bbox_")
-
-_EXTRACT_FAILURE_POOLED_METRICS: frozenset[str] = frozenset(
-    {
-        "extract_evidence_value_pass_rate",
-        "extract_evidence_page_pass_rate",
-        "extract_evidence_bbox_coverage",
-        "extract_evidence_bbox_covered_pass_rate",
-    }
-)
-
 # Headline metrics emitted for *every* document of a product type, used only to
 # zero-fill a run in which nothing succeeded at all. In the normal partial-
 # failure path the metric names come from the successful results, which is
@@ -180,34 +163,6 @@ _FAILURE_SYNTHESIS_EXCLUDED_METRIC_PREFIXES: tuple[str, ...] = ("confidence_",)
 
 def _eligible_for_failure_synthesis(metric_name: str) -> bool:
     return not metric_name.startswith(_FAILURE_SYNTHESIS_EXCLUDED_METRIC_PREFIXES)
-
-
-def _build_failure_metric_metadata(
-    metric_name: str,
-    failure_metadata: dict[str, Any],
-    pooled_denom: int,
-) -> dict[str, Any]:
-    """Per-metric metadata for an inference-failed Extract result.
-
-    For metrics in :data:`_EXTRACT_FAILURE_POOLED_METRICS` with a positive
-    denominator, inject ``tp=0, fp=N, fn=0`` so the failure pools into
-    micro aggregations as ``0/N``. Other metrics keep the bare failure
-    marker — the runner aggregator's PRF / pass_rate path is gated on
-    ``tp+fp+fn > 0``, so omitting the counts preserves the current
-    "diagnostic / wrong-denominator metric stays out of micro" behaviour.
-    """
-    md = dict(failure_metadata)
-    if pooled_denom > 0 and metric_base_name(metric_name) in _EXTRACT_FAILURE_POOLED_METRICS:
-        md.update(
-            {
-                "tp": 0,
-                "fp": pooled_denom,
-                "fn": 0,
-                "total": pooled_denom,
-                "denominator": "inference_failed_synthesised",
-            }
-        )
-    return md
 
 
 # Longest a low-cost eval batch may go with NOTHING completing before the
@@ -1740,13 +1695,6 @@ class EvaluationRunner:
             else:
                 failure_metadata = {"inference_failed": True, "error_type": entry.get("error_type")}
                 rendered_error = f"Inference failed: {error_msg}"
-            pooled_denom = self._failure_pooled_denominator(test_case)
-            grounding_denom = self._failure_pooled_denominator(test_case, boxed_only=True)
-            if isinstance(test_case, ExtractTestCase) and grounding_denom == 0:
-                metric_names = {name for name in metric_names if not name.startswith(_EXTRACT_GROUNDING_PREFIXES)}
-                diagnostic_metric_names = {
-                    name for name in diagnostic_metric_names if not name.startswith(_EXTRACT_GROUNDING_PREFIXES)
-                }
             synthesized.append(
                 EvaluationResult(
                     test_id=test_case.test_id,
@@ -1755,27 +1703,11 @@ class EvaluationRunner:
                     product_type=row_product_type,
                     success=True,
                     metrics=[
-                        MetricValue(
-                            metric_name=name,
-                            value=0.0,
-                            metadata=_build_failure_metric_metadata(
-                                name,
-                                failure_metadata,
-                                grounding_denom if name.startswith(_EXTRACT_GROUNDING_PREFIXES) else pooled_denom,
-                            ),
-                        )
+                        MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
                         for name in sorted(metric_names)
                     ],
                     diagnostic_metrics=[
-                        MetricValue(
-                            metric_name=name,
-                            value=0.0,
-                            metadata=_build_failure_metric_metadata(
-                                name,
-                                failure_metadata,
-                                grounding_denom if name.startswith(_EXTRACT_GROUNDING_PREFIXES) else pooled_denom,
-                            ),
-                        )
+                        MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
                         for name in sorted(diagnostic_metric_names)
                     ],
                     stats=build_cost_stats(entry) if row_product_type == "extract" else [],
@@ -1785,18 +1717,6 @@ class EvaluationRunner:
                 )
             )
         return synthesized
-
-    def _failure_pooled_denominator(self, test_case: TestCase, *, boxed_only: bool = False) -> int:
-        """Return the per-rule denominator used to project an inference-failed
-        result as ``0/N`` in pooled (micro) aggregations.
-
-        Returns 0 for product types that don't have a natural per-rule pooling
-        — in that case the failure still contributes to macro as 0.0 (existing
-        behaviour) but not to micro.
-        """
-        if isinstance(test_case, ExtractTestCase):
-            return compute_failure_field_denominator(test_case.get_extract_field_rules(), boxed_only=boxed_only)
-        return 0
 
     def _synthesize_missing_attempts(
         self,

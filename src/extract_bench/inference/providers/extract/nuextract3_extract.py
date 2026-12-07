@@ -11,9 +11,8 @@ its own template format whose leaves are type names (``"string"``, ``"integer"``
 ``"number"``, ``"boolean"``, ``"date"``…) and whose enums are lists of options,
 so we convert the JSON Schema to a NuExtract template locally.
 
-Like lift, NuExtract3 emits schema-shaped JSON with no per-field citations /
-bboxes, so ``field_citations`` is always empty (evidence-bbox metrics are N/A);
-the bench scores the extracted values.
+NuExtract3 returns schema-shaped JSON without per-field citations. On documents
+with annotated boxes, missing citations receive zero grounding credit.
 """
 
 import asyncio

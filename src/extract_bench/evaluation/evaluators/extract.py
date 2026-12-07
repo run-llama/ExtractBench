@@ -34,9 +34,6 @@ from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
     parse_match_by_keys,
 )
-from extract_bench.evaluation.metrics.field_grounding.extract_adapter import (
-    compute_extract_field_grounding_metrics,
-)
 from extract_bench.evaluation.scoring_windows import SCORING_WINDOWS_MS, ScoringWindowValues, windowed_metrics
 from extract_bench.evaluation.stats import build_operational_stats
 from extract_bench.schemas.evaluation import EvaluationResult, GroundingDiagnostic, MetricValue
@@ -409,14 +406,6 @@ class ExtractEvaluator(BaseEvaluator):
                         )
                     )
 
-        metrics.extend(
-            compute_extract_field_grounding_metrics(
-                extracted_data=extracted_data,
-                field_rules=inputs.field_rules,
-                field_citations=inputs.field_citations,
-                skip_field_paths=inputs.skip_field_paths,
-            )
-        )
         metrics.extend(
             compute_confidence_scoped_metrics(
                 extracted_data=extracted_data,
