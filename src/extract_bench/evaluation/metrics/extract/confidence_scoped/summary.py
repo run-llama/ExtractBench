@@ -246,12 +246,10 @@ def _full_gt_metrics(
             {gt_path for row in rows if _row_value(row, "correct", False) and len(gt_path := _row_gt_path(row)) > 0}
         )
 
-    invalid_schema_fields = int(
-        full_gt_totals.get(
-            "invalid_schema_fields",
-            sum(1 for row in rows if _row_value(row, "schema_valid", True) is False),
-        )
-    )
+    if "invalid_schema_fields" in full_gt_totals:
+        invalid_schema_fields = int(full_gt_totals["invalid_schema_fields"])
+    else:
+        invalid_schema_fields = sum(1 for row in rows if _row_value(row, "schema_valid", True) is False)
     correct_emitted_rows = sum(1 for row in rows if _row_value(row, "correct", False))
     emitted_field_total = len(rows)
     scoped_precision = _safe_ratio(correct_emitted_rows, emitted_field_total)
