@@ -12,7 +12,6 @@ from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
-from extract_bench.evaluation.grounding_diagnostics import build_grounding_diagnostics
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
 )
@@ -29,7 +28,6 @@ from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
 )
 from extract_bench.evaluation.metrics.extract.list_unwrap import ListPredictionNormalization, normalize_list_prediction
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
-    GradedCell,
     ValueCell,
     compute_unified_evidence_metrics,
 )
@@ -157,7 +155,7 @@ class ExtractScoringInputs:
         self,
         value_cells: MutableSequence[ValueCell] | None,
         *,
-        graded_cells: list[GradedCell] | None = None,
+        grounding_diagnostics: list[GroundingDiagnostic] | None = None,
     ) -> list[MetricValue]:
         return compute_unified_evidence_metrics(
             expected_output=self.expected_output,
@@ -166,7 +164,7 @@ class ExtractScoringInputs:
             field_citations=self.field_citations,
             data_schema=self.data_schema,
             value_cells=value_cells,
-            graded_cells=graded_cells,
+            grounding_diagnostics=grounding_diagnostics,
         )
 
 
@@ -357,7 +355,7 @@ class ExtractEvaluator(BaseEvaluator):
         metrics: list[MetricValue] = []
         diagnostic_metrics: list[MetricValue] = []
         scored_cells: list[ValueCell] = []
-        grounding_diagnostics = None
+        grounding_diagnostics: list[GroundingDiagnostic] | None = None
 
         if expected_output is not None:
             # Calculate overall accuracy using the metric
@@ -378,18 +376,11 @@ class ExtractEvaluator(BaseEvaluator):
                 )
             )
 
-            graded_cells: list[GradedCell] | None = [] if self._collect_grounding else None
-            unified = inputs.compute_unified_metrics(scored_cells, graded_cells=graded_cells)
+            grounding_diagnostics = [] if self._collect_grounding else None
+            unified = inputs.compute_unified_metrics(scored_cells, grounding_diagnostics=grounding_diagnostics)
             metrics.extend(unified)
-            if graded_cells is not None and len(unified) > 0:
-                grounding_diagnostics = build_grounding_diagnostics(
-                    scored_cells,
-                    graded_cells,
-                    inputs.field_rules,
-                    inputs.field_citations,
-                    on_time=not apply_scoring_windows
-                    or inference_result.latency_in_ms <= SCORING_WINDOWS_MS[ScoringWindowValues.OFFICIAL],
-                )
+            if len(unified) == 0:
+                grounding_diagnostics = None
             if value_cells is not None:
                 value_cells.extend(scored_cells)
 
@@ -438,6 +429,14 @@ class ExtractEvaluator(BaseEvaluator):
         )
 
         if apply_scoring_windows:
+            if (
+                grounding_diagnostics is not None
+                and inference_result.latency_in_ms > SCORING_WINDOWS_MS[ScoringWindowValues.OFFICIAL]
+            ):
+                for row in grounding_diagnostics:
+                    row.value_pass = False if row.value_pass is not None else None
+                    row.page_pass = False if row.page_pass is not None else None
+                    row.grounded_pass = False if row.grounded_pass is not None else None
             metrics = windowed_metrics(metrics=metrics, latency_ms=inference_result.latency_in_ms)
             diagnostic_metrics = windowed_metrics(metrics=diagnostic_metrics, latency_ms=inference_result.latency_in_ms)
         return ExtractMetricBundle(

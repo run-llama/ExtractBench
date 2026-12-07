@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from extract_bench.analysis.metric_aggregates import group_avg_min_max
 from extract_bench.schemas.evaluation import EvaluationSummary
 
 
@@ -228,23 +229,7 @@ def export_html(summary: EvaluationSummary, report_dir: Path) -> Path:
         )
 
         # Group metrics by base name (avg_, min_, max_)
-        metric_groups: dict[str, dict[str, float]] = {}
-        for metric_name, value in summary.aggregate_metrics.items():
-            if metric_name.startswith("avg_"):
-                base_name = metric_name.replace("avg_", "")
-                if base_name not in metric_groups:
-                    metric_groups[base_name] = {}
-                metric_groups[base_name]["avg"] = value
-            elif metric_name.startswith("min_"):
-                base_name = metric_name.replace("min_", "")
-                if base_name not in metric_groups:
-                    metric_groups[base_name] = {}
-                metric_groups[base_name]["min"] = value
-            elif metric_name.startswith("max_"):
-                base_name = metric_name.replace("max_", "")
-                if base_name not in metric_groups:
-                    metric_groups[base_name] = {}
-                metric_groups[base_name]["max"] = value
+        metric_groups = group_avg_min_max(summary.aggregate_metrics)
 
         # Sort by average value (descending) for main metrics
         sorted_metrics = sorted(

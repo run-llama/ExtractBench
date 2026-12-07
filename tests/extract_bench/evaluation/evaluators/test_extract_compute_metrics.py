@@ -172,6 +172,7 @@ def test_report_uses_the_assigned_row_and_only_the_accepted_answers_location() -
         for row in grounding["rules"]
     )
     assert any(r["fieldPath"] == "items" and r["page"] == 3 for r in grounding["pred"])
+    assert not any(name.startswith("extract_evidence_") for name in example["metrics"])
     assert example["metrics"]["extract_unified_page_f1"] == 0.5
     assert example["metrics"]["extract_unified_grounded_f1"] == 0.0
 

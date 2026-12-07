@@ -126,7 +126,7 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
     schema_items,
     schema_properties,
 )
-from extract_bench.schemas.evaluation import MetricValue
+from extract_bench.schemas.evaluation import GroundingDiagnostic, MetricValue, ReportLocation
 from extract_bench.test_cases.extract_field_paths import parse_field_path
 from extract_bench.test_cases.schema import ExtractFieldTestRule, iter_rule_evidence
 
@@ -806,10 +806,14 @@ class Scorer:
         evidence_targets: Mapping[str, Sequence[ValueEvidence]],
         ordered_arrays: frozenset[str],
         graded_cells: list[GradedCell] | None = None,
+        diagnostics: list[GroundingDiagnostic] | None = None,
+        annotated: frozenset[str] = frozenset(),
         value_cells: MutableSequence[ValueCell] | None = None,
     ) -> None:
         self._alt = alt_values
         self._cells = graded_cells
+        self._diagnostics = diagnostics
+        self._annotated = annotated
         self._value_cells = value_cells
         self._ev_boxes = evidence_boxes
         self._ev_pages = evidence_pages
@@ -1038,7 +1042,11 @@ class Scorer:
         matched = self._value_match(gt_path, canonical, actual, field)
         locations = self._ev_targets.get(gt_path, ())
         eligible_evidence = None
-        if matched and len(locations) > 1 and (ground or self._value_cells is not None):
+        if (
+            matched
+            and len(locations) > 1
+            and (ground or self._value_cells is not None or self._diagnostics is not None)
+        ):
             eligible_evidence = matching_value_evidence(
                 locations,
                 actual,
@@ -1057,11 +1065,36 @@ class Scorer:
                 boxed, paged = self._match_grounding(pred_path, locations)
                 c.g_correct += int(boxed)
                 c.p_correct += int(paged)
-        if self._cells is not None and ground:
-            cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed)
-            if cell is not None:
+        if self._cells is not None or self._diagnostics is not None:
+            cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed) if ground else None
+            if self._cells is not None and cell is not None:
                 self._cells.append(cell)
+            if self._diagnostics is not None and (gt_path in self._annotated or pred_path in self._pred_pages):
+                row = self._diagnostic(gt_path, pred_path, matched, eligible_evidence)
+                if cell is not None:
+                    row.page_pass = cell.page_correct if cell.page_claim else None
+                    if cell.grounded_claim:
+                        row.grounded_pass = cell.grounded_correct
+                        row.iou = _best_iou(locations, cell.pred_boxes)
+                self._diagnostics.append(row)
         return matched
+
+    def _diagnostic(
+        self,
+        gt: str | None,
+        pred: str | None,
+        correct: bool | None,
+        eligible: Sequence[ValueEvidence] | None = None,
+    ) -> GroundingDiagnostic:
+        row = GroundingDiagnostic(gt_path=gt, pred_path=pred, value_pass=correct)
+        if eligible is not None:
+            boxes = [(b.page, b.box) for group in eligible for b in group.boxes]
+            row.gt = _locations(boxes, {p for group in eligible for p in group.pages})
+        elif gt is not None and gt in self._ev_pages:
+            row.gt = _locations(self._ev_boxes.get(gt, ()), self._ev_pages[gt])
+        if pred is not None and pred in self._pred_pages:
+            row.pred = _locations(self._pred_boxes.get(pred, ()), self._pred_pages[pred])
+        return row
 
     def _graded_cell(
         self,
@@ -1136,6 +1169,8 @@ class Scorer:
                 return
         if self._value_cells is not None:
             self._value_cells.append(ValueCell(path if expected else None, None if expected else path, False))
+        if self._diagnostics is not None and path in (self._annotated if expected else self._pred_pages):
+            self._diagnostics.append(self._diagnostic(path if expected else None, None if expected else path, False))
         if expected:
             c.expected += 1
             if ground:
@@ -1223,6 +1258,7 @@ class Scorer:
         probe = copy(self)
         probe._value_cells = None
         probe._cells = None
+        probe._diagnostics = None
 
         def matched_values(i: int, j: int) -> int:
             counts = _Counts()
@@ -1566,6 +1602,12 @@ class Scorer:
             in_e, ev = lookup(expected, name, schema)
             in_a, av = lookup(actual, name, schema)
             self._score_pair(name, name, in_e, ev, in_a, av, schema, c)
+        if self._diagnostics is not None:
+            # Containers and scalar-array elements can have overlays without a graded alignment.
+            for path in sorted(self._ev_pages.keys() - {row.gt_path for row in self._diagnostics}):
+                self._diagnostics.append(self._diagnostic(path, None, None))
+            for path in sorted(self._pred_pages.keys() - {row.pred_path for row in self._diagnostics}):
+                self._diagnostics.append(self._diagnostic(None, path, None))
         return c
 
 
@@ -1737,9 +1779,29 @@ def group_evidence_targets(
     return out
 
 
-def touching_union(box: BBox, boxes: Sequence[BBox]) -> BBox | None:
+def _touching_union(box: BBox, boxes: Sequence[BBox]) -> BBox | None:
     """Only citations overlapping the envelope contribute to its union."""
     return union_xywh([pb for pb in boxes if _inter_xywh(box, pb) > 0.0])
+
+
+def _locations(boxes: Sequence[PageBBox], pages: set[int]) -> list[ReportLocation]:
+    locations: list[ReportLocation] = list(boxes)
+    locations.extend((page, None) for page in sorted(pages - {p for p, _ in boxes}))
+    return locations
+
+
+def _best_iou(locations: Sequence[ValueEvidence], pred: Sequence[PageBBox]) -> float:
+    """Geometric overlap only. The verdict also requires value and envelope-part matches."""
+    best = 0.0
+    for page, box, parts in chain.from_iterable(group.targets for group in locations):
+        boxes = [pb for pp, pb in pred if pp == page]
+        if len(parts) > 0:
+            union = _touching_union(box, boxes)
+            if union is not None:
+                boxes.append(union)
+        for candidate in boxes:
+            best = max(best, iou_xywh(box, candidate))
+    return best
 
 
 def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou_threshold: float) -> bool:
@@ -1757,7 +1819,7 @@ def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou
     if any(iou_xywh(box, pb) >= iou_threshold for pb in boxes):
         covered = True
     elif len(parts) > 0:
-        union = touching_union(box, boxes)
+        union = _touching_union(box, boxes)
         covered = union is not None and iou_xywh(box, union) >= iou_threshold
     else:
         covered = False
@@ -1808,6 +1870,7 @@ def compute_unified_evidence_metrics(
     normalize_dates: bool = True,
     bbox_iou_threshold: float = 0.5,
     graded_cells: list[GradedCell] | None = None,
+    grounding_diagnostics: list[GroundingDiagnostic] | None = None,
     value_cells: MutableSequence[ValueCell] | None = None,
 ) -> list[MetricValue]:
     """Value + grounded precision/recall/F1 with per-array row alignment.
@@ -1818,6 +1881,9 @@ def compute_unified_evidence_metrics(
     Pass a list as ``graded_cells`` to collect the per-cell verdicts the pass
     would otherwise discard (see ``GradedCell``). It is a pure side-channel: the
     metrics and their metadata are identical either way.
+
+    ``grounding_diagnostics`` adds the aligned paths, eligible locations and IoU
+    for detailed reporting, including annotations without a grading claim.
 
     ``value_cells`` collects every Value-F1 leaf, including one-sided misses
     and cells with no citations. Paths address the normalized scoring inputs.
@@ -1879,6 +1945,8 @@ def compute_unified_evidence_metrics(
         fuzzy=fuzzy,
         iou_threshold=bbox_iou_threshold,
         graded_cells=graded_cells,
+        diagnostics=grounding_diagnostics,
+        annotated=frozenset(r.field_path for r in field_rules) if grounding_diagnostics is not None else frozenset(),
         value_cells=value_cells,
         evidence_targets=ev_targets,
         ordered_arrays=_ordered_record_paths(field_rules, resolved),

@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from extract_bench.analysis.metric_aggregates import superseded_metrics
 from extract_bench.analysis.metric_definitions import (
     display_name_dict,
     tooltip_dict,
@@ -135,10 +136,19 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
     :param output_path: Optional path to save the HTML report. If None, returns HTML string.
     :return: HTML string if output_path is None, otherwise Path to the generated file
     """
-    matched_results = comparison_data["matched_results"]
+    comparison_metric = comparison_data.get("comparison_metric", "accuracy")
+    matched_results = []
+    for result in comparison_data["matched_results"]:
+        row = result.copy()
+        for key in ("pipeline_a", "pipeline_b"):
+            side = result[key]
+            metrics = side.get("all_metrics", [])
+            hidden = superseded_metrics(m["metric_name"] for m in metrics)
+            hidden.discard(comparison_metric)
+            row[key] = {**side, "all_metrics": [m for m in metrics if m["metric_name"] not in hidden]}
+        matched_results.append(row)
     stats = comparison_data["stats"]
     product_type = comparison_data.get("product_type", "extract")
-    comparison_metric = comparison_data.get("comparison_metric", "accuracy")
     original_base_path = comparison_data.get("original_base_path", "")
     pdf_base_url = comparison_data.get("pdf_base_url", "")
 

@@ -25,7 +25,7 @@ from extract_bench.analysis.grounding_annotations import (
     load_gt_grounding_annotations,
     load_pred_grounding_citations,
 )
-from extract_bench.analysis.metric_aggregates import to_agg_metric_records
+from extract_bench.analysis.metric_aggregates import superseded_metrics, to_agg_metric_records
 from extract_bench.analysis.metric_definitions import (
     EXTRACT_DEFAULT_METRIC,
     display_name,
@@ -499,8 +499,9 @@ def _build_data_blob(
         rule_results_map: dict[str, list[dict[str, Any]]] = {}
         metric_details_map: dict[str, list[str]] = {}
 
+        hidden = _HIDDEN_TABLE_COUNT_METRICS | superseded_metrics(m.metric_name for m in result.metrics)
         for mv in result.metrics:
-            if mv.metric_name in _HIDDEN_TABLE_COUNT_METRICS:
+            if mv.metric_name in hidden:
                 continue
             metrics_dict[mv.metric_name] = mv.value
             # Add to metric_names_map if not already there
