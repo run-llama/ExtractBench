@@ -337,6 +337,8 @@ def _compare_match_by(
             full_cmp = compare_evidence_value(verified_expected, actual, comparator)
             if full_cmp.passed and (best is None or full_cmp.score > best.score):
                 best = full_cmp
+                if best.score == 1.0:
+                    break
         if best is not None:
             matched_actual.append(index)
             scores.append(best.score)

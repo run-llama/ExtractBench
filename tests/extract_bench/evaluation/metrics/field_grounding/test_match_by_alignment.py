@@ -100,6 +100,17 @@ class TestMultiKeyMatchBy:
         assert result.reason == "expected_missing_key:sub_no"
 
 
+def test_match_by_keeps_searching_after_a_passing_fuzzy_match() -> None:
+    result = compare_evidence_array(
+        [{"sku": "A", "name": "Widgets"}, {"sku": "A", "name": "Widget"}],
+        [{"sku": "A", "name": "Widget"}],
+        comparator={"sku": "exact", "name": "case_insensitive"},
+        structural="match_by:sku",
+    )
+    assert result.passed
+    assert result.score == 1.0
+
+
 class TestMatchByUnverifiedCells:
     def test_null_gold_cell_is_skipped_not_asserted(self):
         # The GT builder nulls out cells it could not consensus-verify; a null
