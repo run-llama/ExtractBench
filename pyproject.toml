@@ -51,9 +51,31 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+anthropic = ["anthropic>=0.77.1", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
+aws = ["amazon-textract-textractor>=1.7.0", "boto3>=1.34.0"]
+azure = ["azure-ai-documentintelligence>=1.0.0", "httpx>=0.28.0"]
+datalab = ["datalab-python-sdk>=0.10.0"]
+dev = [
+    "mypy>=1.18.2",
+    "numba>=0.59.0",
+    "pytest>=8.0.0",
+    "ruff>=0.14.5",
+]
+extend = ["extend-ai>=1.16.0"]
+fast = [
+    "numba>=0.59.0",
+]
+google = ["google-genai>=1.0.0", "httpx>=0.28.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
+kynex = ["filelock>=3.13"]
+landingai = ["landingai-ade>=1.13.0"]
+llamaextract = ["httpx>=0.28.0", "llama-cloud>=1.4.1"]
+local = ["pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0", "pytesseract>=0.3.10"]
 omniextractbench = ["omni-extract-bench>=1.5.0,<2"]
-# Every provider SDK. Per-provider extras below are for users who only need one
-# system; `runners` is their union.
+openai = ["openai>=1.0.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
+# Self-hosted open-weight models served over an OpenAI-compatible endpoint (vLLM).
+openweights = ["openai>=1.0.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
+reducto = ["reductoai>=0.13.0"]
+# Every provider SDK. Install individual provider extras to run a subset.
 runners = [
     "amazon-textract-textractor>=1.7.0",
     "anthropic>=0.77.1",
@@ -79,29 +101,6 @@ runners = [
     "reductoai>=0.13.0",
     "unstructured-client>=0.26.0",
     "warp-ingest[ocr]>=2.0.1",
-]
-llamaextract = ["llama-cloud>=1.4.1", "httpx>=0.28.0"]
-kynex = ["filelock>=3.13"]
-openai = ["openai>=1.0.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-anthropic = ["anthropic>=0.77.1", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-google = ["google-genai>=1.0.0", "httpx>=0.28.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-# Self-hosted open-weight models served over an OpenAI-compatible endpoint (vLLM).
-openweights = ["openai>=1.0.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-reducto = ["reductoai>=0.13.0"]
-extend = ["extend-ai>=1.16.0"]
-datalab = ["datalab-python-sdk>=0.10.0"]
-landingai = ["landingai-ade>=1.13.0"]
-azure = ["azure-ai-documentintelligence>=1.0.0", "httpx>=0.28.0"]
-aws = ["boto3>=1.34.0", "amazon-textract-textractor>=1.7.0"]
-local = ["pymupdf>=1.24.0", "pypdf>=6.4.0", "pytesseract>=0.3.10", "pdf2image>=1.16.0", "pillow>=10.0.0"]
-fast = [
-    "numba>=0.59.0",
-]
-dev = [
-    "mypy>=1.18.2",
-    "numba>=0.59.0",
-    "pytest>=8.0.0",
-    "ruff>=0.14.5",
 ]
 
 [project.urls]
