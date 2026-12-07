@@ -376,7 +376,7 @@ def load_test_case(
             expected_output=expected_output,
             test_rules=test_rules,
             **({"_schema_version": test_config["_schema_version"]} if "_schema_version" in test_config else {}),
-            identity_hints=test_config.get("_identity_hints"),
+            _identity_hints=test_config.get("_identity_hints"),
         )
 
         # Only explicitly supplied legacy values can be checked for drift. Structural
@@ -391,9 +391,7 @@ def load_test_case(
             drifts = validate_rules_match_expected_output(extract_field_rules, expected_output)
             if drifts:
                 logger.warning(
-                    "extract_field rules disagree with expected_output in %s "
-                    "(%d drifts, first 3: %s). Rules are authoritative; "
-                    "expected_output is treated as a hint.",
+                    "extract_field rules disagree with expected_output in %s (%d drifts, first 3: %s).",
                     test_json_path,
                     len(drifts),
                     drifts[:3],

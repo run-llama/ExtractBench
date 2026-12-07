@@ -122,7 +122,11 @@ def is_extract_test_case(test_case: Any) -> TypeGuard[ExtractTestCase]:
     """
     if isinstance(test_case, ExtractTestCase):
         return True
-    return callable(getattr(test_case, "get_extract_field_rules", None)) and hasattr(test_case, "data_schema")
+    return (
+        callable(getattr(test_case, "get_extract_field_rules", None))
+        and hasattr(test_case, "data_schema")
+        and hasattr(test_case, "expected_output")
+    )
 
 
 @dataclass(frozen=True)
@@ -261,42 +265,31 @@ class ExtractEvaluator(BaseEvaluator):
         self._array_record_metric = ArrayRecordMatchMetric(normalize_dates=normalize_dates)
 
     def can_evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> bool:
-        """
-        Check if this evaluator can evaluate the given inference result and test case.
+        """Standalone extraction scoring needs a reference document."""
+        return (
+            is_extract_test_case(test_case)
+            and test_case.expected_output is not None
+            and self._is_extract_prediction(inference_result)
+        )
 
-        :param inference_result: The inference result to evaluate
-        :param test_case: The test case to evaluate against
-        :return: True if this evaluator can handle this case
-        """
+    @staticmethod
+    def _is_extract_prediction(inference_result: InferenceResult) -> bool:
         # Must be EXTRACT product type. Compared by value: a harness may carry
         # its own product-type enum whose EXTRACT member is a distinct object.
         product_type = getattr(inference_result.product_type, "value", inference_result.product_type)
-        if product_type != ProductType.EXTRACT.value:
-            return False
-
-        # Must have ExtractOutput
-        if not isinstance(inference_result.output, ExtractOutput):
-            return False
-
-        # Must carry extract ground truth (a harness's own case class counts)
-        if not is_extract_test_case(test_case):
-            return False
-
-        # Need expected_output or extract_field rules
-        has_expected_output = test_case.expected_output is not None
-        has_test_rules = test_case.test_rules is not None and len(test_case.test_rules) > 0
-
-        return has_expected_output or has_test_rules
+        return product_type == ProductType.EXTRACT.value and isinstance(inference_result.output, ExtractOutput)
 
     def evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> EvaluationResult:
         """
         Evaluate an EXTRACT inference result against a test case.
 
         :param inference_result: The inference result to evaluate
-        :param test_case: The test case with expected output or field rules
+        :param test_case: The test case with expected output
         :return: Evaluation result with accuracy metrics
-        :raises ValueError: If neither expected_output nor test_rules are provided
+        :raises ValueError: If the prediction is invalid or expected_output is missing
         """
+        if not self.can_evaluate(inference_result, test_case):
+            raise ValueError("Extract evaluation requires an extract prediction and expected_output")
         bundle = self.compute_metrics(inference_result, test_case)
         return EvaluationResult(
             test_id=test_case.test_id,
@@ -324,7 +317,8 @@ class ExtractEvaluator(BaseEvaluator):
         """
         Compute this package's extract metrics, without building a result model.
 
-        Harness-owned result and case models pass the same structural guards.
+        Harnesses with their own rule scorers can request normalized inputs for
+        rules-only cases. Those cases have no public extraction quality scores.
 
         :param inference_result: The inference result to score
         :param test_case: The test case with expected output or field rules
@@ -332,14 +326,12 @@ class ExtractEvaluator(BaseEvaluator):
         :return: Headline and diagnostic metrics, plus the normalized inputs they scored
         :raises ValueError: If neither expected_output nor test_rules are provided
         """
-        if not self.can_evaluate(inference_result, test_case):
-            raise ValueError("Cannot evaluate: missing expected_output or test_rules, or invalid product type")
-
-        if not isinstance(inference_result.output, ExtractOutput):
-            raise ValueError("Inference result output is not ExtractOutput")
-
+        if not self._is_extract_prediction(inference_result):
+            raise ValueError("Expected an EXTRACT prediction with ExtractOutput")
         if not is_extract_test_case(test_case):
             raise ValueError("Test case must carry extract ground truth for EXTRACT evaluation")
+        if test_case.expected_output is None and (test_case.test_rules is None or len(test_case.test_rules) == 0):
+            raise ValueError("Cannot compute metrics without expected_output or test_rules")
 
         inputs = prepare_extract_scoring_inputs(
             test_case,

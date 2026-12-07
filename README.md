@@ -283,6 +283,10 @@ uv run extract-bench evaluation run output/<pipeline_name> --test_cases_dir data
 uv run extract-bench analysis generate_report --evaluation_dir ./output/<pipeline_name>
 ```
 
+Standalone extraction evaluation requires `expected_output` in each `.test.json`. Field rules supply alternative answers and evidence locations. They cannot substitute for the reference document.
+
+With `--export_html=False`, evaluation skips collecting per-field grounding verdicts. To include them later, rerun `evaluation run` on the saved predictions with `--export_html=True`. This does not rerun inference.
+
 </details>
 
 <details>

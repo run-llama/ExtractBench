@@ -797,6 +797,10 @@ class EvaluationRunner:
                     )
             if self.verified_only:
                 test_cases = [filter_verified_test_rules(tc) for tc in test_cases]
+            if product_type == "extract":
+                for case in test_cases:
+                    if isinstance(case, ExtractTestCase) and case.expected_output is None:
+                        raise ValueError(f"Extract evaluation requires expected_output for {case.test_id}")
             test_cases_dict = {tc.test_id: tc for tc in test_cases}
             if verbose:
                 print(f"📋 Loaded {len(test_cases_dict)} test cases")
@@ -998,6 +1002,12 @@ class EvaluationRunner:
                             )
                         continue
                     if not evaluator.can_evaluate(inference_result, test_case):
+                        if (
+                            result_product_type == "extract"
+                            and isinstance(test_case, ExtractTestCase)
+                            and test_case.expected_output is None
+                        ):
+                            raise ValueError(f"Extract evaluation requires expected_output for {test_case.test_id}")
                         skipped += 1
                         if verbose:
                             reason = "Evaluator cannot evaluate this case"
