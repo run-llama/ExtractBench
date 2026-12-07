@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
+from extract_bench.evaluation.grounding_diagnostics import build_grounding_diagnostics
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
 )
@@ -28,6 +29,7 @@ from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
 )
 from extract_bench.evaluation.metrics.extract.list_unwrap import ListPredictionNormalization, normalize_list_prediction
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
+    GradedCell,
     ValueCell,
     compute_unified_evidence_metrics,
 )
@@ -37,9 +39,9 @@ from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import
 from extract_bench.evaluation.metrics.field_grounding.extract_adapter import (
     compute_extract_field_grounding_metrics,
 )
-from extract_bench.evaluation.scoring_windows import windowed_metrics
+from extract_bench.evaluation.scoring_windows import SCORING_WINDOWS_MS, ScoringWindowValues, windowed_metrics
 from extract_bench.evaluation.stats import build_operational_stats
-from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
+from extract_bench.schemas.evaluation import EvaluationResult, GroundingDiagnostic, MetricValue
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult
 from extract_bench.schemas.product import ProductType
@@ -154,6 +156,8 @@ class ExtractScoringInputs:
     def compute_unified_metrics(
         self,
         value_cells: MutableSequence[ValueCell] | None,
+        *,
+        graded_cells: list[GradedCell] | None = None,
     ) -> list[MetricValue]:
         return compute_unified_evidence_metrics(
             expected_output=self.expected_output,
@@ -162,6 +166,7 @@ class ExtractScoringInputs:
             field_citations=self.field_citations,
             data_schema=self.data_schema,
             value_cells=value_cells,
+            graded_cells=graded_cells,
         )
 
 
@@ -228,6 +233,7 @@ class ExtractMetricBundle:
     metrics: list[MetricValue] = field(default_factory=list)
     diagnostic_metrics: list[MetricValue] = field(default_factory=list)
     inputs: ExtractScoringInputs | None = None
+    grounding_diagnostics: list[GroundingDiagnostic] | None = None
 
 
 class ExtractEvaluator(BaseEvaluator):
@@ -239,6 +245,8 @@ class ExtractEvaluator(BaseEvaluator):
         cosine_similarity: bool = False,
         normalize_dates: bool = True,
         weighted: bool = True,
+        *,
+        collect_grounding: bool = False,
     ):
         """
         Initialize the extract evaluator.
@@ -246,7 +254,9 @@ class ExtractEvaluator(BaseEvaluator):
         :param case_sensitive: Whether string comparison should be case-sensitive
         :param cosine_similarity: Use embedding similarity for strings (requires OpenAI API key)
         :param normalize_dates: Normalize date strings before comparison
+        :param collect_grounding: Include per-field grounding diagnostics for detailed reports.
         """
+        self._collect_grounding = collect_grounding
         self._accuracy_metric = JsonSubsetMatchMetric(
             case_sensitive=case_sensitive,
             cosine_similarity=cosine_similarity,
@@ -301,6 +311,7 @@ class ExtractEvaluator(BaseEvaluator):
             success=True,
             metrics=bundle.metrics,
             diagnostic_metrics=bundle.diagnostic_metrics,
+            grounding_diagnostics=bundle.grounding_diagnostics,
             error=None,
             job_id=inference_result.raw_output.get("job_id"),
             parse_job_id=inference_result.raw_output.get("parse_job_id"),
@@ -346,6 +357,7 @@ class ExtractEvaluator(BaseEvaluator):
         metrics: list[MetricValue] = []
         diagnostic_metrics: list[MetricValue] = []
         scored_cells: list[ValueCell] = []
+        grounding_diagnostics = None
 
         if expected_output is not None:
             # Calculate overall accuracy using the metric
@@ -366,7 +378,18 @@ class ExtractEvaluator(BaseEvaluator):
                 )
             )
 
-            metrics.extend(inputs.compute_unified_metrics(scored_cells))
+            graded_cells: list[GradedCell] | None = [] if self._collect_grounding else None
+            unified = inputs.compute_unified_metrics(scored_cells, graded_cells=graded_cells)
+            metrics.extend(unified)
+            if graded_cells is not None and len(unified) > 0:
+                grounding_diagnostics = build_grounding_diagnostics(
+                    scored_cells,
+                    graded_cells,
+                    inputs.field_rules,
+                    inputs.field_citations,
+                    on_time=not apply_scoring_windows
+                    or inference_result.latency_in_ms <= SCORING_WINDOWS_MS[ScoringWindowValues.OFFICIAL],
+                )
             if value_cells is not None:
                 value_cells.extend(scored_cells)
 
@@ -417,7 +440,12 @@ class ExtractEvaluator(BaseEvaluator):
         if apply_scoring_windows:
             metrics = windowed_metrics(metrics=metrics, latency_ms=inference_result.latency_in_ms)
             diagnostic_metrics = windowed_metrics(metrics=diagnostic_metrics, latency_ms=inference_result.latency_in_ms)
-        return ExtractMetricBundle(metrics=metrics, diagnostic_metrics=diagnostic_metrics, inputs=inputs)
+        return ExtractMetricBundle(
+            metrics=metrics,
+            diagnostic_metrics=diagnostic_metrics,
+            inputs=inputs,
+            grounding_diagnostics=grounding_diagnostics,
+        )
 
 
 def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tuple[str, ...], list[str]]:

@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import bleach
 import markdown2
@@ -34,7 +34,7 @@ from extract_bench.analysis.metric_definitions import (
 )
 from extract_bench.analysis.report_static_assets import detailed_report_script, detailed_report_style
 from extract_bench.evaluation.scoring_windows import metric_base_name
-from extract_bench.schemas.evaluation import EvaluationSummary
+from extract_bench.schemas.evaluation import EvaluationSummary, GroundingDiagnostic
 
 # Per-doc table count metrics are bookkeeping, not quality scores -- exclude
 # them from the detailed report's aggregate / tag metric panels.
@@ -187,7 +187,7 @@ def _is_non_counting_metric(metric_name: str) -> bool:
     return metric_base_name(metric_name).endswith(_NON_COUNTING_METRIC_SUFFIXES)
 
 
-def _is_count(value: Any) -> bool:
+def _is_count(value: Any) -> TypeGuard[int]:
     """True for a plain non-negative int. ``bool`` is an ``int`` — exclude it."""
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
@@ -231,8 +231,9 @@ def _coerce_rule_pass(rule: dict[str, Any], metric_name: str | None = None) -> b
     if "passed" in rule:
         return bool(rule["passed"])
     for key in ("value_pass", "element_pass", "page_pass", "bbox_covered_pass", "loc_pass", "attr_pass"):
-        if key in rule and isinstance(rule[key], bool):
-            return rule[key]
+        flag = rule.get(key)
+        if isinstance(flag, bool):
+            return flag
     bip = rule.get("bbox_iou_pass")
     # ``bbox_iou_pass`` is the value-gated IoU float on v0.2 evidence rules, so
     # only a genuine bool or int 0/1 is a pass flag. ``isinstance(True, int)`` is
@@ -298,6 +299,31 @@ def _normalize_grounding_rule(rule: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _unified_grounding(rows: list[GroundingDiagnostic]) -> dict[str, Any]:
+    # A prediction-only row can have the same index as a different matched
+    # gold row. Key both PDF layers by alignment, keeping the original labels.
+    gt: list[dict[str, Any]] = []
+    pred: list[dict[str, Any]] = []
+    rules = []
+    for index, row in enumerate(rows):
+        key = str(index)
+        rules.append(
+            {
+                "selectionKey": key,
+                "fieldPath": row.gt_path,
+                "matchedPredFieldPath": row.pred_path,
+                "valuePass": row.value_pass,
+                "pagePass": row.page_pass,
+                "groundedPass": row.grounded_pass,
+                "bboxIou": row.iou,
+            },
+        )
+        for output, path, locations in ((gt, row.gt_path, row.gt), (pred, row.pred_path, row.pred)):
+            for page, box in locations:
+                output.append({"selectionKey": key, "fieldPath": path, "page": page, "bbox": box})
+    return {"gt": gt, "pred": pred, "rules": rules, "unified": True}
+
+
 def _select_grounding_rules(metric_values: list[Any]) -> list[dict[str, Any]]:
     """Pick the richest grounding rule-results list from evaluation metrics."""
     by_name: dict[str, Any] = {mv.metric_name: mv for mv in metric_values}
@@ -346,6 +372,7 @@ def _build_data_blob(
     pred_citations_map: dict[str, list[dict[str, Any]]] = {}
     gt_grounding_map: dict[str, list[dict[str, Any]]] = {}
 
+    load_annotations = any(r.grounding_diagnostics is None for r in summary.per_example_results)
     if output_dir and output_dir.exists():
         for result_file in output_dir.rglob("*.result.json"):
             try:
@@ -368,7 +395,7 @@ def _build_data_blob(
                         json.dumps(output["extracted_data"], indent=2, ensure_ascii=False),
                     )
                     _store_map_entry(predicted_format_map, lookup_keys, "json")
-                citations = _load_pred_grounding_citations(data)
+                citations = _load_pred_grounding_citations(data) if load_annotations else []
                 if citations:
                     _store_map_entry(pred_citations_map, lookup_keys, citations)
                 # Job ID from output (e.g. LlamaParse)
@@ -414,7 +441,7 @@ def _build_data_blob(
                         json.dumps(data["expected_output"], indent=2, ensure_ascii=False),
                     )
                     _store_map_entry(expected_format_map, lookup_keys, "json")
-                gt_annotations = _load_gt_grounding_annotations(data)
+                gt_annotations = _load_gt_grounding_annotations(data) if load_annotations else []
                 if gt_annotations:
                     _store_map_entry(gt_grounding_map, lookup_keys, gt_annotations)
             except Exception:
@@ -507,9 +534,15 @@ def _build_data_blob(
             stats_dict[s.name] = s.value
 
         basename = result.test_id.rsplit("/", 1)[-1]
-        grounding_rules = _select_grounding_rules(result.metrics)
-        gt_annotations = gt_grounding_map.get(result.test_id) or gt_grounding_map.get(basename) or []
-        pred_citations = pred_citations_map.get(result.test_id) or pred_citations_map.get(basename) or []
+        if result.grounding_diagnostics is not None:
+            grounding = _unified_grounding(result.grounding_diagnostics)
+        else:
+            # Historical summaries and parse evaluations carry rule results.
+            grounding = {
+                "gt": gt_grounding_map.get(result.test_id) or gt_grounding_map.get(basename) or [],
+                "pred": pred_citations_map.get(result.test_id) or pred_citations_map.get(basename) or [],
+                "rules": _select_grounding_rules(result.metrics),
+            }
         pred_text = predicted_map.get(result.test_id) or predicted_map.get(basename) or ""
         exp_text = expected_map.get(result.test_id) or expected_map.get(basename) or ""
         pred_format = predicted_format_map.get(result.test_id) or predicted_format_map.get(basename) or ""
@@ -538,11 +571,7 @@ def _build_data_blob(
                 "ruleDetails": rule_details,
                 "ruleResults": rule_results_map,
                 "metricDetails": metric_details_map,
-                "grounding": {
-                    "gt": gt_annotations,
-                    "pred": pred_citations,
-                    "rules": grounding_rules,
-                },
+                "grounding": grounding,
                 "predictedOutput": pred_text,
                 "expectedOutput": exp_text,
                 "predictedOutputFormat": pred_format,

@@ -1737,6 +1737,11 @@ def group_evidence_targets(
     return out
 
 
+def touching_union(box: BBox, boxes: Sequence[BBox]) -> BBox | None:
+    """Only citations overlapping the envelope contribute to its union."""
+    return union_xywh([pb for pb in boxes if _inter_xywh(box, pb) > 0.0])
+
+
 def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou_threshold: float) -> bool:
     """Match one evidence target against citation boxes.
 
@@ -1752,8 +1757,7 @@ def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou
     if any(iou_xywh(box, pb) >= iou_threshold for pb in boxes):
         covered = True
     elif len(parts) > 0:
-        touching = [pb for pb in boxes if _inter_xywh(box, pb) > 0.0]
-        union = union_xywh(touching) if len(touching) > 0 else None
+        union = touching_union(box, boxes)
         covered = union is not None and iou_xywh(box, union) >= iou_threshold
     else:
         covered = False

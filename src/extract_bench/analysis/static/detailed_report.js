@@ -544,37 +544,39 @@
   function buildGroundingSection(ex) {
     var g = ex.grounding || { gt: [], pred: [], rules: [] };
     var rules = g.rules || [];
-    var fieldSet = {};
-    rules.forEach(function (rule) { if (rule.fieldPath) fieldSet[rule.fieldPath] = true; });
-    (g.gt || []).forEach(function (item) { if (item.fieldPath) fieldSet[item.fieldPath] = true; });
-    (g.pred || []).forEach(function (item) { if (item.fieldPath) fieldSet[item.fieldPath] = true; });
-    var fields = Object.keys(fieldSet).sort();
+    if (!g.unified) {
+      var byField = new Map();
+      rules.forEach(function (rule) {
+        if (rule.fieldPath && !byField.has(rule.fieldPath)) byField.set(rule.fieldPath, rule);
+      });
+      (g.gt || []).concat(g.pred || []).forEach(function (item) {
+        if (!byField.has(item.fieldPath)) byField.set(item.fieldPath, { fieldPath: item.fieldPath });
+      });
+      rules = Array.from(byField.keys()).sort().map(function (path) { return byField.get(path); });
+    }
 
     var html = '<div class="detail-section">' +
-      '<div class="detail-section-title">Grounding Annotations (' + fields.length + ' fields)</div>' +
+      '<div class="detail-section-title">Grounding Annotations (' + rules.length + ' fields)</div>' +
       '<table class="detail-table grounding-table"><thead><tr>' +
-      '<th>Field</th><th>Value</th><th>Page</th><th>BBox</th><th>IoU</th>' +
+      '<th>Field</th><th>Value</th><th>Page</th><th>' + (g.unified ? 'Grounded' : 'BBox') + '</th>' +
+      '<th title="Best same-page overlap. Grounding also requires a correct value and coverage of required parts.">IoU</th>' +
       '</tr></thead><tbody>';
 
-    for (var i = 0; i < fields.length; i++) {
-      var fieldPath = fields[i];
-      var rule = null;
-      for (var ri = 0; ri < rules.length; ri++) {
-        if (rules[ri].fieldPath === fieldPath) { rule = rules[ri]; break; }
+    rules.forEach(function (rule) {
+      var key = g.unified ? rule.selectionKey : rule.fieldPath;
+      var label = esc(rule.fieldPath || '—');
+      if (g.unified && rule.fieldPath !== rule.matchedPredFieldPath) {
+        label = 'GT: ' + label + '<br>Pred: ' + esc(rule.matchedPredFieldPath || '—');
       }
-      var valueBadge = groundingBadge(rule ? rule.valuePass : null);
-      var pageBadge = groundingBadge(rule ? rule.pagePass : null);
-      // bboxIouPass is the value-gated IoU float (e.g. 0.93), not a pass flag —
-      // bboxCoveredPass is the boolean, and the IoU is shown in the next column.
-      var bboxBadge = groundingBadge(rule ? rule.bboxCoveredPass : null);
-      var iouText = (rule && rule.bboxIou != null) ? fmt(rule.bboxIou, 3) : '—';
-      html += '<tr data-field-path="' + esc(fieldPath).replace(/"/g, '&quot;') + '">' +
-        '<td class="mono">' + esc(fieldPath) + '</td>' +
-        '<td>' + valueBadge + '</td>' +
-        '<td>' + pageBadge + '</td>' +
-        '<td>' + bboxBadge + '</td>' +
-        '<td class="mono">' + iouText + '</td></tr>';
-    }
+      var grounded = g.unified ? rule.groundedPass : rule.bboxCoveredPass;
+      html += '<tr data-field-path="' + esc(rule.fieldPath ?? rule.matchedPredFieldPath).replace(/"/g, '&quot;') +
+        '" data-selection-key="' + esc(key).replace(/"/g, '&quot;') + '">' +
+        '<td class="mono">' + label + '</td>' +
+        '<td>' + groundingBadge(rule.valuePass) + '</td>' +
+        '<td>' + groundingBadge(rule.pagePass) + '</td>' +
+        '<td>' + groundingBadge(grounded) + '</td>' +
+        '<td class="mono">' + (rule.bboxIou != null ? fmt(rule.bboxIou, 3) : '—') + '</td></tr>';
+    });
 
     html += '</tbody></table></div>';
     return html;
@@ -856,11 +858,11 @@
     groundingState.selectedOnly = false;
   };
 
-  function selectGroundingField(fieldPath) {
-    groundingState.selectedField = fieldPath || null;
+  function selectGroundingField(key) {
+    groundingState.selectedField = key || null;
     var rows = document.querySelectorAll('.grounding-table tbody tr');
     for (var i = 0; i < rows.length; i++) {
-      rows[i].classList.toggle('selected', rows[i].getAttribute('data-field-path') === fieldPath);
+      rows[i].classList.toggle('selected', rows[i].getAttribute('data-selection-key') === key);
     }
     if (!groundingState.example || !groundingState.example.grounding) {
       drawGroundingOverlay();
@@ -872,7 +874,7 @@
     for (var ci = 0; ci < collections.length; ci++) {
       for (var ai = 0; ai < collections[ci].length; ai++) {
         var ann = collections[ci][ai];
-        if (ann.fieldPath === fieldPath && ann.page != null) {
+        if ((ann.selectionKey ?? ann.fieldPath) === key && ann.page != null) {
           targetPage = ann.page;
           break;
         }
@@ -887,11 +889,11 @@
     drawGroundingOverlay();
   }
 
-  // Field selection via data-field-path (avoid embedding paths in inline JS handlers).
+  // Field selection via data-selection-key (avoid embedding paths in inline JS handlers).
   document.addEventListener('click', function (e) {
-    var row = e.target.closest ? e.target.closest('.grounding-table tbody tr[data-field-path]') : null;
+    var row = e.target.closest ? e.target.closest('.grounding-table tbody tr[data-selection-key]') : null;
     if (!row) return;
-    selectGroundingField(row.getAttribute('data-field-path'));
+    selectGroundingField(row.getAttribute('data-selection-key'));
   });
 
   window.toggleGroundingLayer = function (layer, btn) {
