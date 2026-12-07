@@ -51,10 +51,11 @@ def _confidence_metrics(
     }
 
 
-def test_zero_invalid_schema_total_takes_precedence_over_row_flags() -> None:
+@pytest.mark.parametrize("total", [0, 2])
+def test_supplied_invalid_schema_total_takes_precedence_over_row_flags(total: int) -> None:
     rows = [{"confidence": 0.8, "correct": False, "schema_valid": False}]
-    pooled = summarize_confidence_rows(rows, full_gt_totals={"invalid_schema_fields": 0})
-    assert pooled["confidence_full_gt_invalid_schema_fields"] == 0
+    pooled = summarize_confidence_rows(rows, full_gt_totals={"invalid_schema_fields": total})
+    assert pooled["confidence_full_gt_invalid_schema_fields"] == total
     assert summarize_confidence_rows(rows)["confidence_full_gt_invalid_schema_fields"] == 1
 
 
