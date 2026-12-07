@@ -52,6 +52,30 @@ All documents come from public records: SEC and regulatory filings, government p
 
 Ground truth uses a method matched to each source: adjudicated agreement across independent extraction systems for real documents, values fixed before rendering for synthetic long lists, and human-verified values and boxes for forms. Each field's ground truth is an *evidence list* — the expected value plus any alternate acceptable readings, each with its source location — and scoring accepts a match against any listed reading.
 
+## Optional OmniExtractBench diagnostics
+
+[Datalab’s OmniExtractBench](https://github.com/datalab-to/omni_extract_bench) provides an independent
+[field-matching scorer](https://github.com/datalab-to/omni_extract_bench/blob/main/docs/METRIC_SPEC.md).
+Install it with `pip install "llama-extract-bench[omniextractbench]"` and pass `--omniextractbench`
+to `extract-bench run` or `extract-bench evaluation run`. With uv, rescore saved predictions with
+
+```bash
+uv run --extra omniextractbench extract-bench evaluation run --output_dir output/<pipeline_name> --test_cases_dir data --omniextractbench
+```
+
+The flag runs Datalab’s published scorer once per eligible prediction. It adds
+`datalab_field_matching_accuracy`, `datalab_field_matching_precision`, `datalab_field_matching_recall`
+and `datalab_field_matching_f1` to `diagnostic_metrics` in `_evaluation_report.json`. Scores range
+from 0 to 1. The report includes the installed scorer version and document means under
+`aggregate_diagnostic_metrics`. Leaderboard metrics are unchanged.
+
+We use the canonical `expected_output`, the scoring schema and the prediction after list
+normalization and field exclusions. Datalab applies its own blank handling, normalization and
+row matching. A value accepted through alternative evidence in ExtractBench can therefore
+disagree with Datalab’s single reference. Documents require a reference and a nonempty schema.
+Failed, missing and late predictions receive zero in each affected time window.
+If Datalab cannot score a schema, the opt-in evaluation stops and identifies the affected document.
+
 ## Leaderboard pipelines
 
 The 14 paper baselines and their pipeline names:

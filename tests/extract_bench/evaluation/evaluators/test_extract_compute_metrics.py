@@ -719,3 +719,76 @@ def test_unwindowed_bundle_retains_late_verdicts_for_harness_reporting() -> None
     assert next(metric.value for metric in raw.metrics if metric.metric_name == "extract_unified_value_f1") == 1
     assert all("@" not in metric.metric_name for metric in raw.metrics + raw.diagnostic_metrics)
     assert next(metric.value for metric in timed.metrics if metric.metric_name == "extract_unified_value_f1") == 0
+
+
+def test_datalab_scores_projected_json_and_counts_only_on_time_predictions() -> None:
+    pytest.importorskip("omni_extract_bench")
+    case = _test_case().model_copy(
+        update={
+            "expected_output": {"po_number": "PO-1", "blank": None, "memo": "private"},
+            "data_schema": {"properties": {key: {"type": "string"} for key in ("po_number", "blank", "memo")}},
+            "test_rules": [
+                ExtractFieldTestRule(field_path="memo", exclude_from_metrics=True),
+            ],
+        }
+    )
+    inference = _inference_result({"po_number": "PO-1", "blank": "invented", "extra": "x", "memo": "changed"})
+    inference.latency_in_ms = 30 * 60 * 1000 + 1
+    args = (inference.model_dump(), case.model_dump(), "extract", False, "extract")
+    plain = _evaluate_single_worker(*args)
+    opted_in = _evaluate_single_worker(*args, omniextractbench=True)
+    assert opted_in["metrics"] == plain["metrics"]
+    assert not any(m["metric_name"].startswith("datalab_") for m in plain["diagnostic_metrics"])
+    metrics = {m["metric_name"]: m["value"] for m in opted_in["diagnostic_metrics"]}
+    assert metrics["datalab_field_matching_accuracy@3h"] == pytest.approx(1 / 3)
+    assert metrics["datalab_field_matching_precision@3h"] == pytest.approx(1 / 3)
+    assert metrics["datalab_field_matching_recall@3h"] == 1.0
+    assert metrics["datalab_field_matching_f1@3h"] == 0.5
+    assert metrics["datalab_field_matching_accuracy"] == metrics["datalab_field_matching_accuracy@30m"] == 0.0
+
+
+def test_datalab_uses_canonical_gold_when_extractbench_accepts_a_rounded_value() -> None:
+    pytest.importorskip("omni_extract_bench")
+    case = _test_case().model_copy(
+        update={
+            "expected_output": {"revenue": 90.457, "period": "Q2"},
+            "data_schema": {"properties": {"revenue": {"type": "number"}, "period": {"type": "string"}}},
+            "test_rules": [
+                ExtractFieldTestRule.model_validate(
+                    {"field_path": "revenue", "evidence": [{"value": 90.457}, {"value": 90.5}]},
+                ),
+            ],
+        },
+    )
+    result = ExtractEvaluator(omniextractbench=True).evaluate(
+        _inference_result({"period": "Q2", "revenue": 90.5}),
+        case,
+    )
+    assert next(m.value for m in result.metrics if m.metric_name == "extract_unified_value_f1") == 1.0
+    diagnostic = next(m for m in result.diagnostic_metrics if m.metric_name == "datalab_field_matching_accuracy")
+    assert diagnostic.value == 0.5
+
+
+def test_unsupported_datalab_schema_does_not_turn_a_valid_prediction_into_a_worker_failure() -> None:
+    pytest.importorskip("omni_extract_bench")
+    case = _test_case()
+    case.data_schema = {"type": "object", "properties": {"po_number": {"$ref": "#/$defs/missing"}}}
+    args = (_inference_result({"po_number": "PO-1"}).model_dump(), case.model_dump(), "extract", False, "extract")
+    assert _evaluate_single_worker(*args)["success"]
+    with pytest.raises(ValueError, match="group/doc: OmniExtractBench"):
+        _evaluate_single_worker(*args, omniextractbench=True)
+
+
+def test_missing_optional_scorer_fails_before_inference(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from importlib.util import find_spec
+
+    from extract_bench.pipeline.cli import PipelineCLI
+
+    if find_spec("omni_extract_bench") is not None:
+        pytest.skip("Requires a base installation")
+    with patch("extract_bench.pipeline.cli.InferenceCLI.run") as infer:
+        with pytest.raises(ValueError, match=r"llama-extract-bench\[omniextractbench\]"):
+            ExtractEvaluator(omniextractbench=True)
+        assert PipelineCLI().run("fake", input_dir=tmp_path, omniextractbench=True) == 1
+        infer.assert_not_called()
+        assert "llama-extract-bench[omniextractbench]" in capsys.readouterr().err

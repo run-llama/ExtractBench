@@ -35,7 +35,9 @@ from extract_bench.evaluation.evaluators.layoutdet import LayoutDetectionEvaluat
 from extract_bench.evaluation.evaluators.parse import ParseEvaluator
 from extract_bench.evaluation.evaluators.qa import QAEvaluator
 from extract_bench.evaluation.layout_adapters import create_layout_adapter_for_result
+from extract_bench.evaluation.metrics.extract import datalab
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import pooled_leaderboard_confidence
+from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields
 from extract_bench.evaluation.scoring_windows import (
     CONFIDENCE_SIGNAL_COVERAGE,
     ScoringWindowValues,
@@ -326,6 +328,7 @@ def _evaluate_single_worker(
     skip_rules: bool = False,
     verified_only: bool = False,
     collect_grounding: bool = False,
+    omniextractbench: bool = False,
 ) -> dict[str, Any]:
     """
     Worker function for parallel evaluation using ProcessPoolExecutor.
@@ -385,7 +388,7 @@ def _evaluate_single_worker(
             str,
             ExtractEvaluator | ParseEvaluator | LayoutDetectionEvaluator,
         ] = {
-            "extract": ExtractEvaluator(collect_grounding=collect_grounding),
+            "extract": ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
             "parse": ParseEvaluator(
                 enable_teds=enable_teds,
                 enable_rule_based=not skip_rules,
@@ -454,6 +457,8 @@ def _evaluate_single_worker(
             result = evaluator.evaluate(inference_result, test_case)
             return result.model_dump()
 
+    except datalab.DatalabScoringError as exc:
+        raise datalab.DatalabScoringError(f"{test_case_dict['test_id']}: {exc}") from exc
     except Exception as e:
         # Return error result
         return {
@@ -536,6 +541,7 @@ class EvaluationRunner:
         layout_ontology: str = "basic",
         verified_only: bool = False,
         collect_grounding: bool = False,
+        omniextractbench: bool = False,
     ):
         """
         Initialize the evaluation runner.
@@ -548,6 +554,7 @@ class EvaluationRunner:
         :param layout_ontology: Default layout ontology when test case does not specify one
         :param verified_only: Discard test rules explicitly marked verified=false
         :param collect_grounding: Save unified per-field verdicts for the detailed HTML report.
+        :param omniextractbench: Include Datalab field-matching diagnostics.
         """
         self.output_dir = Path(output_dir)
         self.test_cases_dir = Path(test_cases_dir) if test_cases_dir else None
@@ -557,6 +564,7 @@ class EvaluationRunner:
         self.layout_ontology = layout_ontology
         self.verified_only = verified_only
         self.collect_grounding = collect_grounding
+        self.omniextractbench = omniextractbench
 
         # Register default evaluators
         self._evaluators: dict[str, Any] = {}
@@ -575,7 +583,10 @@ class EvaluationRunner:
             "layout_detection",
             LayoutDetectionEvaluator(default_ontology=self.layout_ontology),
         )
-        self.register_evaluator("extract", ExtractEvaluator(collect_grounding=collect_grounding))
+        self.register_evaluator(
+            "extract",
+            ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
+        )
 
     def register_evaluator(self, product_type: str, evaluator: Any) -> None:
         """
@@ -1215,6 +1226,7 @@ class EvaluationRunner:
                         bool,
                         bool,
                         bool,
+                        bool,
                     ]
                 ] = []
                 for inf_result, tc, _eval_obj, mode in parallelizable_evaluations:
@@ -1250,6 +1262,7 @@ class EvaluationRunner:
                             self.skip_rules,
                             self.verified_only,
                             self.collect_grounding,
+                            self.omniextractbench,
                         )
                     )
 
@@ -1309,6 +1322,8 @@ class EvaluationRunner:
                 def _handle_future(future: Future) -> None:
                     try:
                         _record_eval_result(future.result())
+                    except datalab.DatalabScoringError:
+                        raise
                     except Exception as exc:
                         # Worker process error: recorded here, scored as a zero
                         # row once the metric set is known.
@@ -1619,6 +1634,33 @@ class EvaluationRunner:
                 errors.append(tagged)
         return errors
 
+    def _failure_diagnostics(
+        self,
+        names: set[str],
+        case: TestCase,
+        product_type: str | None,
+        metadata: dict[str, Any],
+    ) -> list[MetricValue]:
+        # Datalab eligibility depends on this document's schema and reference,
+        # even when no other prediction succeeded to supply a metric template.
+        diagnostics = [
+            MetricValue(metric_name=name, value=0.0, metadata=metadata)
+            for name in sorted(names)
+            if not name.startswith(datalab.PREFIX)
+        ]
+        if self.omniextractbench and product_type in (None, "extract") and isinstance(case, ExtractTestCase):
+            expected, _, schema, _ = project_evaluation_fields(
+                case.expected_output,
+                None,
+                case.data_schema,
+                case.get_extract_field_rules(),
+            )
+            missing = datalab.field_matching_metrics(None, expected, schema)
+            for metric in missing:
+                metric.metadata.update(metadata)
+            diagnostics.extend(windowed_metrics(missing, latency_ms=0))
+        return diagnostics
+
     def _synthesize_failure_results(
         self,
         *,
@@ -1716,10 +1758,12 @@ class EvaluationRunner:
                         MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
                         for name in sorted(metric_names)
                     ],
-                    diagnostic_metrics=[
-                        MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
-                        for name in sorted(diagnostic_metric_names)
-                    ],
+                    diagnostic_metrics=self._failure_diagnostics(
+                        diagnostic_metric_names,
+                        test_case,
+                        row_product_type,
+                        failure_metadata,
+                    ),
                     stats=build_cost_stats(entry) if row_product_type == "extract" else [],
                     error=rendered_error,
                     job_id=entry.get("job_id"),
@@ -1802,10 +1846,12 @@ class EvaluationRunner:
                             MetricValue(metric_name=name, value=0.0, metadata=dict(failure_metadata))
                             for name in sorted(metric_names)
                         ],
-                        diagnostic_metrics=[
-                            MetricValue(metric_name=name, value=0.0, metadata=dict(failure_metadata))
-                            for name in sorted(diag_names)
-                        ],
+                        diagnostic_metrics=self._failure_diagnostics(
+                            diag_names,
+                            tc,
+                            product_type,
+                            failure_metadata,
+                        ),
                         stats=build_cost_stats(cost_raw) if product_type == "extract" else [],
                         error="No prediction emitted",
                         tags=list(tc.tags),

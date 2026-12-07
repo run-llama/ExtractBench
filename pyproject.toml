@@ -51,6 +51,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+omniextractbench = ["omni-extract-bench>=1.5.0,<2"]
 # Every provider SDK. Per-provider extras below are for users who only need one
 # system; `runners` is their union.
 runners = [

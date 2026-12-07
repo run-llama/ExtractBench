@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
+from extract_bench.evaluation.metrics.extract import datalab
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
 )
@@ -246,6 +247,7 @@ class ExtractEvaluator(BaseEvaluator):
         weighted: bool = True,
         *,
         collect_grounding: bool = False,
+        omniextractbench: bool = False,
     ):
         """
         Initialize the extract evaluator.
@@ -254,8 +256,12 @@ class ExtractEvaluator(BaseEvaluator):
         :param cosine_similarity: Use embedding similarity for strings (requires OpenAI API key)
         :param normalize_dates: Normalize date strings before comparison
         :param collect_grounding: Include per-field grounding diagnostics for detailed reports.
+        :param omniextractbench: Include Datalab field-matching diagnostics.
         """
         self._collect_grounding = collect_grounding
+        self._omniextractbench = omniextractbench
+        if omniextractbench:
+            datalab.load_scorer()
         self._accuracy_metric = JsonSubsetMatchMetric(
             case_sensitive=case_sensitive,
             cosine_similarity=cosine_similarity,
@@ -347,6 +353,15 @@ class ExtractEvaluator(BaseEvaluator):
         grounding_diagnostics: list[GroundingDiagnostic] | None = None
 
         if expected_output is not None:
+            if self._omniextractbench:
+                diagnostic_metrics.extend(
+                    datalab.field_matching_metrics(
+                        inputs.normalization.extracted_data,
+                        inputs.native_expected_output,
+                        inputs.data_schema,
+                    )
+                )
+
             # Calculate overall accuracy using the metric
             accuracy_metric = self._accuracy_metric.compute(
                 expected=expected_output,
