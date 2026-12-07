@@ -20,6 +20,7 @@ from unittest.mock import patch
 import pytest
 from pydantic import BaseModel
 
+from extract_bench.analysis.detailed_report import _build_data_blob
 from extract_bench.evaluation.evaluators.extract import (
     ExtractEvaluator,
     ExtractMetricBundle,
@@ -27,7 +28,8 @@ from extract_bench.evaluation.evaluators.extract import (
     is_extract_test_case,
 )
 from extract_bench.evaluation.grounded_confidence_payloads import build_doc_payload
-from extract_bench.evaluation.runner import EvaluationRunner
+from extract_bench.evaluation.runner import EvaluationRunner, _evaluate_single_worker
+from extract_bench.schemas.evaluation import EvaluationSummary
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
@@ -98,6 +100,109 @@ def _test_case(cls: type[ExtractTestCase] = ExtractTestCase, **extra: Any) -> Ex
         ],
         **extra,
     )
+
+
+def test_report_uses_the_assigned_row_and_only_the_accepted_answers_location() -> None:
+    box = [0.1, 0.2, 0.3, 0.1]
+    case = ExtractTestCase(
+        test_id="group/doc",
+        group="group",
+        file_path="/tmp/doc.pdf",
+        schema={
+            "type": "object",
+            "properties": {
+                "items": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}}}},
+            },
+        },
+        expected_output={"items": [{"name": "Apple"}, {"name": "Pear"}]},
+        test_rules=[
+            ExtractFieldTestRule.model_validate(
+                {
+                    "field_path": "items[0].name",
+                    "evidence": [
+                        {"value": "Apple", "page": 1, "bbox": box},
+                        {"value": "Gala", "page": 2, "bbox": box},
+                    ],
+                }
+            ),
+            ExtractFieldTestRule.model_validate(
+                {
+                    "field_path": "items[1].name",
+                    "evidence": [{"value": "Pear", "page": 1}],
+                }
+            ),
+        ],
+    )
+    inference = _inference_result({"items": [{"name": "Pear"}, {"name": "Gala"}]})
+    inference.output.field_citations = [
+        FieldCitation(field_path="items", page=3, bbox=box),
+        FieldCitation(field_path="items[0].name", page=1),
+        FieldCitation(field_path="items[1].name", page=1, bbox=box),
+    ]
+    args = (inference.model_dump(), case.model_dump(), "extract", False, "extract")
+    plain = _evaluate_single_worker(*args)
+    detailed = _evaluate_single_worker(*args, collect_grounding=True)
+    assert "grounding_diagnostics" not in plain
+    assert plain["metrics"] == detailed["metrics"]
+    summary = EvaluationSummary.model_validate(
+        {
+            "total_examples": 1,
+            "successful": 1,
+            "failed": 0,
+            "skipped": 0,
+            "per_example_results": [detailed],
+        }
+    )
+    restored = EvaluationSummary.model_validate_json(summary.model_dump_json())
+    example = _build_data_blob(restored)["examples"][0]
+    grounding = example["grounding"]
+    rows = {row["fieldPath"]: row for row in grounding["rules"]}
+    apple, pear = rows["items[0].name"], rows["items[1].name"]
+    assert apple["matchedPredFieldPath"] == "items[1].name"
+    assert (apple["valuePass"], apple["pagePass"], apple["groundedPass"]) == (True, False, False)
+    assert apple["bboxIou"] == 0.0
+    assert pear["pagePass"] and pear["groundedPass"] is None and pear["bboxIou"] is None
+    assert [r["page"] for r in grounding["gt"] if r["selectionKey"] == apple["selectionKey"]] == [2]
+    assert [r["fieldPath"] for r in grounding["pred"] if r["selectionKey"] == apple["selectionKey"]] == [
+        "items[1].name"
+    ]
+    # A container citation has no separate score and must still appear on the PDF.
+    assert any(
+        row["fieldPath"] is None and row["matchedPredFieldPath"] == "items" and row["valuePass"] is None
+        for row in grounding["rules"]
+    )
+    assert any(r["fieldPath"] == "items" and r["page"] == 3 for r in grounding["pred"])
+    assert not any(name.startswith("extract_evidence_") for name in example["metrics"])
+    assert example["metrics"]["extract_unified_page_f1"] == 0.5
+    assert example["metrics"]["extract_unified_grounded_f1"] == 0.0
+
+
+def test_detailed_value_verdict_without_locations_has_no_grounding_claim() -> None:
+    result = ExtractEvaluator(collect_grounding=True).evaluate(_inference_result({"po_number": "PO-1"}), _test_case())
+    assert result.grounding_diagnostics is not None
+    (row,) = result.grounding_diagnostics
+    assert row.value_pass and row.page_pass is None and row.grounded_pass is None
+
+
+def test_literal_and_nested_paths_keep_distinct_grounding_verdicts() -> None:
+    box = [0.1, 0.2, 0.3, 0.1]
+    case = _test_case()
+    case.expected_output = {"a": {"b": "one"}, "a.b": "two"}
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "a": {"type": "object", "properties": {"b": {"type": "string"}}},
+            "a.b": {"type": "string"},
+        },
+    }
+    case.test_rules = [
+        ExtractFieldTestRule.model_validate({"field_path": "a.b", "evidence": [{"page": 1, "bbox": box}]})
+    ]
+    inference = _inference_result({"a": {"b": "one"}, "a.b": "wrong"})
+    inference.output.field_citations = [FieldCitation(field_path="a.b", page=1, bbox=box)]
+    result = ExtractEvaluator(collect_grounding=True).evaluate(inference, case)
+    assert result.grounding_diagnostics is not None
+    assert [(r.value_pass, r.grounded_pass) for r in result.grounding_diagnostics] == [(True, True), (False, False)]
 
 
 def test_compute_metrics_matches_evaluate() -> None:
@@ -283,7 +388,10 @@ def test_late_value_and_grounding_keep_window_boundaries_and_official_alias(
     inference.latency_in_ms = latency_ms
     inference.output.field_citations = [FieldCitation(field_path="po_number", page=1, bbox=bbox)]
     original = inference.model_dump()
-    result = ExtractEvaluator().evaluate(inference, case)
+    result = ExtractEvaluator(collect_grounding=True).evaluate(inference, case)
+    assert result.grounding_diagnostics is not None
+    (row,) = result.grounding_diagnostics
+    assert (row.value_pass, row.page_pass, row.grounded_pass) == (bool(official),) * 3
     metrics = {metric.metric_name: metric for metric in result.metrics}
     for name in ("extract_unified_value_f1", "extract_unified_grounded_f1"):
         assert metrics[name].value == metrics[f"{name}@30m"].value == official

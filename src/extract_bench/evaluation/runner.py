@@ -370,6 +370,7 @@ def _evaluate_single_worker(
     enable_teds: bool = False,
     skip_rules: bool = False,
     verified_only: bool = False,
+    collect_grounding: bool = False,
 ) -> dict[str, Any]:
     """
     Worker function for parallel evaluation using ProcessPoolExecutor.
@@ -429,7 +430,7 @@ def _evaluate_single_worker(
             str,
             ExtractEvaluator | ParseEvaluator | LayoutDetectionEvaluator,
         ] = {
-            "extract": ExtractEvaluator(),
+            "extract": ExtractEvaluator(collect_grounding=collect_grounding),
             "parse": ParseEvaluator(
                 enable_teds=enable_teds,
                 enable_rule_based=not skip_rules,
@@ -579,6 +580,7 @@ class EvaluationRunner:
         skip_rules: bool = False,
         layout_ontology: str = "basic",
         verified_only: bool = False,
+        collect_grounding: bool = False,
     ):
         """
         Initialize the evaluation runner.
@@ -590,6 +592,7 @@ class EvaluationRunner:
         :param skip_rules: Skip rule-based metric computation in parse evaluation
         :param layout_ontology: Default layout ontology when test case does not specify one
         :param verified_only: Discard test rules explicitly marked verified=false
+        :param collect_grounding: Save unified per-field verdicts for the detailed HTML report.
         """
         self.output_dir = Path(output_dir)
         self.test_cases_dir = Path(test_cases_dir) if test_cases_dir else None
@@ -598,6 +601,7 @@ class EvaluationRunner:
         self.skip_rules = skip_rules
         self.layout_ontology = layout_ontology
         self.verified_only = verified_only
+        self.collect_grounding = collect_grounding
 
         # Register default evaluators
         self._evaluators: dict[str, Any] = {}
@@ -616,7 +620,7 @@ class EvaluationRunner:
             "layout_detection",
             LayoutDetectionEvaluator(default_ontology=self.layout_ontology),
         )
-        self.register_evaluator("extract", ExtractEvaluator())
+        self.register_evaluator("extract", ExtractEvaluator(collect_grounding=collect_grounding))
 
     def register_evaluator(self, product_type: str, evaluator: Any) -> None:
         """
@@ -1245,6 +1249,7 @@ class EvaluationRunner:
                         bool,
                         bool,
                         bool,
+                        bool,
                     ]
                 ] = []
                 for inf_result, tc, _eval_obj, mode in parallelizable_evaluations:
@@ -1279,6 +1284,7 @@ class EvaluationRunner:
                             self.enable_teds,
                             self.skip_rules,
                             self.verified_only,
+                            self.collect_grounding,
                         )
                     )
 

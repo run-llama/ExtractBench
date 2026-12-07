@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from extract_bench.analysis.cost_summary import summarize_documents, summarize_splits
+from extract_bench.analysis.metric_aggregates import category_averages
 from extract_bench.analysis.metric_definitions import (
     EXTRACT_DEFAULT_METRIC,
     METRIC_GROUP_SEPARATOR,
@@ -52,18 +53,7 @@ _DEFAULT_METRICS: dict[str, str] = {
 
 def _extract_category_data(name: str, summary: EvaluationSummary) -> dict[str, Any]:
     """Extract display data for a single category from its EvaluationSummary."""
-    metrics = summary.aggregate_metrics
-
-    # Build metric list from avg_* keys only
-    available: dict[str, float] = {}
-    for key in metrics:
-        if not key.startswith("avg_"):
-            continue
-        metric_name = key[len("avg_") :]
-        # Skip _predicted duplicates and _judge duplicates
-        if "_predicted" in metric_name or "_judge" in metric_name:
-            continue
-        available[metric_name] = metrics[key]
+    available = category_averages(summary.aggregate_metrics)
 
     # Headline metrics first, then a divider, then the rest alphabetically.
     metric_list: list[dict[str, Any]] = []
