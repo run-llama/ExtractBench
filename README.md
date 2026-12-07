@@ -246,7 +246,7 @@ uv run extract-bench run <pipeline_name> --test
 
 For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and row identity hints in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
 
-To add [Datalab’s OmniExtractBench diagnostics](docs/extractbench.md#optional-omniextractbench-diagnostics) to cached predictions, run
+Optionally rescore cached predictions with [Datalab’s OmniExtractBench scorer](https://github.com/datalab-to/omni_extract_bench/blob/main/docs/METRIC_SPEC.md). It uses only the canonical `expected_output`, so alternate readings accepted by ExtractBench can score as mismatches.
 
 ```bash
 uv run --extra omniextractbench extract-bench run <pipeline_name> --skip_inference --omniextractbench
