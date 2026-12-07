@@ -769,7 +769,7 @@ def test_datalab_uses_canonical_gold_when_extractbench_accepts_a_rounded_value()
     assert diagnostic.value == 0.5
 
 
-def test_unsupported_datalab_schema_does_not_turn_a_valid_prediction_into_a_worker_failure() -> None:
+def test_unsupported_datalab_schema_identifies_document_even_if_inference_failed(tmp_path: Path) -> None:
     pytest.importorskip("omni_extract_bench")
     case = _test_case()
     case.data_schema = {"type": "object", "properties": {"po_number": {"$ref": "#/$defs/missing"}}}
@@ -777,6 +777,17 @@ def test_unsupported_datalab_schema_does_not_turn_a_valid_prediction_into_a_work
     assert _evaluate_single_worker(*args)["success"]
     with pytest.raises(ValueError, match="group/doc: OmniExtractBench"):
         _evaluate_single_worker(*args, omniextractbench=True)
+
+    runner = EvaluationRunner(output_dir=tmp_path, omniextractbench=True)
+    with pytest.raises(ValueError, match="group/doc: OmniExtractBench"):
+        runner._synthesize_failure_results(
+            failure_entries=[{"example_id": case.test_id, "error": "timeout"}],
+            evaluated_result_keys=set(),
+            test_cases_dict={case.test_id: case},
+            successful_results=[],
+            pipeline_name="fake",
+            product_type="extract",
+        )
 
 
 def test_missing_optional_scorer_fails_before_inference(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -792,3 +803,47 @@ def test_missing_optional_scorer_fails_before_inference(tmp_path: Path, capsys: 
         assert PipelineCLI().run("fake", input_dir=tmp_path, omniextractbench=True) == 1
         infer.assert_not_called()
         assert "llama-extract-bench[omniextractbench]" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("has_other_split", [True, False])
+def test_pipeline_counts_missing_split_without_recorded_errors(tmp_path: Path, has_other_split: bool) -> None:
+    pytest.importorskip("omni_extract_bench")
+    from extract_bench.pipeline.cli import PipelineCLI
+
+    data = tmp_path / "data"
+    output = tmp_path / "out" / "cached"
+    output.mkdir(parents=True)
+    annotation = {
+        "data_schema": {"type": "object", "properties": {"po_number": {"type": "string"}}},
+        "expected_output": {"po_number": "PO-1"},
+    }
+    for group in ("short", "long") if has_other_split else ("short",):
+        (data / group).mkdir(parents=True)
+        (data / group / "doc.pdf").touch()
+        (data / group / "doc.test.json").write_text(json.dumps(annotation), encoding="utf-8")
+    if has_other_split:
+        (output / "_metadata.json").write_text("{}", encoding="utf-8")
+        result = _inference_result(annotation["expected_output"])
+        result.request.example_id = "long/doc"
+        (output / "long").mkdir()
+        (output / "long/doc.result.json").write_text(result.model_dump_json(), encoding="utf-8")
+
+    status = PipelineCLI().run(
+        output.name,
+        input_dir=data,
+        output_dir=output.parent,
+        skip_inference=True,
+        open_report=False,
+        omniextractbench=True,
+    )
+    assert status == 0
+    if has_other_split:
+        # A renamed cache still contains the original pipeline name in each prediction.
+        scored = json.loads((output / "long/_evaluation_report.json").read_text(encoding="utf-8"))
+        assert scored["total_examples"] == 1
+        assert scored["aggregate_diagnostic_metrics"]["avg_datalab_field_matching_f1"] == 1.0
+    report_dir = output / "short" if has_other_split else output
+    report = json.loads((report_dir / "_evaluation_report.json").read_text(encoding="utf-8"))
+    assert report["total_examples"] == 1
+    assert report["aggregate_metrics"]["avg_extract_unified_value_f1"] == 0.0
+    assert report["aggregate_diagnostic_metrics"]["avg_datalab_field_matching_f1"] == 0.0

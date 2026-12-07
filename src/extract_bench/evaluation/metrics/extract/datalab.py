@@ -35,6 +35,8 @@ def field_matching_metrics(
     prediction: Any,
     expected: Mapping[str, Any] | None,
     schema: Mapping[str, Any] | None,
+    *,
+    test_id: str,
 ) -> list[MetricValue]:
     if expected is None or schema is None or len(schema) == 0:
         return []
@@ -44,7 +46,7 @@ def field_matching_metrics(
     try:
         result = score(prediction if isinstance(prediction, dict) else None, expected, schema)
     except Exception as exc:
-        raise DatalabScoringError(f"OmniExtractBench scoring failed: {exc}") from exc
+        raise DatalabScoringError(f"{test_id}: OmniExtractBench scoring failed: {exc}") from exc
     metadata = {
         "scorer_version": scorer_version,
         "matching_exact": result["matching_exact"],

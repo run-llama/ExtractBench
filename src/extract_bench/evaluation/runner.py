@@ -457,8 +457,8 @@ def _evaluate_single_worker(
             result = evaluator.evaluate(inference_result, test_case)
             return result.model_dump()
 
-    except datalab.DatalabScoringError as exc:
-        raise datalab.DatalabScoringError(f"{test_case_dict['test_id']}: {exc}") from exc
+    except datalab.DatalabScoringError:
+        raise
     except Exception as e:
         # Return error result
         return {
@@ -1267,7 +1267,8 @@ class EvaluationRunner:
                     )
 
                 task_pipelines = [
-                    inf_result.pipeline_name for inf_result, _tc, _eval_obj, _mode in parallelizable_evaluations
+                    pipeline_name or inf_result.pipeline_name
+                    for inf_result, _tc, _eval_obj, _mode in parallelizable_evaluations
                 ]
                 task_labels = [tc.test_id for _inf_result, tc, _eval_obj, _mode in parallelizable_evaluations]
 
@@ -1431,7 +1432,7 @@ class EvaluationRunner:
                 }
                 for (failure_pipeline, test_id), (error, metadata) in evaluation_failures.items()
             ]
-            evaluated_result_keys = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+            evaluated_result_keys = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
             synthesized_evaluation_failures = self._synthesize_failure_results(
                 failure_entries=evaluation_failure_entries,
                 evaluated_result_keys=evaluated_result_keys,
@@ -1457,7 +1458,7 @@ class EvaluationRunner:
             failed += len(set(evaluation_failures) - represented_evaluation_failures)
 
             inference_errors = self._load_inference_errors(self.output_dir, pipeline_name=pipeline_name)
-            evaluated_result_keys = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+            evaluated_result_keys = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
             synthesized_inference_failures = self._synthesize_failure_results(
                 failure_entries=inference_errors,
                 evaluated_result_keys=evaluated_result_keys,
@@ -1563,8 +1564,8 @@ class EvaluationRunner:
     ) -> list[Path]:
         """Discover pipeline roots at or immediately below ``output_dir``.
 
-        A direct pipeline output root contains ``_metadata.json`` and wins over
-        child discovery; its children are document groups, not pipelines. When
+        A direct pipeline output root matches the requested name or contains
+        ``_metadata.json`` in an unfiltered run. Its children are document groups. When
         ``output_dir`` is a multi-pipeline parent, a child is considered a
         pipeline directory when it contains either ``_metadata.json`` or at
         least one ``*.result.json`` file. The result is sorted by name and
@@ -1572,7 +1573,7 @@ class EvaluationRunner:
         """
         if not output_dir.is_dir():
             return []
-        if (output_dir / "_metadata.json").exists() and (pipeline_name is None or output_dir.name == pipeline_name):
+        if output_dir.name == pipeline_name or (pipeline_name is None and (output_dir / "_metadata.json").exists()):
             return [output_dir]
         candidates: list[Path] = []
         for child in sorted(output_dir.iterdir()):
@@ -1655,7 +1656,7 @@ class EvaluationRunner:
                 case.data_schema,
                 case.get_extract_field_rules(),
             )
-            missing = datalab.field_matching_metrics(None, expected, schema)
+            missing = datalab.field_matching_metrics(None, expected, schema, test_id=case.test_id)
             for metric in missing:
                 metric.metadata.update(metadata)
             diagnostics.extend(windowed_metrics(missing, latency_ms=0))
@@ -1698,12 +1699,13 @@ class EvaluationRunner:
         for r in successful_results:
             if not r.success:
                 continue
+            pipe = pipeline_name or r.pipeline_name
             for m in r.metrics:
                 if _eligible_for_failure_synthesis(m.metric_name):
-                    per_pipeline_metrics.setdefault(r.pipeline_name, set()).add(m.metric_name)
+                    per_pipeline_metrics.setdefault(pipe, set()).add(m.metric_name)
             for m in r.diagnostic_metrics:
                 if _eligible_for_failure_synthesis(m.metric_name):
-                    per_pipeline_diagnostic_metrics.setdefault(r.pipeline_name, set()).add(m.metric_name)
+                    per_pipeline_diagnostic_metrics.setdefault(pipe, set()).add(m.metric_name)
 
         synthesized: list[EvaluationResult] = []
         penalized_result_keys: set[tuple[str, str]] = set()
@@ -1787,27 +1789,34 @@ class EvaluationRunner:
         are penalized as zeros so pipelines that silently skip a subset of
         documents don't appear better than pipelines that emit (wrong) outputs.
 
-        Only pipelines that have at least one successful result for this
-        product_type are zero-filled; otherwise an unrelated pipeline (wrong
-        product type, never run) would be spuriously injected.
+        Without an explicit pipeline name, only zero-fill pipelines with a
+        successful result for this product type.
         """
         if not test_cases_dict:
             return []
+        # A completely empty run has no result file to identify the product.
+        if (
+            product_type is None
+            and pipeline_name is not None
+            and all(isinstance(case, ExtractTestCase) for case in test_cases_dict.values())
+        ):
+            product_type = ProductType.EXTRACT.value
         pipeline_dirs = self._find_pipeline_dirs(output_dir, pipeline_name)
         if not pipeline_dirs:
             return []
 
-        accounted: set[tuple[str, str]] = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+        # A named run is scoped to one directory, even if cached predictions
+        # still carry the pipeline name from before the directory was renamed.
+        accounted = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
 
         per_pipeline_metrics: dict[str, set[str]] = {}
         per_pipeline_diag_metrics: dict[str, set[str]] = {}
         for r in evaluation_results:
             if not r.success:
                 continue
-            per_pipeline_metrics.setdefault(r.pipeline_name, set()).update(m.metric_name for m in r.metrics)
-            per_pipeline_diag_metrics.setdefault(r.pipeline_name, set()).update(
-                m.metric_name for m in r.diagnostic_metrics
-            )
+            pipe = pipeline_name or r.pipeline_name
+            per_pipeline_metrics.setdefault(pipe, set()).update(m.metric_name for m in r.metrics)
+            per_pipeline_diag_metrics.setdefault(pipe, set()).update(m.metric_name for m in r.diagnostic_metrics)
 
         synthesized: list[EvaluationResult] = []
         failure_metadata = {"missing_prediction": True}

@@ -359,6 +359,7 @@ class ExtractEvaluator(BaseEvaluator):
                         inputs.normalization.extracted_data,
                         inputs.native_expected_output,
                         inputs.data_schema,
+                        test_id=test_case.test_id,
                     )
                 )
 

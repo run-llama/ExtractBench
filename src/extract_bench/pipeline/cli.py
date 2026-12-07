@@ -278,6 +278,7 @@ class PipelineCLI:
         evaluation_cli = EvaluationCLI()
         exit_code = evaluation_cli.run(
             omniextractbench=omniextractbench,
+            pipeline_name=pipeline_output_dir.name,
             output_dir=pipeline_output_dir,
             test_cases_dir=input_path,
             verbose=verbose,
@@ -295,15 +296,12 @@ class PipelineCLI:
         print(f"Step 3/3: Generating Detailed Report{group_label}")
         print("=" * 60 + "\n")
 
-        # Infer pipeline name from output dir
-        inferred_pipeline_name = pipeline_output_dir.name
-
         analysis_cli = AnalysisCLI()
         exit_code = analysis_cli.generate_report(
             evaluation_dir=actual_report_dir,
             test_cases_dir=input_path,
             output_dir=pipeline_output_dir,
-            pipeline_name=inferred_pipeline_name,
+            pipeline_name=pipeline_output_dir.name,
             group=group,
         )
 
@@ -388,6 +386,7 @@ class PipelineCLI:
             evaluation_cli = EvaluationCLI()
             exit_code = evaluation_cli.run(
                 omniextractbench=omniextractbench,
+                pipeline_name=pipeline_name,
                 output_dir=pipeline_output_dir,
                 test_cases_dir=input_path,
                 verbose=verbose,
@@ -562,6 +561,7 @@ class PipelineCLI:
             evaluation_cli = EvaluationCLI()
             exit_code = evaluation_cli.run(
                 omniextractbench=omniextractbench,
+                pipeline_name=pipeline,
                 output_dir=pipeline_output_dir,
                 test_cases_dir=temp_path,
                 verbose=verbose,
