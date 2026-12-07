@@ -10,6 +10,7 @@ from extract_bench.evaluation.metrics.extract.confidence_scoped.scoring import b
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
     pooled_leaderboard_confidence,
+    summarize_confidence_rows,
 )
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import ValueCell, compute_unified_evidence_metrics
 from extract_bench.evaluation.runner import EvaluationRunner
@@ -48,6 +49,13 @@ def _confidence_metrics(
             value_cells=cells,
         )
     }
+
+
+def test_zero_invalid_schema_total_takes_precedence_over_row_flags() -> None:
+    rows = [{"confidence": 0.8, "correct": False, "schema_valid": False}]
+    pooled = summarize_confidence_rows(rows, full_gt_totals={"invalid_schema_fields": 0})
+    assert pooled["confidence_full_gt_invalid_schema_fields"] == 0
+    assert summarize_confidence_rows(rows)["confidence_full_gt_invalid_schema_fields"] == 1
 
 
 def test_confidence_uses_the_array_verdict_and_counts_it_once() -> None:
