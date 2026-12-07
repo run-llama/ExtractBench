@@ -6,10 +6,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from extract_bench.analysis.detailed_report import (
+    _build_data_blob,
     _lookup_keys_for_file,
     _normalize_grounding_rule,
     _select_grounding_rules,
 )
+from extract_bench.schemas.evaluation import EvaluationSummary
 
 
 def test_normalize_grounding_rule_maps_keys_and_bboxes() -> None:
@@ -33,28 +35,42 @@ def test_normalize_grounding_rule_maps_keys_and_bboxes() -> None:
     assert normalized["passed"] is True
 
 
-def test_select_grounding_rules_prefers_priority_metric() -> None:
-    low_priority = SimpleNamespace(
-        metric_name="extract_evidence_page_pass_rate",
-        metadata={
-            "rule_results": [
-                {"field_path": "from_attr", "value_pass": True},
-            ]
+def test_historical_report_uses_saved_iou_rules_even_when_unified_scores_are_present() -> None:
+    summary = EvaluationSummary.model_validate(
+        {
+            "total_examples": 1,
+            "successful": 1,
+            "failed": 0,
+            "skipped": 0,
+            "per_example_results": [
+                {
+                    "test_id": "doc",
+                    "example_id": "doc",
+                    "pipeline_name": "test",
+                    "product_type": "extract",
+                    "success": True,
+                    "metrics": [
+                        {"metric_name": "extract_unified_value_f1", "value": 1.0},
+                        {
+                            "metric_name": "extract_evidence_page_pass_rate",
+                            "value": 1.0,
+                            "metadata": {"rule_results": [{"field_path": "name", "page_pass": True}]},
+                        },
+                        {
+                            "metric_name": "extract_evidence_bbox_IOU_pass_rate",
+                            "value": 0.4,
+                            "metadata": {"rule_results": [{"field_path": "name", "bbox_iou": 0.4}]},
+                        },
+                    ],
+                },
+            ],
         },
     )
-    high_priority = SimpleNamespace(
-        metric_name="extract_evidence_bbox_IOU_pass_rate",
-        metadata={
-            "rule_results": [
-                {"field_path": "from_iou", "value_pass": False, "bbox_iou_pass": False},
-            ]
-        },
-    )
-
-    selected = _select_grounding_rules([low_priority, high_priority])
-
-    assert len(selected) == 1
-    assert selected[0]["fieldPath"] == "from_iou"
+    (example,) = _build_data_blob(summary)["examples"]
+    assert example["metrics"] == {"extract_unified_value_f1": 1.0}
+    (rule,) = example["grounding"]["rules"]
+    assert rule["fieldPath"] == "name"
+    assert rule["bboxIou"] == 0.4
 
 
 def test_select_grounding_rules_falls_back_to_any_field_path_rules() -> None:

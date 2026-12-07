@@ -1,10 +1,7 @@
 """Unified evidence + array-record extract metric.
 
-One metric that subsumes both `array_record_*` (keyless Hungarian row matching,
-order-insensitive, value-aware) and the v0.2 `extract_evidence_*` family
-(OR-acceptable evidence values + page/bbox grounding) -- with NONE of the
-`match_by`-rule dependence that makes the evidence metric cascade on dropped or
-reordered rows.
+Value, page and grounding scores share an array assignment. Each matched
+prediction is compared with the accepted answers and their locations.
 
 Design
 ------

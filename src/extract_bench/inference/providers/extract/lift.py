@@ -7,10 +7,8 @@ guided decoding). This provider posts the source file + schema to the
 ``lift-pdf`` SDK against the vLLM backend (all pages in one request) and returns
 the parsed ``extraction`` dict.
 
-Unlike the Datalab cloud extract provider, lift returns no per-field citation
-block-ids / bounding boxes — it is pure schema-shaped JSON extraction — so
-``field_citations`` is always empty. The bench scores the extracted values
-(``extract_unified_value_f1``); evidence-bbox metrics are N/A for this model.
+Lift returns schema-shaped JSON without per-field citations. On documents
+with annotated boxes, missing citations receive zero grounding credit.
 """
 
 import asyncio

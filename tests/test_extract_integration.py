@@ -8,8 +8,8 @@ import pytest
 
 from extract_bench.evaluation.evaluators.extract import ExtractEvaluator
 from extract_bench.evaluation.evaluators.parse import ParseEvaluator
-from extract_bench.evaluation.runner import EvaluationRunner, _evaluate_single_worker
-from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
+from extract_bench.evaluation.runner import _evaluate_single_worker
+from extract_bench.schemas.evaluation import EvaluationResult
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.parse_output import ParseOutput
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
@@ -171,10 +171,6 @@ def test_extract_evaluator_emits_unified_value_metrics(tmp_path: Path) -> None:
     ):
         assert by_name[metric_name].value == pytest.approx(1.0)
 
-    # Unified F1 canonicalizes dates; the v0.2 date comparator matches
-    # "May 1, 2026" to evidence value "2026-05-01".
-    assert by_name["extract_evidence_value_pass_rate"].value == pytest.approx(1.0)
-
     assert evaluated.job_id == "ext-123"
 
 
@@ -194,27 +190,6 @@ def test_verified_only_filter_removes_unverified_rules_generically(tmp_path: Pat
     assert filtered.test_rules is not None
     assert len(filtered.test_rules) == 1
     assert filtered.test_rules[0].get("text") == "keep me"
-
-
-def test_extract_evaluator_scores_filtered_verified_rules(tmp_path: Path) -> None:
-    case = _two_rule_case(tmp_path, second_rule_verified=False)
-    result = _extract_inference_result(case, cite_both=False)
-
-    default_rules = case.get_extract_field_rules()
-    verified_case = filter_verified_test_rules(case)
-    verified_rules = verified_case.get_extract_field_rules()
-
-    assert len(default_rules) == 2
-    assert len(verified_rules) == 1
-
-    default_metrics = {m.metric_name: m for m in ExtractEvaluator().evaluate(result, case).metrics}
-    verified_metrics = {m.metric_name: m for m in ExtractEvaluator().evaluate(result, verified_case).metrics}
-
-    assert default_metrics["extract_evidence_value_pass_rate"].metadata["total"] == 2
-    assert verified_metrics["extract_evidence_value_pass_rate"].metadata["total"] == 1
-    default_score = default_metrics["extract_evidence_value_pass_rate"].value
-    verified_score = verified_metrics["extract_evidence_value_pass_rate"].value
-    assert verified_score >= default_score
 
 
 def test_parse_evaluator_scores_extract_field_grounding_rules(tmp_path: Path) -> None:
@@ -246,51 +221,6 @@ def test_parse_evaluator_scores_extract_field_grounding_rules(tmp_path: Path) ->
     assert "extract_field_element_pass_rate" in by_name
     assert "extract_field_localization_pass_rate" in by_name
     assert by_name["extract_field_gt_count"].value == 2.0
-
-
-def test_extract_avg_micro_aggregation() -> None:
-    runner = EvaluationRunner(output_dir=Path("/tmp/unused"))
-    results = [
-        EvaluationResult(
-            test_id="a",
-            example_id="a",
-            pipeline_name="p",
-            product_type="extract",
-            success=True,
-            metrics=[
-                MetricValue(
-                    metric_name="extract_evidence_value_pass_rate",
-                    value=0.5,
-                    metadata={"passed": 1, "total": 2, "tp": 1, "fp": 1, "fn": 0},
-                )
-            ],
-        ),
-        EvaluationResult(
-            test_id="b",
-            example_id="b",
-            pipeline_name="p",
-            product_type="extract",
-            success=True,
-            metrics=[
-                MetricValue(
-                    metric_name="extract_evidence_value_pass_rate",
-                    value=1.0,
-                    metadata={"passed": 3, "total": 3, "tp": 3, "fp": 0, "fn": 0},
-                )
-            ],
-        ),
-    ]
-
-    aggregate = runner._aggregate_metrics(results)
-
-    assert aggregate["avg_extract_evidence_value_pass_rate"] == 0.75
-    assert aggregate["micro_extract_evidence_value_pass_rate"] == 0.8
-    assert "macro_extract_evidence_value_pass_rate" not in aggregate
-    assert aggregate["total_extract_evidence_value_pass_rate_passed"] == 4.0
-    assert aggregate["total_extract_evidence_value_pass_rate_evaluated"] == 5.0
-    assert aggregate["total_extract_evidence_value_pass_rate_tp"] == 4.0
-    assert aggregate["total_extract_evidence_value_pass_rate_fp"] == 1.0
-    assert aggregate["total_extract_evidence_value_pass_rate_fn"] == 0.0
 
 
 def test_public_extract_pipelines_registered() -> None:
@@ -337,7 +267,12 @@ def test_public_extract_pipelines_registered() -> None:
     assert extend.config["advancedOptions"]["citationsEnabled"] is True
 
 
-def test_parallel_worker_respects_verified_only_flag(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("verified_only", "recall"), [(False, 0.5), (True, 1.0)])
+def test_verified_only_excludes_uncited_unverified_field_from_grounded_recall(
+    tmp_path: Path,
+    verified_only: bool,
+    recall: float,
+) -> None:
     case = _two_rule_case(tmp_path, second_rule_verified=False)
     result = _extract_inference_result(case, cite_both=False)
 
@@ -347,10 +282,10 @@ def test_parallel_worker_respects_verified_only_flag(tmp_path: Path) -> None:
         "extract",
         False,
         "extract",
-        verified_only=True,
+        verified_only=verified_only,
     )
     evaluated = EvaluationResult.model_validate(worker_result)
     by_name = {metric.metric_name: metric for metric in evaluated.metrics}
 
-    # Only the single verified rule is scored.
-    assert by_name["extract_evidence_value_pass_rate"].metadata["total"] == 1
+    assert by_name["extract_unified_grounded_recall"].value == recall
+    assert by_name["extract_unified_value_f1"].value == 1.0

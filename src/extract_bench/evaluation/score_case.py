@@ -54,21 +54,20 @@ def _sibling_source(test_json: Path) -> Path:
 def score_extract_prediction(case: ExtractTestCase, prediction: Any) -> dict[str, Any]:
     """Value-F1 metrics for one prediction, or an unscorable verdict.
 
-    A case with neither expected output nor field rules has nothing to compare
-    against; that is reported rather than scored as zero, so a caller can tell
-    "the harness could not grade this" from "the extraction was wrong".
+    Field rules can provide alternatives and locations, but the reference
+    document defines the fields and rows to score.
     """
     rules = case.get_extract_field_rules()
     expected = case.expected_output
-    if not expected and not rules:
+    if expected is None or (len(expected) == 0 and len(rules) == 0):
         return {
             "scorer": SCORER_NAME,
             "scorable": False,
-            "reason": "The test case has no expected output or field rules.",
+            "reason": "The test case has no scorable expected_output.",
             "metrics": {},
         }
     metrics = compute_unified_evidence_metrics(
-        expected or {},
+        expected,
         prediction,
         rules,
         data_schema=case.data_schema,

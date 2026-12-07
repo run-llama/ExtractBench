@@ -755,7 +755,11 @@
       (ex.grounding.pred && ex.grounding.pred.length) ||
       (ex.grounding.rules && ex.grounding.rules.length)
     );
-    if (hasGrounding) {
+    if (ex.success && !ex.error && ex.metrics.extract_unified_value_f1 != null &&
+        !ex.grounding.unified && !ex.grounding.rules.length) {
+      html += '<div class="detail-section">Per-field grounding verdicts were not saved. ' +
+        'Rescore the saved predictions with <code>evaluation run --export_html=True</code> to include them.</div>';
+    } else if (hasGrounding) {
       html += buildGroundingSection(ex);
     }
     html += '<div class="detail-section pdf-viewer-section">' +

@@ -34,31 +34,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
                     metadata={"tp": 1, "fp": 1, "fn": 1},
                 ),
                 MetricValue(
-                    metric_name="extract_evidence_value_pass_rate",
-                    value=0.5,
-                    metadata={"passed": 1, "total": 2, "tp": 1, "fp": 1, "fn": 0},
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_IOU_alignment",
-                    value=0.25,
-                    metadata={
-                        "score_sum": 0.5,
-                        "score_count": 2,
-                        "intersection_area": 1.0,
-                        "union_area": 4.0,
-                    },
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_coverage",
-                    value=0.5,
-                    metadata={
-                        "score_sum": 1.0,
-                        "score_count": 2,
-                        "covered_gt_area": 2.0,
-                        "gt_area": 4.0,
-                    },
-                ),
-                MetricValue(
                     metric_name="parse_field_iou",
                     value=0.25,
                     metadata={
@@ -108,31 +83,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
                     metadata={"tp": 3, "fp": 0, "fn": 0},
                 ),
                 MetricValue(
-                    metric_name="extract_evidence_value_pass_rate",
-                    value=1.0,
-                    metadata={"passed": 3, "total": 3, "tp": 3, "fp": 0, "fn": 0},
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_IOU_alignment",
-                    value=1.0,
-                    metadata={
-                        "score_sum": 3.0,
-                        "score_count": 3,
-                        "intersection_area": 9.0,
-                        "union_area": 9.0,
-                    },
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_coverage",
-                    value=1.0,
-                    metadata={
-                        "score_sum": 3.0,
-                        "score_count": 3,
-                        "covered_gt_area": 3.0,
-                        "gt_area": 3.0,
-                    },
-                ),
-                MetricValue(
                     metric_name="parse_field_iou",
                     value=1.0,
                     metadata={
@@ -167,14 +117,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
     assert aggregate["micro_extract_unified_value_precision"] == pytest.approx(0.8)
     assert aggregate["micro_extract_unified_value_recall"] == pytest.approx(0.8)
     assert aggregate["micro_extract_unified_value_f1"] == pytest.approx(0.8)
-    assert aggregate["avg_extract_evidence_value_pass_rate"] == 0.75
-    assert aggregate["micro_extract_evidence_value_pass_rate"] == pytest.approx(0.8)
-    assert aggregate["avg_extract_evidence_bbox_IOU_alignment"] == 0.625
-    assert aggregate["micro_extract_evidence_bbox_IOU_alignment"] == pytest.approx(3.5 / 5.0)
-    assert aggregate["micro_extract_evidence_bbox_IOU_alignment"] != pytest.approx(10.0 / 13.0)
-    assert aggregate["avg_extract_evidence_bbox_coverage"] == 0.75
-    assert aggregate["micro_extract_evidence_bbox_coverage"] == pytest.approx(4.0 / 5.0)
-    assert aggregate["micro_extract_evidence_bbox_coverage"] != pytest.approx(5.0 / 7.0)
     assert aggregate["avg_parse_field_iou"] == 0.625
     assert aggregate["micro_parse_field_iou"] == pytest.approx(3.5 / 5.0)
     assert aggregate["micro_parse_field_iou"] != pytest.approx(100.0 / 200.0)
@@ -183,7 +125,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
     assert aggregate["micro_parse_field_bbox_recall"] != pytest.approx(100.0 / 200.0)
     assert aggregate["avg_parse_field_text_similarity"] == 0.75
     assert aggregate["micro_parse_field_text_similarity"] == pytest.approx(0.875)
-    assert "macro_extract_evidence_value_pass_rate" not in aggregate
 
 
 # ---------------------------------------------------------------------------

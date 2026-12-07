@@ -19,26 +19,10 @@ SCORING_WINDOWS_MS: Mapping[ScoringWindow, int] = {
 }
 CONFIDENCE_SIGNAL_COVERAGE = "confidence_signal_coverage"
 _TRUE_POSITIVES = "tp"
-_CREDIT_COUNTS = frozenset(
-    {"passed", "verified_passed", "score_sum", "v_correct", "g_correct", "p_correct", "correct", "bbox_iou_pass_sum"}
-)
+_CREDIT_COUNTS = frozenset({"passed", "verified_passed", "score_sum", "v_correct", "g_correct", "p_correct", "correct"})
 
 _RULE_RESULTS = "rule_results"
-_RULE_PASS_FLAGS = frozenset(
-    {
-        "passed",
-        "value_pass",
-        "page_pass",
-        "page_qualified",
-        "bbox_qualified",
-        "bbox_covered_pass",
-        "cls_pass",
-        "loc_pass",
-        "attr_pass",
-        "element_pass",
-    }
-)
-_RULE_IOU_SCORES = frozenset({"bbox_iou", "bbox_iou_pass"})
+_RULE_PASS_FLAGS = frozenset({"passed", "cls_pass", "loc_pass", "attr_pass", "element_pass"})
 
 
 def metric_base_name(name: str) -> str:
@@ -75,7 +59,6 @@ def windowed_metrics(metrics: Sequence[MetricValue], latency_ms: int) -> list[Me
                         {
                             **rule,
                             **dict.fromkeys(_RULE_PASS_FLAGS.intersection(rule), False),
-                            **dict.fromkeys(_RULE_IOU_SCORES.intersection(rule), 0.0),
                             "reason": "completion_deadline_exceeded",
                         }
                         for rule in metadata[_RULE_RESULTS]

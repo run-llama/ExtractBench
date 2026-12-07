@@ -291,16 +291,13 @@ def _normalize_nullable_numeric(value: Any) -> Any:
     return value
 
 
-# Budget for the order-invariant assignment's n×m cost matrix, mirroring the
-# v0.2 adapter's ``_ALIGNMENT_PASS2_MAX_PAIRS``. Beyond it (e.g. a 3,000-row
-# shuffled array is 9M pairs and ~3s of Python-level cost building, recursing
-# into nested lists) index pairing applies instead of stalling the evaluator.
+# A shuffled 3,000-row array needs 9M pairs (~3s of Python cost building
+# before nested lists). Use index pairing above this matrix budget.
 _ASSIGNMENT_MAX_PAIRS = 250_000
 
 
 def _identity_cell_key(value: Any) -> str:
-    """Normalized identity-cell key, aligned with the v0.2 evidence
-    alignment's ``stable_value_key`` semantics.
+    """Normalize identity cells for row pairing.
 
     Surface-form drift in an identity cell (trailing punctuation, casing,
     numeric formatting like ``100`` vs ``"100.00"``) must not unpair the
