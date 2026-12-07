@@ -594,6 +594,19 @@ def _flatten_pairing_rows(
     return [{path: _read_segments(row, segments=path, item_sch=item_sch) for path in paths} for row in rows]
 
 
+def _distinct_arrays(arrays: list[list[Any]]) -> tuple[list[list[Any]], np.ndarray]:
+    """Return one representative per typed JSON array and the mapping back to parent rows."""
+    try:
+        ids = intern_cell_values(arrays, ())
+    except RecursionError:
+        # Interning traverses even undeclared fields, which can be deeper than the scored schema.
+        ids = None
+    if ids is None:
+        return arrays, np.arange(len(arrays))
+    _, first, positions = np.unique(ids[0], return_index=True, return_inverse=True)
+    return [arrays[i] for i in first], positions
+
+
 def _fuzzy_for_paths(
     paths: Sequence[PairingPath],
     *,
@@ -934,20 +947,20 @@ class Scorer:
             ).astype(np.int32, copy=False)
         else:
             cost = np.zeros((na, ne), dtype=np.int32)
-        if array_fields:
-            extra = np.zeros((na, ne), dtype=np.int32)
-            for j, arow in enumerate(act_rows):
-                for i, erow in enumerate(exp_rows):
-                    extra[j, i] = sum(
-                        self._object_array_pair_cost(
-                            _read_segments(erow, segments=path, item_sch=item_sch),
-                            _read_segments(arow, segments=path, item_sch=item_sch),
-                            schema=array_schema,
-                            gt_path=f"{gt_field}[{i}].{_gt_rel_path(path)}",
-                        )
-                        for path, array_schema in array_fields
-                    )
-            cost = cost + extra
+        # Gold rows can have different alternate answers and normalizers at the
+        # same child path. Reuse costs only across identical predicted arrays,
+        # keeping every parent row in its original position for assignment.
+        for path, array_schema in array_fields:
+            predicted = [as_rows(_read_segments(row, segments=path, item_sch=item_sch)) for row in act_rows]
+            distinct, positions = _distinct_arrays(predicted)
+            for i, row in enumerate(exp_rows):
+                expected = _read_segments(row, segments=path, item_sch=item_sch)
+                gt_path = f"{gt_field}[{i}].{_gt_rel_path(path)}"
+                costs = [
+                    self._object_array_pair_cost(expected, actual, schema=array_schema, gt_path=gt_path)
+                    for actual in distinct
+                ]
+                cost[:, i] += np.asarray(costs, dtype=np.int32)[positions]
         return cost
 
     def _value_match(self, gt_path: str, canonical: Any, actual: Any, field: str) -> bool:
