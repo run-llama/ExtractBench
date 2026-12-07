@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -1462,6 +1463,19 @@ def test_repeated_child_arrays_keep_parent_positions_and_typed_values() -> None:
     metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
     # Swapping A and B matches all six children and C's ID. Pairing on IDs alone matches only five fields.
     assert _val(metrics, "extract_unified_value_f1") == 7 / 9
+
+
+def test_unmatched_child_penalty_counts_populated_leaves() -> None:
+    schema = deepcopy(_NESTED_PEEL_SCHEMA)
+    fields = schema["properties"]["rows"]["items"]["properties"]["kids"]["items"]["properties"]
+    fields.update({"a": {"type": "string"}, "b": {"type": "string"}})
+    short = [{"v": "x"}]
+    long = [{"v": "x"}, {"v": "y", "a": "z", "b": "w"}]
+    gold = {"rows": [{"id": "A", "kids": short}, {"id": "B", "kids": long}]}
+    pred = {"rows": [{"id": "A", "kids": long}, {"id": "B", "kids": short}]}
+    metrics = compute_unified_evidence_metrics(gold, pred, [], [], schema)
+    # Pairing by ID matches four fields. Swapping the parents matches all five child values.
+    assert _val(metrics, "extract_unified_value_f1") == 5 / 7
 
 
 def test_object_array_full_assignment_scores_perfect_match() -> None:

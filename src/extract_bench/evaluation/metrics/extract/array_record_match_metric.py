@@ -417,34 +417,51 @@ def mismatch_cost_matrix[K: CellKey](
     if na == 0 or ne == 0:
         return cost
     for field in subfields:
-        field_schema = (field_schemas or {}).get(field)
-        threshold = fuzzy_field_thresholds.get(field)
-        interned = None
-        if threshold is None:
-            interned = _intern_field(actual_list, expected_list, field, field_schema)
-        if interned is not None:
-            act_ids, exp_ids = interned
-            cost += act_ids[:, None] != exp_ids[None, :]
-            continue
-        if threshold is not None:
-            _add_fuzzy_column_mismatches(cost, actual_list, expected_list, field, threshold=threshold)
-            continue
-        # Unhashable cell in an exact column: original per-pair compare, this column only.
-        for i, actual_row in enumerate(actual_list):
-            actual_dict = actual_row if isinstance(actual_row, dict) else {}
-            actual_value = actual_dict.get(field)
-            cost_row = cost[i]
-            for j, expected_row in enumerate(expected_list):
-                expected_dict = expected_row if isinstance(expected_row, dict) else {}
-                if not cell_match(
-                    expected_dict.get(field),
-                    actual_value,
-                    field,
-                    fuzzy_field_thresholds=fuzzy_field_thresholds,
-                    field_schema=field_schema,
-                ):
-                    cost_row[j] += 1
+        add_column_mismatches(
+            cost,
+            actual_list,
+            expected_list,
+            field,
+            fuzzy_field_thresholds=fuzzy_field_thresholds,
+            field_schema=(field_schemas or {}).get(field),
+        )
     return cost
+
+
+def add_column_mismatches[K: CellKey](
+    cost: np.ndarray,
+    actual_list: Sequence[Any],
+    expected_list: Sequence[Any],
+    field: K,
+    *,
+    fuzzy_field_thresholds: Mapping[K, float],
+    field_schema: Any = None,
+) -> None:
+    """Accumulate one field into the shared actual-by-expected cost matrix."""
+    threshold = fuzzy_field_thresholds.get(field)
+    if threshold is not None:
+        _add_fuzzy_column_mismatches(cost, actual_list, expected_list, field, threshold=threshold)
+        return
+    interned = _intern_field(actual_list, expected_list, field, field_schema)
+    if interned is not None:
+        act_ids, exp_ids = interned
+        cost += act_ids[:, None] != exp_ids[None, :]
+        return
+    # Unhashable cell in an exact column: original per-pair compare, this column only.
+    for i, actual_row in enumerate(actual_list):
+        actual_dict = actual_row if isinstance(actual_row, dict) else {}
+        actual_value = actual_dict.get(field)
+        cost_row = cost[i]
+        for j, expected_row in enumerate(expected_list):
+            expected_dict = expected_row if isinstance(expected_row, dict) else {}
+            if not cell_match(
+                expected_dict.get(field),
+                actual_value,
+                field,
+                fuzzy_field_thresholds=fuzzy_field_thresholds,
+                field_schema=field_schema,
+            ):
+                cost_row[j] += 1
 
 
 def _assign_rows(
