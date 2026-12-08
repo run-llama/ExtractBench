@@ -190,3 +190,72 @@ def test_reused_parse_bill_is_counted_once_across_extract_jobs(id_in_response: b
             provider._poll_job(client, job, {}, parse_job_id=None if id_in_response else "parse-shared")
     assert accounting.known_cost_usd == pytest.approx(0.04)
     assert len(accounting.components) == 3
+
+
+@pytest.mark.parametrize(
+    ("effort_config", "billed_pages", "expected_cost"),
+    [
+        pytest.param({}, 6, 0.4, id="fixed-rate"),
+        pytest.param({"effort": "max"}, 6, None, id="max-effort"),
+        pytest.param({}, None, None, id="unreported-billed-pages"),
+    ],
+)
+def test_fixed_rate_extract_cost_reaches_runner_when_only_parse_credits_are_reported(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    effort_config: dict[str, str],
+    billed_pages: int | None,
+    expected_cost: float | None,
+) -> None:
+    from extract_bench.evaluation.stats import build_operational_stats
+    from extract_bench.inference.cost_contract import COST_COMPLETE, COST_IS_ESTIMATE, COST_USD
+    from extract_bench.inference.runner import InferenceRunner
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/beta/files":
+            return httpx.Response(200, json={"id": "file-1"})
+        if request.method == "POST" and request.url.path == "/api/v2/extract":
+            return httpx.Response(200, json={"id": "job-1"})
+        assert request.url.path == "/api/v2/extract/job-1"
+        return httpx.Response(
+            200,
+            json={
+                "status": "COMPLETED",
+                "extract_result": {"amount": 12},
+                "metadata": {"usage": {"num_pages_extracted": 2, "num_pages_billed": billed_pages}},
+                "usage": {"extract_credits": None, "parse_credits": 20},
+                "extract_metadata": {"parse_job_id": "parse-1"},
+            },
+        )
+
+    real_client = httpx.Client
+    monkeypatch.setattr(
+        module.httpx, "Client", lambda **kwargs: real_client(**kwargs, transport=httpx.MockTransport(handler))
+    )
+    source = tmp_path / "document.txt"
+    source.write_text("A synthetic invoice", encoding="utf-8")
+    request = InferenceRequest(
+        example_id="one",
+        source_file_path=str(source),
+        product_type=ProductType.EXTRACT,
+        schema_override={"type": "object", "properties": {"amount": {"type": "number"}}},
+    )
+    config = {"tier": "agentic_plus", **effort_config}
+    pipeline = PipelineSpec(
+        pipeline_name="fixture", provider_name="llamaextract_v2", product_type=ProductType.EXTRACT, config=config
+    )
+    provider = module.LlamaExtractV2Provider("llamaextract_v2", {"api_key": "offline"})
+    runner = InferenceRunner(provider=provider, pipeline=pipeline, output_dir=tmp_path / "output", use_rich=False)
+    try:
+        raw = runner._run_provider_inference(request)
+        stats = {stat.name: stat.value for stat in build_operational_stats(provider.normalize(raw))}
+    finally:
+        runner.shutdown()
+
+    assert stats[COST_COMPLETE] == float(expected_cost is not None)
+    if expected_cost is None:
+        assert COST_USD not in stats
+        assert COST_IS_ESTIMATE not in stats
+    else:
+        assert stats[COST_USD] == pytest.approx(expected_cost)
+        assert stats[COST_IS_ESTIMATE] == 1

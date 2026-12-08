@@ -12,8 +12,8 @@ apart rather than summed into one all-in rate:
   large schema pushes above the document's real page count because the schema is
   extracted in several passes.
 
-Pricing is applied at normalize time, so re-normalizing a stored result
-re-prices it without re-running inference.
+Normalization applies pricing again so stored results can be re-priced
+without re-running inference.
 """
 
 from __future__ import annotations
@@ -22,7 +22,14 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, PARSE_JOB_ID, RAW_COST_COMPLETE
+from extract_bench.inference.cost_contract import (
+    COST_IS_ESTIMATE,
+    COST_PER_PAGE_USD,
+    COST_USD,
+    PARSE_JOB_ID,
+    RAW_COST_COMPLETE,
+    USAGE,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +269,23 @@ def billed_page_count_for(
     return multiplier * page_count, "schema_estimate", fields
 
 
+def estimate_missing_extract_credits(raw_output: dict[str, Any], configuration: dict[str, Any]) -> float | None:
+    """Recover the fixed-rate Extract leg when the API has reported the Parse leg."""
+    usage = raw_output.get(USAGE)
+    if (
+        raw_output.get("status") != "COMPLETED"
+        or raw_output.get(PARSE_JOB_ID) is None
+        or configuration.get("effort") == "max"
+        or not isinstance(usage, dict)
+        or usage.get("extract_credits") is not None
+        or not isinstance(usage.get("parse_credits"), (int, float))
+    ):
+        return None
+    pricing = pricing_for_configuration(configuration)
+    billed_pages = reported_billed_page_count(raw_output)
+    return pricing[0] * billed_pages if pricing is not None and billed_pages is not None else None
+
+
 def apply_pricing_fields(
     raw_output: dict[str, Any],
     configuration: dict[str, Any],
@@ -301,6 +325,7 @@ def apply_pricing_fields(
         "cost_per_page_usd",
         COST_USD,
         COST_SOURCE,
+        COST_IS_ESTIMATE,
         RAW_COST_COMPLETE,
         "num_pages_billed",
         "num_pages_billed_source",
@@ -323,7 +348,15 @@ def apply_pricing_fields(
         raw_output["extract_credits_per_page"] = extract_credits_per_page
         raw_output["parse_credits_per_page"] = parse_credits_per_page
 
-    if has_reported_credits:
+    estimated_extract = estimate_missing_extract_credits(raw_output, configuration)
+    if estimated_extract is not None:
+        credits_used = estimated_extract + sum(known_credits)
+        raw_output["extract_credits"] = estimated_extract
+        raw_output["parse_credits"] = reported_parse
+        raw_output[COST_SOURCE] = "page_estimate"
+        raw_output[COST_IS_ESTIMATE] = True
+        raw_output[RAW_COST_COMPLETE] = True
+    elif has_reported_credits:
         credits_used = sum(known_credits)
         complete = len(known_credits) == 2
         raw_output[COST_SOURCE] = "reported_credits" if complete else "partial_reported_credits"
