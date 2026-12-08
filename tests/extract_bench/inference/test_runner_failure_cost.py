@@ -256,7 +256,7 @@ def test_cancelled_worker_preserves_stage_charge_before_it_returns(tmp_path: Pat
 def test_report_does_not_publish_billed_subset_as_complete_run_cost(tmp_path: Path) -> None:
     from extract_bench.schemas.evaluation import EvaluationResult
 
-    evaluator = EvaluationRunner.__new__(EvaluationRunner)
+    evaluator = EvaluationRunner(output_dir=tmp_path)
     results = [
         EvaluationResult(
             test_id=str(index),
@@ -454,7 +454,7 @@ def test_malformed_cost_sidecar_preserves_prediction_and_failure_rows(tmp_path: 
     try:
         runner._process_document(source, "doc", ProductType.EXTRACT)
         (runner.output_dir / "doc.cost.json").write_text(content, encoding="utf-8")
-        evaluator = EvaluationRunner.__new__(EvaluationRunner)
+        evaluator = EvaluationRunner(output_dir=runner.output_dir)
         with pytest.warns(UserWarning, match="Unable to read cost accounting"):
             result = evaluator._load_inference_result(runner.output_dir / "doc.result.json")
         assert result is not None

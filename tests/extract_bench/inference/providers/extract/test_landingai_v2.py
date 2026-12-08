@@ -2,13 +2,14 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import pytest
 
 pytest.importorskip("landingai_ade")
 
 from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, RAW_COST_COMPLETE
+from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
     ProviderPermanentError,
@@ -89,18 +90,11 @@ def _job(status: str, job_id: str, result: dict | None = None, error: dict | Non
     )
 
 
-def _provider(config: dict | None = None) -> LandingAIADEV2ExtractProvider:
-    provider = LandingAIADEV2ExtractProvider.__new__(LandingAIADEV2ExtractProvider)
-    config = config or {}
-    provider._base_config = config
-    provider._model = config.get("model", "extract-20261111")
-    provider._parse_model = config.get("parse_model", "dpt-3-pro-20261111")
-    provider._grounding = config.get("grounding", True)
-    provider._service_tier = config.get("service_tier", "standard")
-    provider._parse_options = None
-    provider._poll_interval_s = 0.0
-    provider._client = Mock()
-    return provider
+def _provider() -> LandingAIADEV2ExtractProvider:
+    pipeline = get_pipeline("landingai_ade_v2_extract")
+    config = {**pipeline.config, "api_key": "test-key", "poll_interval_s": 0}
+    with patch("extract_bench.inference.providers.extract.landingai_v2.LandingAIADE"):
+        return LandingAIADEV2ExtractProvider(pipeline.provider_name, config)
 
 
 def _wire_success(provider: LandingAIADEV2ExtractProvider) -> None:

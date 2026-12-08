@@ -24,7 +24,7 @@ def _result_with_diagnostics(diagnostic_metrics: list[MetricValue]) -> Evaluatio
 
 
 def test_diagnostic_metrics_are_aggregated_separately(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
 
     aggregate_metrics = runner._aggregate_metrics(
         [
@@ -46,7 +46,7 @@ def test_diagnostic_metrics_are_aggregated_separately(tmp_path) -> None:
 
 
 def test_precision_recall_f1_are_micro_aggregated_from_counts(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
     summary = runner._aggregate_metrics(
         [
             _result(
@@ -102,7 +102,7 @@ def test_precision_recall_f1_are_micro_aggregated_from_counts(tmp_path) -> None:
 
 
 def test_extract_field_pass_rates_report_document_weighted_and_micro_metrics(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
     summary = runner._aggregate_metrics(
         [
             _result(
@@ -160,7 +160,7 @@ def test_extract_field_pass_rates_report_document_weighted_and_micro_metrics(tmp
 
 
 def test_array_record_metrics_report_macro_and_micro_aggregates(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
     summary = runner._aggregate_metrics(
         [
             _result(

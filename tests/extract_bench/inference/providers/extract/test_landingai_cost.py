@@ -2,7 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import patch
 
 import pytest
 
@@ -25,12 +25,18 @@ from extract_bench.inference.providers.base import ProviderTransientError
 from extract_bench.inference.providers.extract.landingai import LandingAIExtractProvider
 
 
+@pytest.fixture
+def provider(monkeypatch: pytest.MonkeyPatch) -> LandingAIExtractProvider:
+    monkeypatch.setenv("VISION_AGENT_API_KEY", "test-key")
+    with patch("extract_bench.inference.providers.extract.landingai.LandingAIADE"):
+        return LandingAIExtractProvider("landingai_extract", {"api_key": "test-key"})
+
+
 @pytest.mark.parametrize("extract_credits", [None, 0, 5, "failure"])
-def test_parse_cost_survives_missing_or_failed_extraction(extract_credits: float | str | None) -> None:
-    provider = LandingAIExtractProvider.__new__(LandingAIExtractProvider)
-    provider._base_config = {}
-    provider._model = None
-    provider._client = Mock()
+def test_parse_cost_survives_missing_or_failed_extraction(
+    provider: LandingAIExtractProvider,
+    extract_credits: float | str | None,
+) -> None:
     provider._client.parse.return_value = SimpleNamespace(
         markdown="text",
         metadata=ParseMetadata.model_construct(credit_usage=12, page_count=2, job_id="parse-1"),
@@ -57,11 +63,7 @@ def test_parse_cost_survives_missing_or_failed_extraction(extract_credits: float
     assert len(charges) == (2 if extract_credits in (0, 5) else 1)
 
 
-def test_multiple_invocations_do_not_replace_each_others_charges() -> None:
-    provider = LandingAIExtractProvider.__new__(LandingAIExtractProvider)
-    provider._base_config = {}
-    provider._model = None
-    provider._client = Mock()
+def test_multiple_invocations_do_not_replace_each_others_charges(provider: LandingAIExtractProvider) -> None:
     provider._client.parse.side_effect = [
         SimpleNamespace(
             markdown="text",
