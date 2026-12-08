@@ -19,17 +19,22 @@ from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import
 _COMMA_WS_RE = re.compile(r"\s*,\s*")
 _LONG_DIGIT_RUN_RE = re.compile(r"\d{10,}")
 
+# A replacement supplies explicit year-month-day order to the parser.
 _DATE_PATTERNS = tuple(
-    re.compile(pattern)
-    for pattern in (
-        r"\d{4}-\d{1,2}-\d{1,2}",  # YYYY-MM-DD
-        r"\d{1,2}/\d{1,2}/\d{4}",  # MM/DD/YYYY
-        r"\d{1,2}/\d{1,2}/\d{2}\b",  # MM/DD/YY (v5 GT canonical format)
-        r"\d{1,2}-\d{1,2}-\d{4}",  # MM-DD-YYYY
-        r"\d{1,2}-\d{1,2}-\d{2}\b",  # MM-DD-YY
-        r"[A-Za-z]+ \d{1,2},? \d{4}",  # Month DD, YYYY
-        r"[A-Za-z]+\.? [A-Za-z]+\.? \d{1,2},? \d{4}",  # Weekday Month DD YYYY
-        r"\d{1,2} [A-Za-z]+ \d{4}",  # DD Month YYYY
+    (re.compile(pattern), replacement)
+    for pattern, replacement in (
+        (r"\d{4}-\d{1,2}-\d{1,2}", None),  # 2024-03-04 or 2024-3-4
+        (r"\d{1,2}/\d{1,2}/\d{4}", None),  # 03/04/2024 or 3/4/2024
+        (r"\d{1,2}/\d{1,2}/\d{2}\b", None),  # 03/04/24 or 3/4/24
+        (
+            r"\A\s*(?P<day>[0-9]{1,2})\.(?P<month>[0-9]{1,2})\.(?P<year>[0-9]{4})\s*\Z",
+            r"\g<year>-\g<month>-\g<day>",
+        ),  # 04.03.2024 or 4.3.2024
+        (r"\d{1,2}-\d{1,2}-\d{4}", None),  # 03-04-2024 or 3-4-2024
+        (r"\d{1,2}-\d{1,2}-\d{2}\b", None),  # 03-04-24 or 3-4-24
+        (r"[A-Za-z]+ \d{1,2},? \d{4}", None),  # March 4, 2024 or Mar 04 2024
+        (r"[A-Za-z]+\.? [A-Za-z]+\.? \d{1,2},? \d{4}", None),  # Monday March 4 2024 or Mon. Mar. 04, 2024
+        (r"\d{1,2} [A-Za-z]+ \d{4}", None),  # 4 March 2024 or 04 Mar 2024
     )
 )
 
@@ -53,16 +58,16 @@ def _normalize_date_text(date_str: str) -> str:
     if _LONG_DIGIT_RUN_RE.search(date_str):
         return date_str
 
-    # Spacing around the comma carries no meaning: "March 28,1956" and
-    # "March 27 ,1956" name the same date as "March 27, 1956". Normalize the
-    # comma to ", " on a probe copy so these variants clear the pattern gate
-    # and parse; the original is still what we return unchanged when it is not
-    # a date. Comma-gated and comma-only on purpose: this function runs on
-    # every string leaf of every dataset, and a wider rewrite (e.g. collapsing
-    # doubled spaces) would silently widen what counts as a date everywhere.
+    # Normalize comma spacing on the probe so unparseable values keep the original text.
     probe = _COMMA_WS_RE.sub(", ", date_str) if "," in date_str else date_str
-
-    if not any(pattern.search(probe) for pattern in _DATE_PATTERNS):
+    for pattern, replacement in _DATE_PATTERNS:
+        match = pattern.search(probe)
+        if match is None:
+            continue
+        if replacement is not None:
+            probe = match.expand(replacement)
+        break
+    else:
         return date_str
 
     try:
@@ -88,10 +93,7 @@ def normalize_date_string(date_str: Any) -> Any:
     return _normalize_date_text(date_str)
 
 
-# Back-compat alias for the NPI field on rendering_provider. The schema
-# rename `rendering_provider_identification_number` -> `provider_npi`
-# landed after v5 GT was finalised, so v5 ground truth still uses the
-# old key. Normalise both sides to the new key before comparison.
+# Normalize the legacy rendering-provider NPI key on both sides before comparison.
 _RENDERING_PROVIDER_KEY = "rendering_provider"
 _NPI_OLD_KEY = "rendering_provider_identification_number"
 _NPI_NEW_KEY = "provider_npi"
@@ -111,11 +113,8 @@ def _normalize_rendering_provider(rp: Any) -> Any:
 # as flat `provider_id` / `provider_name` / `provider_address` at the entry
 # level instead of nested under `payee`.
 #
-# Separately, `check_number` was lifted out of the nested `check` object to
-# the top level of `PaymentDetails` (LlamaCloud extract API does not yet
-# support setting nested identity keys). v5 GTs still carry the nested
-# shape, so we lift `check.check_number` to entry["check_number"] on both
-# sides before comparison.
+# Check numbers serve as identity keys at the PaymentDetails level.
+# Lift legacy nested check numbers before comparison.
 _PAYMENT_DETAILS_KEY = "payment_details"
 _FLAT_CHECK_FIELDS = ("check_amount", "check_date", "payment_method")
 

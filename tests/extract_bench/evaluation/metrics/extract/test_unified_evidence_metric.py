@@ -119,6 +119,28 @@ def test_reserved_provenance_key_is_not_scored() -> None:
     assert _val(uni, "extract_unified_value_f1") == 1.0
 
 
+@pytest.mark.parametrize(
+    ("gold", "prediction", "value_f1"),
+    [
+        ("2024-05-04", "04.05.2024", 1.0),
+        ("4.5.2024", "2024-05-04", 1.0),
+        ("2024-04-05", "04.05.2024", 0.0),
+        ("2024-02-13", "02.13.2024", 0.0),
+        ("2024-05-04", "04.05.2024.1", 0.0),
+    ],
+)
+def test_german_dotted_dates_match_value_f1_in_day_month_order(gold: str, prediction: str, value_f1: float) -> None:
+    metrics = compute_unified_evidence_metrics(
+        {"as_of": gold},
+        {"as_of": prediction},
+        [_rule("as_of", gold)],
+        [],
+        _schema(),
+    )
+
+    assert _val(metrics, "extract_unified_value_f1") == value_f1
+
+
 # ------------------------------------------------------------ OR-acceptance
 def test_or_acceptable_alternate_value_passes() -> None:
     expected = {"as_of": None, "holdings": [{"security": "Acme Inc.", "coupon": 5.0, "note": None}]}
