@@ -8,7 +8,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
-- Value, page, and grounding metrics treat straight and curly single and double quotes as equivalent. Rescore saved predictions with the same scorer version when comparing results across this change.
+- Value, page, and grounding metrics treat straight and curly single and double quotes as equivalent.
 
 - Extract quality metrics now report `@30m` and `@3h` windows; unsuffixed metrics alias `@30m`. Completed predictions after each deadline receive zero credit for that window. Confidence is pooled separately over the predictions returned within each window. Saved predictions are preserved. Cost and latency statistics include all recorded Extract attempts, independently of quality windows and success. Rescore saved outputs before comparing with older reports.
 
