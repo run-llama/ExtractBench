@@ -4,7 +4,6 @@ Ports json_subset_match_score from extract-tests with date normalization support
 """
 
 import re
-from datetime import date
 from functools import lru_cache
 from typing import Any
 
@@ -19,7 +18,7 @@ from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import
 
 _COMMA_WS_RE = re.compile(r"\s*,\s*")
 _LONG_DIGIT_RUN_RE = re.compile(r"\d{10,}")
-_GERMAN_DOTTED_DATE_RE = re.compile(r"\s*([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})\s*")
+_GERMAN_DOTTED_DATE_RE = re.compile(r"\A\s*(?P<day>[0-9]{1,2})\.(?P<month>[0-9]{1,2})\.(?P<year>[0-9]{4})\s*\Z")
 
 _DATE_PATTERNS = tuple(
     re.compile(pattern)
@@ -55,29 +54,20 @@ def _normalize_date_text(date_str: str) -> str:
     if _LONG_DIGIT_RUN_RE.search(date_str):
         return date_str
 
-    # Spacing around the comma carries no meaning: "March 28,1956" and
-    # "March 27 ,1956" name the same date as "March 27, 1956". Normalize the
-    # comma to ", " on a probe copy so these variants clear the pattern gate
-    # and parse; the original is still what we return unchanged when it is not
-    # a date. Comma-gated and comma-only on purpose: this function runs on
-    # every string leaf of every dataset, and a wider rewrite (e.g. collapsing
-    # doubled spaces) would silently widen what counts as a date everywhere.
+    # Prepare a probe with normalized comma spacing and explicit year-month-day
+    # order for German dotted dates. Unparseable values retain the original text.
     probe = _COMMA_WS_RE.sub(", ", date_str) if "," in date_str else date_str
+    if "." in probe:
+        probe = _GERMAN_DOTTED_DATE_RE.sub(r"\g<year>-\g<month>-\g<day>", probe)
 
-    dotted = _GERMAN_DOTTED_DATE_RE.fullmatch(probe) if "." in probe else None
-    if dotted is None and not any(pattern.search(probe) for pattern in _DATE_PATTERNS):
+    if not any(pattern.search(probe) for pattern in _DATE_PATTERNS):
         return date_str
 
     try:
-        if dotted is None:
-            parsed = date_parser.parse(probe, fuzzy=False).date()
-        else:
-            # Construct the date directly to enforce day-month order even for invalid months.
-            day, month, year = map(int, dotted.groups())
-            parsed = date(year, month, day)
+        parsed = date_parser.parse(probe, fuzzy=False)
         if parsed.year < 1900 or parsed.year > 2100:
             return date_str
-        return parsed.isoformat()
+        return str(parsed.strftime("%Y-%m-%d"))
     except (ValueError, TypeError, date_parser.ParserError, OverflowError):
         return date_str
 
