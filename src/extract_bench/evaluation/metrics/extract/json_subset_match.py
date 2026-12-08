@@ -25,7 +25,7 @@ _DATE_PATTERNS = tuple(
     for pattern, replacement in (
         (r"\d{4}-\d{1,2}-\d{1,2}", None),  # YYYY-MM-DD
         (r"\d{1,2}/\d{1,2}/\d{4}", None),  # MM/DD/YYYY
-        (r"\d{1,2}/\d{1,2}/\d{2}\b", None),  # MM/DD/YY (v5 GT canonical format)
+        (r"\d{1,2}/\d{1,2}/\d{2}\b", None),  # MM/DD/YY
         (
             r"\A\s*(?P<day>[0-9]{1,2})\.(?P<month>[0-9]{1,2})\.(?P<year>[0-9]{4})\s*\Z",
             r"\g<year>-\g<month>-\g<day>",
@@ -93,10 +93,7 @@ def normalize_date_string(date_str: Any) -> Any:
     return _normalize_date_text(date_str)
 
 
-# Back-compat alias for the NPI field on rendering_provider. The schema
-# rename `rendering_provider_identification_number` -> `provider_npi`
-# landed after v5 GT was finalised, so v5 ground truth still uses the
-# old key. Normalise both sides to the new key before comparison.
+# Normalize the legacy rendering-provider NPI key on both sides before comparison.
 _RENDERING_PROVIDER_KEY = "rendering_provider"
 _NPI_OLD_KEY = "rendering_provider_identification_number"
 _NPI_NEW_KEY = "provider_npi"
@@ -116,11 +113,8 @@ def _normalize_rendering_provider(rp: Any) -> Any:
 # as flat `provider_id` / `provider_name` / `provider_address` at the entry
 # level instead of nested under `payee`.
 #
-# Separately, `check_number` was lifted out of the nested `check` object to
-# the top level of `PaymentDetails` (LlamaCloud extract API does not yet
-# support setting nested identity keys). v5 GTs still carry the nested
-# shape, so we lift `check.check_number` to entry["check_number"] on both
-# sides before comparison.
+# Check numbers serve as identity keys at the PaymentDetails level.
+# Lift legacy nested check numbers before comparison.
 _PAYMENT_DETAILS_KEY = "payment_details"
 _FLAT_CHECK_FIELDS = ("check_amount", "check_date", "payment_method")
 
