@@ -62,9 +62,9 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 | 7 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
 | 8 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
 | 9 | LlamaExtract Agentic | LlamaExtract | 95.65 | 96.06 | 94.79 | 94.73 | 0.01635 | 3.12¢ |
-| 10 | Codex (GPT-6.1 Sol) | Coding Agents | 95.31 | 97.01 | 92.96 | 85.46 | — | 7.13¢ |
+| 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | — | 2.50¢ |
 
-Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -89,7 +89,7 @@ Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 63 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
