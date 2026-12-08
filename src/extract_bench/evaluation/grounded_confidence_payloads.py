@@ -487,10 +487,12 @@ def build_doc_payload(
         expected_output=inputs.expected_output,
         field_rules=inputs.field_rules,
         field_citations=inputs.field_citations,
-        data_schema=test_case.data_schema,
+        data_schema=inputs.data_schema,
         value_cells=value_cells,
     )
-    citations_by_path = field_citation_lookup(field_citations, value_path_prefix(inputs.extracted_data))
+    citations_by_path = field_citation_lookup(
+        inputs.field_citations, value_path_prefix(inputs.extracted_data, data_schema=inputs.data_schema)
+    )
     serialized_rows: list[SerializedConfidenceRow] = [
         serialize_confidence_row(record["id"], index, row, citations_by_path) for index, row in enumerate(rows)
     ]
@@ -499,7 +501,12 @@ def build_doc_payload(
         thresholds=DEFAULT_CONFIDENCE_THRESHOLDS,
         value_cells=value_cells,
     )
-    signal_coverage = confidence_signal_coverage_summary(inputs.extracted_data, inputs.field_citations, value_cells)
+    signal_coverage = confidence_signal_coverage_summary(
+        inputs.extracted_data,
+        inputs.field_citations,
+        value_cells,
+        data_schema=inputs.data_schema,
+    )
     signal_coverage_metrics = {
         key: signal_coverage[key]
         for key in (

@@ -8,20 +8,26 @@ without either side having to copy the other's metric wiring.
 """
 
 from collections.abc import MutableSequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
+from extract_bench.evaluation.metrics.extract import datalab
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
 )
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
 )
+from extract_bench.evaluation.metrics.extract.field_exclusions import (
+    project_evaluation_citations,
+    project_evaluation_fields,
+    validate_matching_exclusions,
+)
 from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
     JsonSubsetMatchMetric,
 )
-from extract_bench.evaluation.metrics.extract.list_unwrap import normalize_list_prediction
+from extract_bench.evaluation.metrics.extract.list_unwrap import ListPredictionNormalization, normalize_list_prediction
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     ValueCell,
     compute_unified_evidence_metrics,
@@ -29,11 +35,9 @@ from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
     parse_match_by_keys,
 )
-from extract_bench.evaluation.metrics.field_grounding.extract_adapter import (
-    compute_extract_field_grounding_metrics,
-)
+from extract_bench.evaluation.scoring_windows import SCORING_WINDOWS_MS, ScoringWindowValues, windowed_metrics
 from extract_bench.evaluation.stats import build_operational_stats
-from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
+from extract_bench.schemas.evaluation import EvaluationResult, GroundingDiagnostic, MetricValue
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult
 from extract_bench.schemas.product import ProductType
@@ -119,7 +123,11 @@ def is_extract_test_case(test_case: Any) -> TypeGuard[ExtractTestCase]:
     """
     if isinstance(test_case, ExtractTestCase):
         return True
-    return callable(getattr(test_case, "get_extract_field_rules", None)) and hasattr(test_case, "data_schema")
+    return (
+        callable(getattr(test_case, "get_extract_field_rules", None))
+        and hasattr(test_case, "data_schema")
+        and hasattr(test_case, "expected_output")
+    )
 
 
 @dataclass(frozen=True)
@@ -139,41 +147,82 @@ class ExtractScoringInputs:
     identity_keys_by_path: dict[tuple[str, ...], list[str]]
     skip_field_paths: list[str]
     field_rules: list[ExtractFieldTestRule]
+    data_schema: dict[str, Any] | None
+    # Dataset-native scorers consume list-normalized inputs before EOB
+    # reconciliation. These copies honor the same evaluation exclusions.
+    normalization: ListPredictionNormalization
+    native_expected_output: Any
 
     def compute_unified_metrics(
         self,
         value_cells: MutableSequence[ValueCell] | None,
+        *,
+        grounding_diagnostics: list[GroundingDiagnostic] | None = None,
     ) -> list[MetricValue]:
         return compute_unified_evidence_metrics(
             expected_output=self.expected_output,
             extracted_data=self.extracted_data,
             field_rules=self.field_rules,
             field_citations=self.field_citations,
-            data_schema=self.test_case.data_schema,
+            data_schema=self.data_schema,
             value_cells=value_cells,
+            grounding_diagnostics=grounding_diagnostics,
         )
 
 
 def prepare_extract_scoring_inputs(
-    test_case: ExtractTestCase,
+    test_case: Any,
     extracted_data: Any,
     field_citations: list[FieldCitation],
 ) -> ExtractScoringInputs:
     field_rules = test_case.get_extract_field_rules()
+    validate_matching_exclusions(field_rules, getattr(test_case, "identity_hints", None))
     normalization = normalize_list_prediction(
         extracted_data,
         field_rules,
         data_schema=test_case.data_schema,
     )
     extracted_data, expected_output = _normalize_eob_layouts(normalization.extracted_data, test_case.expected_output)
+    shared_layout = expected_output is test_case.expected_output and extracted_data is normalization.extracted_data
+    original_rules = field_rules
+    source_data = extracted_data
+    removed_paths: set[str] = set()
+    expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
+        expected_output,
+        extracted_data,
+        test_case.data_schema,
+        field_rules,
+        removed_paths=removed_paths,
+    )
+    field_citations = project_evaluation_citations(
+        source_data,
+        test_case.data_schema,
+        original_rules,
+        field_citations,
+        removed_paths=removed_paths,
+    )
+    if shared_layout:
+        native_expected_output, native_extracted_data = expected_output, extracted_data
+    else:
+        native_expected_output, native_extracted_data, _, _ = project_evaluation_fields(
+            test_case.expected_output,
+            normalization.extracted_data,
+            test_case.data_schema,
+            original_rules,
+        )
+    if native_extracted_data is not normalization.extracted_data:
+        normalization = replace(normalization, extracted_data=native_extracted_data)
     return ExtractScoringInputs(
         test_case=test_case,
+        data_schema=data_schema,
         extracted_data=extracted_data,
         expected_output=expected_output,
         field_citations=field_citations,
         identity_keys_by_path=_identity_keys_by_path(field_rules),
         skip_field_paths=[*normalization.skipped_field_paths, *normalization.alias_skipped_field_paths],
         field_rules=field_rules,
+        normalization=normalization,
+        native_expected_output=native_expected_output,
     )
 
 
@@ -184,6 +233,7 @@ class ExtractMetricBundle:
     metrics: list[MetricValue] = field(default_factory=list)
     diagnostic_metrics: list[MetricValue] = field(default_factory=list)
     inputs: ExtractScoringInputs | None = None
+    grounding_diagnostics: list[GroundingDiagnostic] | None = None
 
 
 class ExtractEvaluator(BaseEvaluator):
@@ -195,6 +245,9 @@ class ExtractEvaluator(BaseEvaluator):
         cosine_similarity: bool = False,
         normalize_dates: bool = True,
         weighted: bool = True,
+        *,
+        collect_grounding: bool = False,
+        omniextractbench: bool = False,
     ):
         """
         Initialize the extract evaluator.
@@ -202,7 +255,13 @@ class ExtractEvaluator(BaseEvaluator):
         :param case_sensitive: Whether string comparison should be case-sensitive
         :param cosine_similarity: Use embedding similarity for strings (requires OpenAI API key)
         :param normalize_dates: Normalize date strings before comparison
+        :param collect_grounding: Include per-field grounding diagnostics for detailed reports.
+        :param omniextractbench: Include Datalab field-matching diagnostics.
         """
+        self._collect_grounding = collect_grounding
+        self._omniextractbench = omniextractbench
+        if omniextractbench:
+            datalab.load_scorer()
         self._accuracy_metric = JsonSubsetMatchMetric(
             case_sensitive=case_sensitive,
             cosine_similarity=cosine_similarity,
@@ -212,42 +271,31 @@ class ExtractEvaluator(BaseEvaluator):
         self._array_record_metric = ArrayRecordMatchMetric(normalize_dates=normalize_dates)
 
     def can_evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> bool:
-        """
-        Check if this evaluator can evaluate the given inference result and test case.
+        """Standalone extraction scoring needs a reference document."""
+        return (
+            is_extract_test_case(test_case)
+            and test_case.expected_output is not None
+            and self._is_extract_prediction(inference_result)
+        )
 
-        :param inference_result: The inference result to evaluate
-        :param test_case: The test case to evaluate against
-        :return: True if this evaluator can handle this case
-        """
+    @staticmethod
+    def _is_extract_prediction(inference_result: InferenceResult) -> bool:
         # Must be EXTRACT product type. Compared by value: a harness may carry
         # its own product-type enum whose EXTRACT member is a distinct object.
         product_type = getattr(inference_result.product_type, "value", inference_result.product_type)
-        if product_type != ProductType.EXTRACT.value:
-            return False
-
-        # Must have ExtractOutput
-        if not isinstance(inference_result.output, ExtractOutput):
-            return False
-
-        # Must carry extract ground truth (a harness's own case class counts)
-        if not is_extract_test_case(test_case):
-            return False
-
-        # Need expected_output or extract_field rules
-        has_expected_output = test_case.expected_output is not None
-        has_test_rules = test_case.test_rules is not None and len(test_case.test_rules) > 0
-
-        return has_expected_output or has_test_rules
+        return product_type == ProductType.EXTRACT.value and isinstance(inference_result.output, ExtractOutput)
 
     def evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> EvaluationResult:
         """
         Evaluate an EXTRACT inference result against a test case.
 
         :param inference_result: The inference result to evaluate
-        :param test_case: The test case with expected output or field rules
+        :param test_case: The test case with expected output
         :return: Evaluation result with accuracy metrics
-        :raises ValueError: If neither expected_output nor test_rules are provided
+        :raises ValueError: If the prediction is invalid or expected_output is missing
         """
+        if not self.can_evaluate(inference_result, test_case):
+            raise ValueError("Extract evaluation requires an extract prediction and expected_output")
         bundle = self.compute_metrics(inference_result, test_case)
         return EvaluationResult(
             test_id=test_case.test_id,
@@ -257,6 +305,7 @@ class ExtractEvaluator(BaseEvaluator):
             success=True,
             metrics=bundle.metrics,
             diagnostic_metrics=bundle.diagnostic_metrics,
+            grounding_diagnostics=bundle.grounding_diagnostics,
             error=None,
             job_id=inference_result.raw_output.get("job_id"),
             parse_job_id=inference_result.raw_output.get("parse_job_id"),
@@ -265,27 +314,30 @@ class ExtractEvaluator(BaseEvaluator):
 
     def compute_metrics(
         self,
-        inference_result: InferenceResult,
-        test_case: TestCase,
+        inference_result: Any,
+        test_case: Any,
         *,
         value_cells: MutableSequence[ValueCell] | None = None,
+        apply_scoring_windows: bool = True,
     ) -> ExtractMetricBundle:
         """
         Compute this package's extract metrics, without building a result model.
 
+        Harnesses with their own rule scorers can request normalized inputs for
+        rules-only cases. Those cases have no public extraction quality scores.
+
         :param inference_result: The inference result to score
         :param test_case: The test case with expected output or field rules
+        :param apply_scoring_windows: Disable to combine metrics with a harness's own metrics before windowing once.
         :return: Headline and diagnostic metrics, plus the normalized inputs they scored
         :raises ValueError: If neither expected_output nor test_rules are provided
         """
-        if not self.can_evaluate(inference_result, test_case):
-            raise ValueError("Cannot evaluate: missing expected_output or test_rules, or invalid product type")
-
-        if not isinstance(inference_result.output, ExtractOutput):
-            raise ValueError("Inference result output is not ExtractOutput")
-
+        if not self._is_extract_prediction(inference_result):
+            raise ValueError("Expected an EXTRACT prediction with ExtractOutput")
         if not is_extract_test_case(test_case):
             raise ValueError("Test case must carry extract ground truth for EXTRACT evaluation")
+        if test_case.expected_output is None and (test_case.test_rules is None or len(test_case.test_rules) == 0):
+            raise ValueError("Cannot compute metrics without expected_output or test_rules")
 
         inputs = prepare_extract_scoring_inputs(
             test_case,
@@ -298,14 +350,25 @@ class ExtractEvaluator(BaseEvaluator):
         metrics: list[MetricValue] = []
         diagnostic_metrics: list[MetricValue] = []
         scored_cells: list[ValueCell] = []
+        grounding_diagnostics: list[GroundingDiagnostic] | None = None
 
         if expected_output is not None:
+            if self._omniextractbench:
+                diagnostic_metrics.extend(
+                    datalab.field_matching_metrics(
+                        inputs.normalization.extracted_data,
+                        inputs.native_expected_output,
+                        inputs.data_schema,
+                        test_id=test_case.test_id,
+                    )
+                )
+
             # Calculate overall accuracy using the metric
             accuracy_metric = self._accuracy_metric.compute(
                 expected=expected_output,
                 actual=extracted_data,
                 identity_keys_by_path=identity_keys_by_path,
-                data_schema=test_case.data_schema,
+                data_schema=inputs.data_schema,
             )
             metrics.append(accuracy_metric)
 
@@ -313,20 +376,22 @@ class ExtractEvaluator(BaseEvaluator):
                 self._array_record_metric.compute(
                     expected=expected_output,
                     actual=extracted_data,
-                    data_schema=test_case.data_schema,
+                    data_schema=inputs.data_schema,
                     identity_keys_by_field=top_level_identity_fields(getattr(test_case, "identity_hints", None)),
                 )
             )
 
-            metrics.extend(inputs.compute_unified_metrics(scored_cells))
+            grounding_diagnostics = [] if self._collect_grounding else None
+            unified = inputs.compute_unified_metrics(scored_cells, grounding_diagnostics=grounding_diagnostics)
+            metrics.extend(unified)
+            if len(unified) == 0:
+                grounding_diagnostics = None
             if value_cells is not None:
                 value_cells.extend(scored_cells)
 
             # Calculate field-level accuracy if both are dicts
             if isinstance(expected_output, dict) and isinstance(extracted_data, dict):
-                schema_props = (
-                    test_case.data_schema.get("properties") if isinstance(test_case.data_schema, dict) else None
-                )
+                schema_props = inputs.data_schema.get("properties") if isinstance(inputs.data_schema, dict) else None
                 for key in expected_output.keys():
                     expected_value = expected_output.get(key)
                     actual_value = extracted_data.get(key)
@@ -350,25 +415,33 @@ class ExtractEvaluator(BaseEvaluator):
                     )
 
         metrics.extend(
-            compute_extract_field_grounding_metrics(
-                extracted_data=extracted_data,
-                field_rules=inputs.field_rules,
-                field_citations=inputs.field_citations,
-                skip_field_paths=inputs.skip_field_paths,
-            )
-        )
-        metrics.extend(
             compute_confidence_scoped_metrics(
                 extracted_data=extracted_data,
                 expected_output=expected_output,
                 field_rules=inputs.field_rules,
                 field_citations=inputs.field_citations,
-                data_schema=test_case.data_schema,
+                data_schema=inputs.data_schema,
                 value_cells=scored_cells,
             )
         )
 
-        return ExtractMetricBundle(metrics=metrics, diagnostic_metrics=diagnostic_metrics, inputs=inputs)
+        if apply_scoring_windows:
+            if (
+                grounding_diagnostics is not None
+                and inference_result.latency_in_ms > SCORING_WINDOWS_MS[ScoringWindowValues.OFFICIAL]
+            ):
+                for row in grounding_diagnostics:
+                    row.value_pass = False if row.value_pass is not None else None
+                    row.page_pass = False if row.page_pass is not None else None
+                    row.grounded_pass = False if row.grounded_pass is not None else None
+            metrics = windowed_metrics(metrics=metrics, latency_ms=inference_result.latency_in_ms)
+            diagnostic_metrics = windowed_metrics(metrics=diagnostic_metrics, latency_ms=inference_result.latency_in_ms)
+        return ExtractMetricBundle(
+            metrics=metrics,
+            diagnostic_metrics=diagnostic_metrics,
+            inputs=inputs,
+            grounding_diagnostics=grounding_diagnostics,
+        )
 
 
 def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tuple[str, ...], list[str]]:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+from copy import deepcopy
 from typing import Any
 
 import pytest
@@ -115,6 +117,28 @@ def test_reserved_provenance_key_is_not_scored() -> None:
     assert _val(uni, "extract_unified_value_precision") == 1.0
     assert _val(uni, "extract_unified_value_recall") == 1.0
     assert _val(uni, "extract_unified_value_f1") == 1.0
+
+
+@pytest.mark.parametrize(
+    ("gold", "prediction", "value_f1"),
+    [
+        ("2024-05-04", "04.05.2024", 1.0),
+        ("4.5.2024", "2024-05-04", 1.0),
+        ("2024-04-05", "04.05.2024", 0.0),
+        ("2024-02-13", "02.13.2024", 0.0),
+        ("2024-05-04", "04.05.2024.1", 0.0),
+    ],
+)
+def test_german_dotted_dates_match_value_f1_in_day_month_order(gold: str, prediction: str, value_f1: float) -> None:
+    metrics = compute_unified_evidence_metrics(
+        {"as_of": gold},
+        {"as_of": prediction},
+        [_rule("as_of", gold)],
+        [],
+        _schema(),
+    )
+
+    assert _val(metrics, "extract_unified_value_f1") == value_f1
 
 
 # ------------------------------------------------------------ OR-acceptance
@@ -1442,6 +1466,40 @@ def test_exact_peel_skipped_when_cell_grounding_present(monkeypatch: Any) -> Non
     assert calls == [], "per-cell grounding makes scoring pairing-sensitive; must use full assignment"
 
 
+def test_undeclared_deep_child_field_does_not_prevent_matching() -> None:
+    extra: Any = None
+    for _ in range(sys.getrecursionlimit() // 2):
+        extra = [extra]
+    gold = {"rows": [{"kids": [{"v": "a"}]}, {"kids": [{"v": "b"}]}]}
+    pred = {"rows": [{"kids": [{"v": "b", "extra": extra}]}, {"kids": [{"v": "a"}]}]}
+    metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+
+def test_repeated_child_arrays_keep_parent_positions_and_typed_values() -> None:
+    """Two matching children outweigh one matching parent ID, even though False == 0 in Python."""
+    flags = [{"v": False}, {"v": False}]
+    zeros = [{"v": 0}, {"v": 0}]
+    gold = {"rows": [{"id": "A", "kids": zeros}, {"id": "B", "kids": flags}, {"id": "C", "kids": flags}]}
+    pred = {"rows": [{"id": "A", "kids": flags}, {"id": "B", "kids": zeros}, {"id": "C", "kids": flags}]}
+    metrics = compute_unified_evidence_metrics(gold, pred, [], [], _NESTED_PEEL_SCHEMA)
+    # Swapping A and B matches all six children and C's ID. Pairing on IDs alone matches only five fields.
+    assert _val(metrics, "extract_unified_value_f1") == 7 / 9
+
+
+def test_unmatched_child_penalty_counts_populated_leaves() -> None:
+    schema = deepcopy(_NESTED_PEEL_SCHEMA)
+    fields = schema["properties"]["rows"]["items"]["properties"]["kids"]["items"]["properties"]
+    fields.update({"a": {"type": "string"}, "b": {"type": "string"}})
+    short = [{"v": "x"}]
+    long = [{"v": "x"}, {"v": "y", "a": "z", "b": "w"}]
+    gold = {"rows": [{"id": "A", "kids": short}, {"id": "B", "kids": long}]}
+    pred = {"rows": [{"id": "A", "kids": long}, {"id": "B", "kids": short}]}
+    metrics = compute_unified_evidence_metrics(gold, pred, [], [], schema)
+    # Pairing by ID matches four fields. Swapping the parents matches all five child values.
+    assert _val(metrics, "extract_unified_value_f1") == 5 / 7
+
+
 def test_object_array_full_assignment_scores_perfect_match() -> None:
     # Sanity: the full-assignment fallback still scores a perfect nested match.
     rows = [{"id": "A", "kids": [{"v": "x"}]}, {"id": "B", "kids": [{"v": "y"}]}]
@@ -1508,9 +1566,8 @@ def test_null_equals_false_normalizer_rejects_true_and_zero() -> None:
     )
 
     assert _val(true_vs_null, "extract_unified_value_f1") == 0.0
-    # 0 == False in Python; the normalizer must not launder ints, but the base
-    # ``==`` cell match already treats 0 as False, so this stays a pass there.
-    assert _val(zero_vs_false, "extract_unified_value_f1") == 1.0
+    # The explicit null/false equivalence does not give credit to integer zero.
+    assert _val(zero_vs_false, "extract_unified_value_f1") == 0.0
 
 
 def test_case_insensitive_normalizer_is_field_scoped() -> None:

@@ -633,6 +633,19 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             },
         )
     )
+    register_fn(
+        _pipeline_spec(
+            pipeline_name="parseur_extract_v4",
+            provider_name="parseur",
+            config={
+                "ai_engine": "GCP_AI_4",  # AI engine v4
+                # Where each value is printed, as citations.
+                "field_locations": True,
+                # The same list price as v3 (https://parseur.com/pricing), the citations included.
+                "price_per_page_usd": 0.05,
+            },
+        )
+    )
 
     # PageIndex Page Extract (REST API: a job started with the PDF, then polled), one pipeline per tier.
     for _tier in ("standard", "pro"):

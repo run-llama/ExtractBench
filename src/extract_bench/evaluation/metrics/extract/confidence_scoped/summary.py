@@ -14,6 +14,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import ValueCell
+from extract_bench.evaluation.scoring_windows import SCORING_WINDOWS_MS, ScoringWindowValues
 from extract_bench.schemas.evaluation import MetricValue
 from extract_bench.schemas.extract_output import FieldCitation
 from extract_bench.test_cases.schema import ExtractFieldTestRule
@@ -29,7 +30,6 @@ from .scoring import (
 from .types import ConfidenceFieldRow
 
 AUGRC_GROUPS = "augrc_groups"
-LEADERBOARD_SCORING_CUTOFF_MS = 30 * 60 * 1_000
 
 DEFAULT_CONFIDENCE_THRESHOLDS: tuple[float, ...] = (
     0.0,
@@ -246,12 +246,10 @@ def _full_gt_metrics(
             {gt_path for row in rows if _row_value(row, "correct", False) and len(gt_path := _row_gt_path(row)) > 0}
         )
 
-    invalid_schema_fields = int(
-        full_gt_totals.get(
-            "invalid_schema_fields",
-            sum(1 for row in rows if _row_value(row, "schema_valid", True) is False),
-        )
-    )
+    if "invalid_schema_fields" in full_gt_totals:
+        invalid_schema_fields = int(full_gt_totals["invalid_schema_fields"])
+    else:
+        invalid_schema_fields = sum(1 for row in rows if _row_value(row, "schema_valid", True) is False)
     correct_emitted_rows = sum(1 for row in rows if _row_value(row, "correct", False))
     emitted_field_total = len(rows)
     scoped_precision = _safe_ratio(correct_emitted_rows, emitted_field_total)
@@ -396,7 +394,21 @@ def _threshold_metric_values(threshold_rows: list[dict[str, Any]]) -> list[Metri
 def pooled_leaderboard_confidence(
     timed_metrics: Iterable[tuple[MetricValue, float | None]],
 ) -> dict[str, float]:
-    """Pool (field counts, document result latency in ms) for the official score."""
+    """Pool confidence separately within each fixed reporting window."""
+    records = list(timed_metrics)
+    result = {}
+    for window, cutoff_ms in SCORING_WINDOWS_MS.items():
+        pooled = _pool_confidence(records, cutoff_ms)
+        result.update({f"{key}@{window}": value for key, value in pooled.items()})
+        if window == ScoringWindowValues.OFFICIAL:
+            result.update(pooled)
+    return result
+
+
+def _pool_confidence(
+    timed_metrics: Sequence[tuple[MetricValue, float | None]],
+    cutoff_ms: int,
+) -> dict[str, float]:
     returned = scored = 0
     groups: dict[float, list[int]] = defaultdict(lambda: [0, 0])
     complete_ranks = True
@@ -407,7 +419,7 @@ def pooled_leaderboard_confidence(
                 # An untimed prediction makes the official denominator unknown.
                 return {}
             continue
-        if latency_ms > LEADERBOARD_SCORING_CUTOFF_MS:
+        if latency_ms > cutoff_ms:
             continue
         if data.get("coverage_scope") != "emitted_value_f1_cells":
             if AUGRC_GROUPS not in data and data.get("emitted_leaf_count", 0) > 0:
@@ -443,8 +455,9 @@ def confidence_signal_coverage_summary(
     value_cells: Sequence[ValueCell],
     *,
     expected_output: Any | None = None,
+    data_schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    prefix = value_path_prefix(extracted_data)
+    prefix = value_path_prefix(extracted_data, data_schema=data_schema)
     if len(value_cells) > 0:
         scored_cell_paths = {prefix + cell.pred_path for cell in value_cells if cell.pred_path is not None}
         emitted_paths = scored_cell_paths.intersection(
@@ -454,7 +467,7 @@ def confidence_signal_coverage_summary(
     else:
         emitted_paths = {path for path, _ in iter_field_values(extracted_data)}
         coverage_scope = "emitted_scalar_leaves"
-    signals = confidence_signals_by_path(extracted_data, field_citations, value_cells)
+    signals = confidence_signals_by_path(extracted_data, field_citations, value_cells, data_schema=data_schema)
     scored_paths = emitted_paths.intersection(signals)
     source_paths = {
         source if source in signals else prefix + source.removeprefix(prefix)
@@ -504,7 +517,14 @@ def confidence_signal_coverage_summary(
         "coverage_scope": coverage_scope,
     }
     if expected_output is not None:
-        result[AUGRC_GROUPS] = augrc_groups(value_cells, emitted_paths, signals, prefix, expected_output)
+        result[AUGRC_GROUPS] = augrc_groups(
+            value_cells,
+            emitted_paths,
+            signals,
+            prefix,
+            expected_output,
+            data_schema=data_schema,
+        )
     return result
 
 
@@ -513,12 +533,14 @@ def _confidence_signal_coverage_metric(
     field_citations: Sequence[FieldCitation],
     value_cells: Sequence[ValueCell],
     expected_output: Any | None,
+    data_schema: dict[str, Any] | None,
 ) -> MetricValue:
     coverage = confidence_signal_coverage_summary(
         extracted_data,
         field_citations,
         value_cells,
         expected_output=expected_output,
+        data_schema=data_schema,
     )
     return MetricValue(
         metric_name="confidence_signal_coverage",
@@ -567,6 +589,7 @@ def compute_confidence_scoped_metrics(
         field_citations,
         value_cells,
         expected_output,
+        data_schema,
     )
     if (
         not rows

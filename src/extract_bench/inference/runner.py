@@ -1068,6 +1068,57 @@ class InferenceRunner:
                 self.job_statuses[test_case.test_id].completed_at = datetime.now()
             return None, None, (error_msg, error_traceback, type(e).__name__)
 
+    def _sync_rich_enabled(self) -> bool:
+        """Whether sync runs should render an interactive Rich progress bar."""
+        return bool(self.use_rich and self.console is not None and self.console.is_terminal)
+
+    def _create_sync_progress(self) -> Progress:
+        """Create a Rich Progress bar with elapsed time and ETA for sync runs."""
+        return Progress(
+            SpinnerColumn(),
+            TextColumn("[bold blue]{task.description}"),
+            BarColumn(
+                bar_width=None,
+                style="bright_blue",
+                complete_style="green",
+                finished_style="green",
+            ),
+            TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
+            TextColumn("•"),
+            TextColumn("[cyan]{task.completed}/{task.total}"),
+            TextColumn("•"),
+            TimeElapsedColumn(),
+            TextColumn("•"),
+            TimeRemainingColumn(),
+            console=self.console,
+            expand=True,
+        )
+
+    @staticmethod
+    def _emit_sync_progress_line(
+        idx: int,
+        total: int,
+        status: str,
+        item_id: str,
+        summary: RunSummary,
+        latency_ms: float | None = None,
+    ) -> None:
+        """Emit a flushed plain-text progress line when Rich TTY UI is inactive."""
+        lat_part = f"{latency_ms / 1000.0:.1f}s | " if latency_ms is not None else ""
+        print(
+            f"[{idx}/{total}] {status} {item_id} "
+            f"({lat_part}ok={summary.successful} fail={summary.failed} skip={summary.skipped})",
+            flush=True,
+        )
+
+    @staticmethod
+    def _emit_sync_message(progress: Progress | None, message: str) -> None:
+        """Print status/timeout messages without tearing an active Rich progress bar."""
+        if progress is not None:
+            progress.console.print(message)
+        else:
+            print(message, flush=True)
+
     def _run_files_sync(
         self,
         pdf_files: list[Path],
@@ -1090,83 +1141,88 @@ class InferenceRunner:
                 example_id = example_id_fn(pdf_path)
                 self.job_statuses[example_id] = JobStatus(example_id=example_id, pdf_path=pdf_path, status="pending")
 
-        # Create progress bar if using Rich UI
-        if self.use_rich and self.console:
-            progress = Progress(
-                SpinnerColumn(),
-                TextColumn("[bold blue]{task.description}"),
-                BarColumn(
-                    bar_width=None,
-                    style="bright_blue",
-                    complete_style="green",
-                    finished_style="green",
-                ),
-                TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-                TextColumn("•"),
-                TextColumn("[cyan]{task.completed}/{task.total}"),
-                TextColumn("•"),
-                TimeElapsedColumn(),
-                console=self.console,
-                expand=True,
-            )
-            task_id = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=len(pdf_files))
+        # Create progress bar if using interactive Rich UI
+        total_items = len(pdf_files)
+        if self._sync_rich_enabled():
+            progress: Progress | None = self._create_sync_progress()
+            task_id: TaskID | None = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=total_items)
         else:
             progress = None
             task_id = None
 
         # Process each PDF file synchronously
-        for pdf_path in pdf_files:
-            example_id = example_id_fn(pdf_path)
+        with progress if progress is not None else nullcontext():
+            for idx, pdf_path in enumerate(pdf_files, start=1):
+                example_id = example_id_fn(pdf_path)
 
-            # Check if already processed
-            if self._is_already_processed(example_id):
-                summary.skipped += 1
-                if self.use_rich and example_id in self.job_statuses:
-                    self.job_statuses[example_id].status = "skipped"
+                # Check if already processed
+                if self._is_already_processed(example_id):
+                    summary.skipped += 1
+                    if self.use_rich and example_id in self.job_statuses:
+                        self.job_statuses[example_id].status = "skipped"
+                    if progress and task_id is not None:
+                        progress.update(task_id, advance=1, refresh=True)
+                    else:
+                        self._emit_sync_progress_line(idx, total_items, "skip", example_id, summary)
+                    continue
+
+                if progress and task_id is not None:
+                    progress.update(
+                        task_id,
+                        description=f"{self.pipeline.pipeline_name} • {example_id}",
+                        refresh=True,
+                    )
+
+                # Process document directly (synchronous)
+                raw_result, normalized_result, error_info = self._process_document(pdf_path, example_id, product_type)
+
+                summary.total += 1
+                item_latency_ms: float | None = None
+
+                if error_info:
+                    summary.failed += 1
+                    item_status = "fail"
+                    # Handle both old format (string) and new format (tuple)
+                    if isinstance(error_info, tuple):
+                        error_msg, error_traceback, error_type = error_info
+                        summary.errors.append(
+                            {
+                                "example_id": example_id,
+                                "file_path": str(pdf_path),
+                                "error": error_msg,
+                                "error_type": error_type,
+                                "traceback": error_traceback,
+                                "timestamp": datetime.now().isoformat(),
+                            }
+                        )
+                    else:
+                        # Legacy format (string only)
+                        summary.errors.append(
+                            {
+                                "example_id": example_id,
+                                "file_path": str(pdf_path),
+                                "error": error_info,
+                                "timestamp": datetime.now().isoformat(),
+                            }
+                        )
+                else:
+                    summary.successful += 1
+                    item_status = "ok"
+                    if normalized_result:
+                        item_latency_ms = float(normalized_result.latency_in_ms)
+                        summary.total_latency_ms += normalized_result.latency_in_ms
+                    elif raw_result:
+                        item_latency_ms = float(raw_result.latency_in_ms)
+                        summary.total_latency_ms += raw_result.latency_in_ms
+
+                # Update progress
                 if progress and task_id is not None:
                     progress.update(task_id, advance=1, refresh=True)
-                continue
-
-            # Process document directly (synchronous)
-            raw_result, normalized_result, error_info = self._process_document(pdf_path, example_id, product_type)
-
-            summary.total += 1
-
-            if error_info:
-                summary.failed += 1
-                # Handle both old format (string) and new format (tuple)
-                if isinstance(error_info, tuple):
-                    error_msg, error_traceback, error_type = error_info
-                    summary.errors.append(
-                        {
-                            "example_id": example_id,
-                            "file_path": str(pdf_path),
-                            "error": error_msg,
-                            "error_type": error_type,
-                            "traceback": error_traceback,
-                            "timestamp": datetime.now().isoformat(),
-                        }
-                    )
                 else:
-                    # Legacy format (string only)
-                    summary.errors.append(
-                        {
-                            "example_id": example_id,
-                            "file_path": str(pdf_path),
-                            "error": error_info,
-                            "timestamp": datetime.now().isoformat(),
-                        }
-                    )
-            else:
-                summary.successful += 1
-                if normalized_result:
-                    summary.total_latency_ms += normalized_result.latency_in_ms
-                elif raw_result:
-                    summary.total_latency_ms += raw_result.latency_in_ms
+                    self._emit_sync_progress_line(idx, total_items, item_status, example_id, summary, item_latency_ms)
 
-            # Update progress
             if progress and task_id is not None:
-                progress.update(task_id, advance=1, refresh=True)
+                progress.update(task_id, description=f"Processed {self.pipeline.pipeline_name}", refresh=True)
 
         # Finalize summary
         summary.completed_at = datetime.now()
@@ -1251,113 +1307,122 @@ class InferenceRunner:
                     status="pending",
                 )
 
-        # Create progress bar if using Rich UI
-        if self.use_rich and self.console:
-            progress = Progress(
-                SpinnerColumn(),
-                TextColumn("[bold blue]{task.description}"),
-                BarColumn(
-                    bar_width=None,
-                    style="bright_blue",
-                    complete_style="green",
-                    finished_style="green",
-                ),
-                TextColumn("[progress.percentage]{task.percentage:>3.0f}%"),
-                TextColumn("•"),
-                TextColumn("[cyan]{task.completed}/{task.total}"),
-                TextColumn("•"),
-                TimeElapsedColumn(),
-                console=self.console,
-                expand=True,
-            )
-            task_id = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=len(test_cases))
+        # Create progress bar if using interactive Rich UI
+        total_items = len(test_cases)
+        if self._sync_rich_enabled():
+            progress: Progress | None = self._create_sync_progress()
+            task_id: TaskID | None = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=total_items)
         else:
             progress = None
             task_id = None
 
         # Process each test case synchronously
-        for test_case in test_cases:
-            # Check if already processed
-            if self._is_already_processed(test_case.test_id):
-                summary.skipped += 1
-                if self.use_rich and test_case.test_id in self.job_statuses:
-                    self.job_statuses[test_case.test_id].status = "skipped"
+        with progress if progress is not None else nullcontext():
+            for idx, test_case in enumerate(test_cases, start=1):
+                # Check if already processed
+                if self._is_already_processed(test_case.test_id):
+                    summary.skipped += 1
+                    if self.use_rich and test_case.test_id in self.job_statuses:
+                        self.job_statuses[test_case.test_id].status = "skipped"
+                    if progress and task_id is not None:
+                        progress.update(task_id, advance=1, refresh=True)
+                    else:
+                        self._emit_sync_progress_line(idx, total_items, "skip", test_case.test_id, summary)
+                    continue
+
                 if progress and task_id is not None:
-                    progress.update(task_id, advance=1, refresh=True)
-                continue
+                    progress.update(
+                        task_id,
+                        description=f"{self.pipeline.pipeline_name} • {test_case.test_id}",
+                        refresh=True,
+                    )
 
-            # Process test case with per-file timeout
-            raw_result = None
-            normalized_result = None
-            error_info: str | tuple[str, str, str] | None = None
+                # Process test case with per-file timeout
+                raw_result = None
+                normalized_result = None
+                error_info: str | tuple[str, str, str] | None = None
 
-            for timeout_attempt in range(self.timeout_retries + 1):
-                timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-                future = timeout_executor.submit(self._process_test_case, test_case, product_type)
-                try:
-                    raw_result, normalized_result, error_info = future.result(timeout=self.per_file_timeout)
-                    break  # Success (or handled provider error) - exit retry loop
-                except concurrent.futures.TimeoutError:
-                    self._cancel_inflight_and_drain(test_case.test_id, future)
-                    remaining = self.timeout_retries - timeout_attempt
-                    if remaining > 0:
-                        print(
-                            f"  Timeout after {self.per_file_timeout}s for "
-                            f"{test_case.test_id}, retrying ({remaining} left)"
+                for timeout_attempt in range(self.timeout_retries + 1):
+                    timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+                    future = timeout_executor.submit(self._process_test_case, test_case, product_type)
+                    try:
+                        raw_result, normalized_result, error_info = future.result(timeout=self.per_file_timeout)
+                        break  # Success (or handled provider error) - exit retry loop
+                    except concurrent.futures.TimeoutError:
+                        self._cancel_inflight_and_drain(test_case.test_id, future)
+                        remaining = self.timeout_retries - timeout_attempt
+                        if remaining > 0:
+                            self._emit_sync_message(
+                                progress,
+                                f"  Timeout after {self.per_file_timeout}s for "
+                                f"{test_case.test_id}, retrying ({remaining} left)",
+                            )
+                        else:
+                            self._emit_sync_message(
+                                progress,
+                                f"  Timeout after {self.per_file_timeout}s for "
+                                f"{test_case.test_id}, giving up after "
+                                f"{self.timeout_retries + 1} attempts",
+                            )
+                            error_info = (
+                                f"Per-file timeout ({self.per_file_timeout}s) exceeded "
+                                f"after {self.timeout_retries + 1} attempts",
+                                "",
+                                "TimeoutError",
+                            )
+                            raw_result, normalized_result = None, None
+                    finally:
+                        timeout_executor.shutdown(wait=False)
+
+                summary.total += 1
+                item_latency_ms: float | None = None
+
+                if error_info:
+                    summary.failed += 1
+                    item_status = "fail"
+                    # Handle both old format (string) and new format (tuple)
+                    if isinstance(error_info, tuple):
+                        error_msg, error_traceback, error_type = error_info
+                        summary.errors.append(
+                            {
+                                "example_id": test_case.test_id,
+                                "file_path": str(test_case.file_path),
+                                "error": error_msg,
+                                "error_type": error_type,
+                                "traceback": error_traceback,
+                                "timestamp": datetime.now().isoformat(),
+                            }
                         )
                     else:
-                        print(
-                            f"  Timeout after {self.per_file_timeout}s for "
-                            f"{test_case.test_id}, giving up after "
-                            f"{self.timeout_retries + 1} attempts"
+                        # Legacy format (string only)
+                        summary.errors.append(
+                            {
+                                "example_id": test_case.test_id,
+                                "file_path": str(test_case.file_path),
+                                "error": error_info,
+                                "timestamp": datetime.now().isoformat(),
+                            }
                         )
-                        error_info = (
-                            f"Per-file timeout ({self.per_file_timeout}s) exceeded "
-                            f"after {self.timeout_retries + 1} attempts",
-                            "",
-                            "TimeoutError",
-                        )
-                        raw_result, normalized_result = None, None
-                finally:
-                    timeout_executor.shutdown(wait=False)
-
-            summary.total += 1
-
-            if error_info:
-                summary.failed += 1
-                # Handle both old format (string) and new format (tuple)
-                if isinstance(error_info, tuple):
-                    error_msg, error_traceback, error_type = error_info
-                    summary.errors.append(
-                        {
-                            "example_id": test_case.test_id,
-                            "file_path": str(test_case.file_path),
-                            "error": error_msg,
-                            "error_type": error_type,
-                            "traceback": error_traceback,
-                            "timestamp": datetime.now().isoformat(),
-                        }
-                    )
                 else:
-                    # Legacy format (string only)
-                    summary.errors.append(
-                        {
-                            "example_id": test_case.test_id,
-                            "file_path": str(test_case.file_path),
-                            "error": error_info,
-                            "timestamp": datetime.now().isoformat(),
-                        }
-                    )
-            else:
-                summary.successful += 1
-                if normalized_result:
-                    summary.total_latency_ms += normalized_result.latency_in_ms
-                elif raw_result:
-                    summary.total_latency_ms += raw_result.latency_in_ms
+                    summary.successful += 1
+                    item_status = "ok"
+                    if normalized_result:
+                        item_latency_ms = float(normalized_result.latency_in_ms)
+                        summary.total_latency_ms += normalized_result.latency_in_ms
+                    elif raw_result:
+                        item_latency_ms = float(raw_result.latency_in_ms)
+                        summary.total_latency_ms += raw_result.latency_in_ms
 
-            # Update progress
+                # Update progress
+                if progress and task_id is not None:
+                    progress.update(task_id, advance=1, refresh=True)
+                else:
+                    self._emit_sync_progress_line(
+                        idx, total_items, item_status, test_case.test_id, summary, item_latency_ms
+                    )
+
             if progress and task_id is not None:
-                progress.update(task_id, advance=1, refresh=True)
+                progress.update(task_id, description=f"Processed {self.pipeline.pipeline_name}", refresh=True)
 
         # Finalize summary
         summary.completed_at = datetime.now()

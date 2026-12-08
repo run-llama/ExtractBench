@@ -10,9 +10,11 @@ from extract_bench.evaluation.metrics.extract.confidence_scoped.scoring import b
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
     pooled_leaderboard_confidence,
+    summarize_confidence_rows,
 )
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import ValueCell, compute_unified_evidence_metrics
 from extract_bench.evaluation.runner import EvaluationRunner
+from extract_bench.evaluation.scoring_windows import windowed_metrics
 from extract_bench.schemas.evaluation import EvaluationResult, MetricValue, RunStat
 from extract_bench.schemas.extract_output import FieldCitation
 
@@ -47,6 +49,14 @@ def _confidence_metrics(
             value_cells=cells,
         )
     }
+
+
+@pytest.mark.parametrize("total", [0, 2])
+def test_supplied_invalid_schema_total_takes_precedence_over_row_flags(total: int) -> None:
+    rows = [{"confidence": 0.8, "correct": False, "schema_valid": False}]
+    pooled = summarize_confidence_rows(rows, full_gt_totals={"invalid_schema_fields": total})
+    assert pooled["confidence_full_gt_invalid_schema_fields"] == total
+    assert summarize_confidence_rows(rows)["confidence_full_gt_invalid_schema_fields"] == 1
 
 
 def test_confidence_uses_the_array_verdict_and_counts_it_once() -> None:
@@ -417,7 +427,7 @@ def test_leaderboard_pools_fields_and_ties_unscored_with_zero(tmp_path: Path) ->
             pipeline_name="test",
             product_type="extract",
             success=True,
-            metrics=list(metrics.values()),
+            metrics=windowed_metrics(metrics=list(metrics.values()), latency_ms=1_800_000),
             stats=[RunStat(name="latency_ms", value=1_800_000, unit="ms")],
         )
         for i, metrics in enumerate(docs)
@@ -433,6 +443,8 @@ def test_leaderboard_pools_fields_and_ties_unscored_with_zero(tmp_path: Path) ->
     pooled = EvaluationRunner(tmp_path)._aggregate_metrics(results)
     assert pooled["Confidence_Coverage"] == 100.0
     assert pooled["Confidence_AUGRC"] == 0.0
+    assert pooled["Confidence_Coverage@3h"] == pytest.approx(200 / 3)
+    assert pooled["Confidence_AUGRC@3h"] == pytest.approx(1.5 / 9)
 
 
 def test_omitted_blank_gets_rank_only_in_represented_record() -> None:
@@ -445,7 +457,10 @@ def test_omitted_blank_gets_rank_only_in_represented_record() -> None:
     )["confidence_signal_coverage"]
     # The omitted blank adds a fourth ranked cell. Only the wrong address is an error.
     assert metric.metadata["emitted_leaf_count"] == 3
-    assert pooled_leaderboard_confidence([(metric, 1000)]) == {"Confidence_Coverage": 0.0, "Confidence_AUGRC": 2.5 / 16}
+    pooled = pooled_leaderboard_confidence([(metric, 1000)])
+    for suffix in ("", "@30m", "@3h"):
+        assert pooled[f"Confidence_Coverage{suffix}"] == 0.0
+        assert pooled[f"Confidence_AUGRC{suffix}"] == 2.5 / 16
     dropped = _confidence_metrics(
         {"rows": [{"name": "A", "address": None}, {"name": "B", "address": None}]},
         {"rows": [{"name": "A", "address": "wrong"}]},
@@ -467,6 +482,11 @@ def test_partial_rank_metadata_cannot_publish_partial_augrc() -> None:
         value=0.0,
         metadata={"coverage_scope": "emitted_value_f1_cells", "emitted_leaf_count": 2, "scored_leaf_count": 0},
     )
-    assert pooled_leaderboard_confidence([(current, 1000), (historical, 1000)]) == {"Confidence_Coverage": 100 / 3}
+    pooled = pooled_leaderboard_confidence([(current, 1000), (historical, 1000)])
+    for suffix in ("", "@30m", "@3h"):
+        assert pooled[f"Confidence_Coverage{suffix}"] == 100 / 3
+        assert f"Confidence_AUGRC{suffix}" not in pooled
     assert pooled_leaderboard_confidence([(current, 1000), (historical, None)]) == {}
-    assert pooled_leaderboard_confidence([(current, 1_800_001)]) == {}
+    pooled = pooled_leaderboard_confidence([(current, 1_800_001)])
+    assert "Confidence_Coverage" not in pooled
+    assert pooled["Confidence_Coverage@3h"] == 100.0

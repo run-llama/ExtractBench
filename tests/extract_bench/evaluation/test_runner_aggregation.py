@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from extract_bench.evaluation.runner import EvaluationRunner
-from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
+from extract_bench.schemas.evaluation import EvaluationResult, MetricValue, RunStat
 
 
 def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> None:
@@ -32,31 +32,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
                     metric_name="extract_unified_value_f1",
                     value=0.5,
                     metadata={"tp": 1, "fp": 1, "fn": 1},
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_value_pass_rate",
-                    value=0.5,
-                    metadata={"passed": 1, "total": 2, "tp": 1, "fp": 1, "fn": 0},
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_IOU_alignment",
-                    value=0.25,
-                    metadata={
-                        "score_sum": 0.5,
-                        "score_count": 2,
-                        "intersection_area": 1.0,
-                        "union_area": 4.0,
-                    },
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_coverage",
-                    value=0.5,
-                    metadata={
-                        "score_sum": 1.0,
-                        "score_count": 2,
-                        "covered_gt_area": 2.0,
-                        "gt_area": 4.0,
-                    },
                 ),
                 MetricValue(
                     metric_name="parse_field_iou",
@@ -108,31 +83,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
                     metadata={"tp": 3, "fp": 0, "fn": 0},
                 ),
                 MetricValue(
-                    metric_name="extract_evidence_value_pass_rate",
-                    value=1.0,
-                    metadata={"passed": 3, "total": 3, "tp": 3, "fp": 0, "fn": 0},
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_IOU_alignment",
-                    value=1.0,
-                    metadata={
-                        "score_sum": 3.0,
-                        "score_count": 3,
-                        "intersection_area": 9.0,
-                        "union_area": 9.0,
-                    },
-                ),
-                MetricValue(
-                    metric_name="extract_evidence_bbox_coverage",
-                    value=1.0,
-                    metadata={
-                        "score_sum": 3.0,
-                        "score_count": 3,
-                        "covered_gt_area": 3.0,
-                        "gt_area": 3.0,
-                    },
-                ),
-                MetricValue(
                     metric_name="parse_field_iou",
                     value=1.0,
                     metadata={
@@ -167,14 +117,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
     assert aggregate["micro_extract_unified_value_precision"] == pytest.approx(0.8)
     assert aggregate["micro_extract_unified_value_recall"] == pytest.approx(0.8)
     assert aggregate["micro_extract_unified_value_f1"] == pytest.approx(0.8)
-    assert aggregate["avg_extract_evidence_value_pass_rate"] == 0.75
-    assert aggregate["micro_extract_evidence_value_pass_rate"] == pytest.approx(0.8)
-    assert aggregate["avg_extract_evidence_bbox_IOU_alignment"] == 0.625
-    assert aggregate["micro_extract_evidence_bbox_IOU_alignment"] == pytest.approx(3.5 / 5.0)
-    assert aggregate["micro_extract_evidence_bbox_IOU_alignment"] != pytest.approx(10.0 / 13.0)
-    assert aggregate["avg_extract_evidence_bbox_coverage"] == 0.75
-    assert aggregate["micro_extract_evidence_bbox_coverage"] == pytest.approx(4.0 / 5.0)
-    assert aggregate["micro_extract_evidence_bbox_coverage"] != pytest.approx(5.0 / 7.0)
     assert aggregate["avg_parse_field_iou"] == 0.625
     assert aggregate["micro_parse_field_iou"] == pytest.approx(3.5 / 5.0)
     assert aggregate["micro_parse_field_iou"] != pytest.approx(100.0 / 200.0)
@@ -183,7 +125,6 @@ def test_runner_uses_avg_for_macro_and_micro_for_pooled_extract_metrics() -> Non
     assert aggregate["micro_parse_field_bbox_recall"] != pytest.approx(100.0 / 200.0)
     assert aggregate["avg_parse_field_text_similarity"] == 0.75
     assert aggregate["micro_parse_field_text_similarity"] == pytest.approx(0.875)
-    assert "macro_extract_evidence_value_pass_rate" not in aggregate
 
 
 # ---------------------------------------------------------------------------
@@ -415,3 +356,33 @@ def test_layout_case_without_annotations_is_not_scored_as_zero(tmp_path: Path, m
     # Unscorable GT (no annotations) is a data issue, not a provider failure
     assert summary.failed == 0
     assert summary.per_example_results == []
+
+
+@pytest.mark.parametrize("success", [True, False])
+def test_extract_operational_stats_include_spend_and_time_beyond_both_quality_windows(success: bool) -> None:
+    results = [
+        EvaluationResult(
+            test_id="early",
+            example_id="early",
+            pipeline_name="p",
+            product_type="extract",
+            success=True,
+            stats=[RunStat(name="cost_usd", value=1.0, unit="$"), RunStat(name="latency_ms", value=1_000, unit="ms")],
+        ),
+        EvaluationResult(
+            test_id="late",
+            example_id="late",
+            pipeline_name="p",
+            product_type="extract",
+            success=success,
+            stats=[
+                RunStat(name="cost_usd", value=2.0, unit="$"),
+                RunStat(name="latency_ms", value=10_800_001, unit="ms"),
+            ],
+        ),
+    ]
+    stats = EvaluationRunner(Path("/tmp/unused"))._aggregate_stats(results)
+    assert stats["cost_usd"]["total"] == 3.0
+    assert stats["latency_ms"]["total"] == 10_801_001
+    assert stats["latency_ms"]["avg"] == 10_801_001 / 2
+    assert stats["latency_ms"]["count"] == stats["cost_usd"]["count"] == 2

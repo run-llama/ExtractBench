@@ -51,6 +51,7 @@ class EvaluationCLI:
         skip_rules: bool = False,
         ontology: str = "basic",
         verified_only: bool = False,
+        omniextractbench: bool = False,
     ) -> int:
         """
         Run evaluation on inference results.
@@ -64,7 +65,7 @@ class EvaluationCLI:
             report_dir: Directory to save evaluation reports (default: output_dir)
             export_csv: Export results to CSV file (default: False)
             export_markdown: Export summary to markdown file (default: False)
-            export_html: Export interactive HTML report (default: False)
+            export_html: Export interactive HTML report (default: True)
             export_rule_csv: Export normalized per-rule results CSV (default: True)
             verbose: Show detailed information about skipped results (default: False)
             force: Force re-evaluation even if results exist (default: False)
@@ -74,6 +75,7 @@ class EvaluationCLI:
             skip_rules: Skip rule-based metric computation in parse evaluation (default: False)
             ontology: Default ontology for layout evaluation when test case omits ontology
                 (e.g. "basic", "canonical")
+            omniextractbench: Include Datalab field-matching diagnostics.
             verified_only: Discard test_rules explicitly marked verified=false before
                 evaluation (default: False)
 
@@ -147,6 +149,8 @@ class EvaluationCLI:
                 skip_rules=skip_rules,
                 layout_ontology=ontology,
                 verified_only=verified_only,
+                collect_grounding=export_html,
+                omniextractbench=omniextractbench,
             )
 
             print(f"Running evaluation on: {output_dir_path}")

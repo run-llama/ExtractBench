@@ -176,7 +176,7 @@ def test_failure_report_retains_known_cost_and_distinguishes_unbilled_from_free(
         summary = RunSummary(errors=[{"example_id": "doc", "error": "failed"}])
         runner._attach_error_costs(summary)
         (runner.output_dir / "_errors.json").write_text(json.dumps(summary.errors), encoding="utf-8")
-        evaluator = EvaluationRunner.__new__(EvaluationRunner)
+        evaluator = EvaluationRunner(output_dir=runner.output_dir)
         entries = evaluator._load_inference_errors(runner.output_dir, pipeline_name=None)
         case = ExtractTestCase(
             test_id="doc", group="g", file_path=source, schema={"type": "object"}, expected_output={}
@@ -256,7 +256,7 @@ def test_cancelled_worker_preserves_stage_charge_before_it_returns(tmp_path: Pat
 def test_report_does_not_publish_billed_subset_as_complete_run_cost(tmp_path: Path) -> None:
     from extract_bench.schemas.evaluation import EvaluationResult
 
-    evaluator = EvaluationRunner.__new__(EvaluationRunner)
+    evaluator = EvaluationRunner(output_dir=tmp_path)
     results = [
         EvaluationResult(
             test_id=str(index),
@@ -368,7 +368,7 @@ def test_cancellation_hook_costs_are_captured_from_controller_thread(
 
 
 @pytest.mark.parametrize("timing", ["on_time", "provider", "normalization"])
-def test_saved_prediction_keeps_observed_output_and_scores_zero_after_deadline(
+def test_retained_prediction_and_bill_survive_execution_cancellation_and_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timing: str
 ) -> None:
     expected = {"answer": 42}
@@ -420,17 +420,19 @@ def test_saved_prediction_keeps_observed_output_and_scores_zero_after_deadline(
 
     evaluator = EvaluationRunner(runner.output_dir, data)
     report = evaluator.run_evaluation(product_type="extract", max_workers=1)
-    assert (report.successful, report.failed) == ((0, 1) if late else (1, 0))
+    assert (report.successful, report.failed) == (1, 0)
     (runner.output_dir / "_errors.json").unlink(missing_ok=True)
     (runner.output_dir / f"{case.test_id}.cost.json").unlink()
     replay = evaluator.run_evaluation(product_type="extract", max_workers=1)
     (row,) = replay.per_example_results
-    assert {metric.metric_name: metric.value for metric in row.metrics}["extract_unified_value_f1"] == float(not late)
+    metrics = {metric.metric_name: metric.value for metric in row.metrics}
+    assert metrics["extract_unified_value_f1"] == metrics["extract_unified_value_f1@30m"] == 1.0
+    assert metrics["extract_unified_value_f1@3h"] == 1.0
     assert replay.aggregate_metrics == report.aggregate_metrics
     stats = {stat.name: stat.value for stat in row.stats}
     assert stats[COST_USD] == 8
     assert stats["latency_ms"] == 1
-    assert (row.error is not None) == late
+    assert row.error is None
 
     def unexpected_retry() -> dict[str, Any]:
         pytest.fail("resume called the provider for a saved attempt")
@@ -452,7 +454,7 @@ def test_malformed_cost_sidecar_preserves_prediction_and_failure_rows(tmp_path: 
     try:
         runner._process_document(source, "doc", ProductType.EXTRACT)
         (runner.output_dir / "doc.cost.json").write_text(content, encoding="utf-8")
-        evaluator = EvaluationRunner.__new__(EvaluationRunner)
+        evaluator = EvaluationRunner(output_dir=runner.output_dir)
         with pytest.warns(UserWarning, match="Unable to read cost accounting"):
             result = evaluator._load_inference_result(runner.output_dir / "doc.result.json")
         assert result is not None

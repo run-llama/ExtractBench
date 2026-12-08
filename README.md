@@ -42,7 +42,7 @@ Report costs using each provider's official public prices intended to remain in 
 - **Grounding F1:** requires both a correct value and correct evidence: the predicted box must overlap an accepted evidence box at IoU 0.5 or higher (word level). Grounding is evaluated on the subset with verified ground-truth evidence for the corresponding metric.
 - **% Perfect:** percentage of documents with 100% Value F1.
 
-In the official benchmark, documents that fail or exceed a 30-minute limit score zero. However, due to the additional thinking required to handle Pro documents, we also maintain an unofficial leaderboard where completed outputs count regardless of elapsed time.
+Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffixed metrics alias the official `@30m` scores. A document completed after a window receives zero credit for that window; completion exactly at the deadline counts. Confidence is pooled over predictions returned within each window. Saved predictions are retained. Cost and latency statistics always include recorded spend and time from all Extract attempts, including failed attempts and predictions beyond either quality window.
 
 </details>
 
@@ -64,7 +64,7 @@ In the official benchmark, documents that fail or exceed a 30-minute limit score
 | 9 | LlamaExtract Agentic | LlamaExtract | 95.65 | 96.06 | 94.79 | 94.73 | 0.01635 | 3.12¢ |
 | 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | — | 2.50¢ |
 
-Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -80,16 +80,16 @@ Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv
     <tr><td align="right">2</td><td>Codex (GPT-6.1 Terra)</td><td align="right"><u>85.69</u></td><td align="right"><u>88.13</u></td><td align="right">81.32</td><td align="right">77.21</td><td align="right">87.42</td><td align="right">88.49</td><td align="right">86.10</td><td align="right">81.15</td></tr>
     <tr><td align="right">3</td><td>Gemini CLI (Gemini 4 Hydrogen)</td><td align="right">85.11</td><td align="right">86.89</td><td align="right">80.34</td><td align="right"><u>86.11</u></td><td align="right">85.97</td><td align="right">87.63</td><td align="right">82.27</td><td align="right">84.23</td></tr>
     <tr><td align="right">4</td><td>LlamaExtract Agentic Plus</td><td align="right">83.25</td><td align="right">83.22</td><td align="right">83.44</td><td align="right">82.84</td><td align="right">88.26</td><td align="right">87.97</td><td align="right">88.48</td><td align="right">90.61</td></tr>
-    <tr><td align="right">5</td><td>LlamaExtract Agentic</td><td align="right">82.33</td><td align="right">81.39</td><td align="right"><u>84.94</u></td><td align="right">81.63</td><td align="right">88.20</td><td align="right">86.95</td><td align="right">90.33</td><td align="right">92.59</td></tr>
-    <tr><td align="right">6</td><td>LlamaExtract Agentic Plus (Max Effort)</td><td align="right">81.78</td><td align="right">80.58</td><td align="right"><strong>85.55</strong></td><td align="right">78.74</td><td align="right">90.02</td><td align="right">89.92</td><td align="right">90.67</td><td align="right">88.10</td></tr>
-    <tr><td align="right">7</td><td>Antigravity CLI (Gemini 4 Hydrogen)</td><td align="right">80.37</td><td align="right">81.97</td><td align="right">76.02</td><td align="right">81.38</td><td align="right">82.32</td><td align="right">84.22</td><td align="right">78.27</td><td align="right">79.65</td></tr>
-    <tr><td align="right">8</td><td>LlamaExtract Cost-Effective</td><td align="right">79.80</td><td align="right">80.99</td><td align="right">77.52</td><td align="right">76.16</td><td align="right">86.28</td><td align="right">86.97</td><td align="right">84.60</td><td align="right">86.41</td></tr>
-    <tr><td align="right">9</td><td>Pi (Tencent Hy4)</td><td align="right">79.53</td><td align="right">79.67</td><td align="right">76.60</td><td align="right"><strong>92.19</strong></td><td align="right">76.67</td><td align="right">77.81</td><td align="right">72.67</td><td align="right">82.24</td></tr>
-    <tr><td align="right">10</td><td>Codex (GPT-6 Sol)</td><td align="right">77.11</td><td align="right">77.61</td><td align="right">75.53</td><td align="right">78.31</td><td align="right">86.50</td><td align="right">87.20</td><td align="right">85.12</td><td align="right">84.82</td></tr>
+    <tr><td align="right">5</td><td>Parseur (AI Engine v4)</td><td align="right">82.70</td><td align="right">83.55</td><td align="right">80.81</td><td align="right">81.31</td><td align="right">88.60</td><td align="right">89.57</td><td align="right">86.11</td><td align="right">89.36</td></tr>
+    <tr><td align="right">6</td><td>LlamaExtract Agentic</td><td align="right">82.33</td><td align="right">81.39</td><td align="right"><u>84.94</u></td><td align="right">81.63</td><td align="right">88.20</td><td align="right">86.95</td><td align="right">90.33</td><td align="right">92.59</td></tr>
+    <tr><td align="right">7</td><td>LlamaExtract Agentic Plus (Max Effort)</td><td align="right">81.78</td><td align="right">80.58</td><td align="right"><strong>85.55</strong></td><td align="right">78.74</td><td align="right">90.02</td><td align="right">89.92</td><td align="right">90.67</td><td align="right">88.10</td></tr>
+    <tr><td align="right">8</td><td>Antigravity CLI (Gemini 4 Hydrogen)</td><td align="right">80.37</td><td align="right">81.97</td><td align="right">76.02</td><td align="right">81.38</td><td align="right">82.32</td><td align="right">84.22</td><td align="right">78.27</td><td align="right">79.65</td></tr>
+    <tr><td align="right">9</td><td>LlamaExtract Cost-Effective</td><td align="right">79.80</td><td align="right">80.99</td><td align="right">77.52</td><td align="right">76.16</td><td align="right">86.28</td><td align="right">86.97</td><td align="right">84.60</td><td align="right">86.41</td></tr>
+    <tr><td align="right">10</td><td>Pi (Tencent Hy4)</td><td align="right">79.53</td><td align="right">79.67</td><td align="right">76.60</td><td align="right"><strong>92.19</strong></td><td align="right">76.67</td><td align="right">77.81</td><td align="right">72.67</td><td align="right">82.24</td></tr>
   </tbody>
 </table>
 
-Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
@@ -246,6 +246,14 @@ uv run extract-bench run <pipeline_name> --test
 
 For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and row identity hints in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
 
+To include [Datalab’s OmniExtractBench scorer](https://github.com/datalab-to/omni_extract_bench/blob/main/docs/METRIC_SPEC.md) in a new run, add the `omniextractbench` extra alongside your provider and pass `--omniextractbench`.
+
+```bash
+uv run --extra llamaextract --extra omniextractbench extract-bench run llamaextract_agentic --omniextractbench
+```
+
+OmniExtractBench scores against the canonical `expected_output` only, so alternate readings accepted by ExtractBench can score as mismatches.
+
 ### Viewing & Comparing Results
 
 Pipeline names resolve to `output/<name>`; pass `output-pro/<name>` paths for Pro results.
@@ -282,6 +290,10 @@ uv run extract-bench evaluation run output/<pipeline_name> --test_cases_dir data
 # Generate detailed HTML report from evaluation results
 uv run extract-bench analysis generate_report --evaluation_dir ./output/<pipeline_name>
 ```
+
+Standalone extraction evaluation requires `expected_output` in each `.test.json`. Field rules supply alternative answers and evidence locations. They cannot substitute for the reference document.
+
+With `--export_html=False`, evaluation skips collecting per-field grounding verdicts. To include them later, rerun `evaluation run` on the saved predictions with `--export_html=True`. This does not rerun inference.
 
 </details>
 

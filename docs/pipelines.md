@@ -54,6 +54,7 @@ uv run extract-bench run <pipeline_name>
 | `pageindex_extract_standard` / `pageindex_extract_pro` | PageIndex Page Extract | Standard or Pro tier; the PDF sent with its extraction job; page citations; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
 | `landingai_ade_v2_extract` | LandingAI ADE v2 | DPT-3 Pro parse (`dpt-3-pro-20261111`) and v2 extract (`extract-20261111`) as async jobs at the standard tier; word-level citations from extraction ranges (atomic grounding) (`LANDING_AI_API_KEY`) |
 | `parseur_extract_v3_vision` | Parseur | AI Vision engine v3; no citations (`PARSEUR_API_KEY`) |
+| `parseur_extract_v4` | Parseur | AI engine v4, with citations enabled (FieldLocations) (`PARSEUR_API_KEY`) |
 | `datalab_extract_turbo` | Datalab Turbo | Image-only extraction; no parsing, citations, or confidence scores |
 | `datalab_extract_fast` | Datalab Fast | Fast extraction with source citations; a separate, free confidence step runs afterward |
 | `datalab_extract_balanced` | Datalab Balanced | Balanced extraction with source citations and inline field verification |

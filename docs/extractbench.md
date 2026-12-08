@@ -106,7 +106,7 @@ Inference runs use a three-hour execution limit per document. Job-status polling
 
 ### Confidence metrics
 
-Pool Value F1 cells across the documents in each leaderboard row using the 30-minute scoring cutoff. Leave unreported or undefined metrics blank.
+Pool Value F1 cells across the documents in each leaderboard row separately for `@30m` and `@3h`. Unsuffixed confidence metrics alias `@30m`. Leave unreported or undefined metrics blank.
 
 - **`Confidence_Coverage`** is the percentage of returned cells with a confidence score, including explicit zeros.
 - **`Confidence_AUGRC`** ranks returned cells and correctly omitted blanks by descending confidence. Missing scores tie with zero. For $N$ ranked cells and $E_k$ errors among the first $k$, raw AUGRC is $\sum_{k=1}^{N} E_k/N^2$, averaged over orderings within ties. Lower is better.

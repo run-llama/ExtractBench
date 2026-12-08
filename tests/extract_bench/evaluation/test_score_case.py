@@ -70,8 +70,32 @@ def test_a_wrong_value_lowers_f1(tmp_path: Path) -> None:
     assert result["value_f1_metadata"]["v_correct"] == 1
 
 
-def test_a_case_with_nothing_to_compare_is_unscorable(tmp_path: Path) -> None:
-    test_json = _write_case(tmp_path / "case", {"data_schema": _SCHEMA, "expected_output": {}, "test_rules": []})
+@pytest.mark.parametrize(
+    ("prediction", "expected_f1"),
+    [
+        ({"flag": 1, "count": 0}, 0.5),
+        ({"flag": True, "count": False}, 0.5),
+        ({"flag": True, "count": 0.0}, 1.0),
+    ],
+)
+def test_json_boolean_and_number_are_distinct(tmp_path: Path, prediction: dict, expected_f1: float) -> None:
+    config = {
+        "data_schema": {
+            "type": "object",
+            "properties": {"flag": {"type": "boolean"}, "count": {"type": "number"}},
+        },
+        "expected_output": {"flag": True, "count": 0},
+    }
+    case = load_extract_test_case(_write_case(tmp_path / "case", config))
+
+    result = score_extract_prediction(case, prediction)
+
+    assert result["metrics"]["extract_unified_value_f1"] == pytest.approx(expected_f1)
+
+
+@pytest.mark.parametrize("config", [_config(expected_output=None), _config(expected_output={}, _field_rules={})])
+def test_a_case_with_nothing_to_compare_is_unscorable(tmp_path: Path, config: dict) -> None:
+    test_json = _write_case(tmp_path / "case", config)
     case = load_extract_test_case(test_json)
 
     result = score_extract_prediction(case, {"manager": "anything"})

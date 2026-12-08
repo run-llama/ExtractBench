@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
+import sys
+from unittest.mock import Mock
+
 import pytest
 
 pytest.importorskip("PIL", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
 from extract_bench.inference.providers.parse.anthropic import AnthropicProvider
-
-
-def _provider_for_model(model: str) -> AnthropicProvider:
-    provider = object.__new__(AnthropicProvider)
-    provider._model = model
-    return provider
 
 
 @pytest.mark.parametrize(
@@ -29,8 +26,15 @@ def _provider_for_model(model: str) -> AnthropicProvider:
         ("claude-unknown-model", (0.0, 0.0, 0.0, 0.0)),
     ],
 )
-def test_get_pricing_resolves_longest_prefix(model: str, expected: tuple[float, float, float, float]) -> None:
-    assert _provider_for_model(model)._get_pricing() == expected
+def test_get_pricing_resolves_longest_prefix(
+    model: str,
+    expected: tuple[float, float, float, float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
+    monkeypatch.setitem(sys.modules, "anthropic", Mock())
+    provider = AnthropicProvider("anthropic", {"model": model})
+    assert provider._get_pricing() == expected
 
 
 def test_extract_usage_reads_cache_tokens() -> None:

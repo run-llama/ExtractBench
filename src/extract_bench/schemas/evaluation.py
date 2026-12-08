@@ -19,6 +19,22 @@ from extract_bench.schemas.metrics import ConfusionMatrixMetrics
 __all__ = ["EvaluationResult", "EvaluationSummary", "MetricValue", "RunStat"]
 
 
+type ReportLocation = tuple[int, tuple[float, float, float, float] | None]
+
+
+class GroundingDiagnostic(BaseModel):
+    """One aligned or one-sided field, with 1-based pages and normalized xywh boxes."""
+
+    gt_path: str | None = None
+    pred_path: str | None = None
+    value_pass: bool | None = None
+    page_pass: bool | None = None
+    grounded_pass: bool | None = None
+    iou: float | None = None
+    gt: list[ReportLocation] = Field(default_factory=list)
+    pred: list[ReportLocation] = Field(default_factory=list)
+
+
 class EvaluationResult(BaseModel):
     """Evaluation result for a single example."""
 
@@ -31,6 +47,11 @@ class EvaluationResult(BaseModel):
     diagnostic_metrics: list[MetricValue] = Field(
         default_factory=list,
         description="High-cardinality diagnostic metric scores excluded from headline metric menus",
+    )
+    grounding_diagnostics: list[GroundingDiagnostic] | None = Field(
+        default=None,
+        exclude_if=lambda rows: rows is None,
+        description="Opt-in detailed report rows for the official scoring window",
     )
     error: str | None = Field(default=None, description="Error message if evaluation failed")
     evaluated_at: datetime = Field(default_factory=datetime.now, description="Timestamp when evaluation ran")

@@ -8,6 +8,12 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
+- Extract quality metrics now report `@30m` and `@3h` windows; unsuffixed metrics alias `@30m`. Completed predictions after each deadline receive zero credit for that window. Confidence is pooled separately over the predictions returned within each window. Saved predictions are preserved. Cost and latency statistics include all recorded Extract attempts, independently of quality windows and success. Rescore saved outputs before comparing with older reports.
+
+- Field annotations accept `source_policy: "open_ended"` for generative tasks, distinct from `inferred` classification or regression tasks with a specific target answer. This metadata does not change scoring.
+
+- Removed the seven `extract_evidence_*` metrics and their reporting windows. Use `extract_unified_value_f1`, `extract_unified_page_f1` and `extract_unified_grounded_f1` for comparisons. Existing unified scores are unchanged.
+
 - Value, page, and grounding metrics accept equivalent leading minus glyphs in numeric strings. Rescore cached predictions with the same scorer version when comparing results across this change.
 
 - Removed support for the legacy `repeated_structure` schema and dataset metadata, along with `_eval_row_identity` and the provider promotion toggle. Declare arrays under JSON Schema `properties` and use `_identity_hints` for array-record matching hints.

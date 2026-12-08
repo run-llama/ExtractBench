@@ -24,7 +24,7 @@ def _result_with_diagnostics(diagnostic_metrics: list[MetricValue]) -> Evaluatio
 
 
 def test_diagnostic_metrics_are_aggregated_separately(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
 
     aggregate_metrics = runner._aggregate_metrics(
         [
@@ -46,7 +46,7 @@ def test_diagnostic_metrics_are_aggregated_separately(tmp_path) -> None:
 
 
 def test_precision_recall_f1_are_micro_aggregated_from_counts(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
     summary = runner._aggregate_metrics(
         [
             _result(
@@ -101,43 +101,8 @@ def test_precision_recall_f1_are_micro_aggregated_from_counts(tmp_path) -> None:
     assert summary["total_extract_unified_value_precision_fn"] == 9.0
 
 
-def test_extract_evidence_value_pass_rate_reports_document_weighted_and_micro_metrics(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
-    summary = runner._aggregate_metrics(
-        [
-            _result(
-                [
-                    MetricValue(
-                        metric_name="extract_evidence_value_pass_rate",
-                        value=0.0,
-                        metadata={"passed": 0, "total": 1, "verified_passed": 0, "verified_total": 1},
-                    ),
-                ]
-            ),
-            _result(
-                [
-                    MetricValue(
-                        metric_name="extract_evidence_value_pass_rate",
-                        value=0.8,
-                        metadata={"passed": 8, "total": 10, "verified_passed": 4, "verified_total": 4},
-                    ),
-                ]
-            ),
-        ]
-    )
-
-    assert summary["avg_extract_evidence_value_pass_rate"] == pytest.approx(0.4)
-    assert summary["micro_extract_evidence_value_pass_rate"] == pytest.approx(8 / 11)
-    assert summary["micro_verified_extract_evidence_value_pass_rate"] == pytest.approx(4 / 5)
-    assert "headline_extract_evidence_value_pass_rate" not in summary
-    assert summary["total_extract_evidence_value_pass_rate_passed"] == 8.0
-    assert summary["total_extract_evidence_value_pass_rate_evaluated"] == 11.0
-    assert summary["total_verified_extract_evidence_value_pass_rate_passed"] == 4.0
-    assert summary["total_verified_extract_evidence_value_pass_rate_evaluated"] == 5.0
-
-
 def test_extract_field_pass_rates_report_document_weighted_and_micro_metrics(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
     summary = runner._aggregate_metrics(
         [
             _result(
@@ -194,38 +159,8 @@ def test_extract_field_pass_rates_report_document_weighted_and_micro_metrics(tmp
     assert summary["micro_verified_extract_field_attribution_pass_rate"] == pytest.approx(4 / 5)
 
 
-def test_extract_evidence_value_pass_rate_omits_headline_when_verified_counts_absent(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
-    summary = runner._aggregate_metrics(
-        [
-            _result(
-                [
-                    MetricValue(
-                        metric_name="extract_evidence_value_pass_rate",
-                        value=1.0,
-                        metadata={"passed": 1, "total": 1},
-                    ),
-                ]
-            ),
-            _result(
-                [
-                    MetricValue(
-                        metric_name="extract_evidence_value_pass_rate",
-                        value=0.5,
-                        metadata={"passed": 1, "total": 2},
-                    ),
-                ]
-            ),
-        ]
-    )
-
-    assert summary["avg_extract_evidence_value_pass_rate"] == pytest.approx(0.75)
-    assert summary["micro_extract_evidence_value_pass_rate"] == pytest.approx(2 / 3)
-    assert "headline_extract_evidence_value_pass_rate" not in summary
-
-
 def test_array_record_metrics_report_macro_and_micro_aggregates(tmp_path) -> None:
-    runner = object.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
     summary = runner._aggregate_metrics(
         [
             _result(

@@ -360,10 +360,7 @@ def test_declared_identity_falls_back_for_non_dict_rows() -> None:
 
 
 def test_declared_identity_tolerates_identity_surface_drift() -> None:
-    """Surface-form drift in an identity cell (trailing punctuation, numeric
-    formatting) must still pair the row — aligned with the v0.2 evidence
-    alignment's stable_value_key normalization — not hard-zero it. The
-    drifted cell itself still pays its per-field score after pairing."""
+    """Pair rows despite formatting drift, while still scoring the identity cell."""
     keys = {("line_items",): ["item_no"]}
 
     expected = {"line_items": [{"item_no": "0001", "description": "ALPHA", "amount": 100}]}
@@ -386,9 +383,7 @@ def test_declared_identity_tolerates_identity_surface_drift() -> None:
 
 
 def test_assignment_pairing_falls_back_to_index_beyond_pair_cap(monkeypatch: Any) -> None:
-    """Beyond the bounded pair budget (mirroring the v0.2 adapter's pass-2
-    cap) the n×m assignment is skipped and index pairing applies, so
-    pathological very-long arrays don't stall the evaluator."""
+    """Use index pairing when the assignment matrix exceeds the pair budget."""
     import extract_bench.evaluation.metrics.extract.json_subset_match as jsm
 
     expected = {"rows": [{"a": i} for i in range(3)]}
@@ -409,10 +404,8 @@ def test_normalize_date_string_probe_is_comma_scoped() -> None:
     assert normalize_date_string("March 27 1956") == "1956-03-27"
 
 
-# Input immutability. The evaluator scores the same `expected_output` object
-# several times (overall accuracy, per-field accuracy, per-schema-group
-# accuracy, the evidence metrics), and its ground-truth normalization only
-# shallow-copies, so payment_details entries are shared across those calls. Any
+# Accuracy and unified scoring share the same ground truth. A shallow copy
+# preserves references to nested payment_details entries, so any
 # in-place rewrite inside the alias normalization silently changes what every
 # later call is scored against.
 

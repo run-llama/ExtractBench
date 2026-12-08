@@ -87,10 +87,14 @@ def _normalize_text(value: str) -> str:
     return _WS_RE.sub(" ", _PUNCT_RE.sub(" ", value)).strip().lower()
 
 
-def unwrap_value(value: Any) -> Any:
-    if isinstance(value, dict) and set(value) == {"value"}:
-        return value["value"]
-    return value
+def unwrap_value(value: Any, *, data_schema: Mapping[str, Any] | None = None) -> Any:
+    if not isinstance(value, dict) or len(value) != 1 or "value" not in value:
+        return value
+    # A schema-declared value property is document content, even when it is
+    # the only property left after evaluation exclusions.
+    if data_schema is not None and "value" in schema_properties(resolve_refs(dict(data_schema))):
+        return value
+    return value["value"]
 
 
 def normalize_dates_deep(value: Any) -> Any:
@@ -122,6 +126,19 @@ def normalize_ws(value: str) -> str:
     return normalized
 
 
+def same_json_value(left: Any, right: Any) -> bool:
+    """Compare JSON values without treating booleans as numbers."""
+    if left != right:
+        return False
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(same_json_value(a, b) for a, b in zip(left, right, strict=True))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(same_json_value(value, right[key]) for key, value in left.items())
+    return bool(left == right)
+
+
 def cell_match[K: CellKey](
     expected: Any,
     actual: Any,
@@ -141,15 +158,14 @@ def cell_match[K: CellKey](
         )
     if isinstance(expected, str) and isinstance(actual, str):
         return normalize_ws(expected) == normalize_ws(actual)
-    # JSON scalars compare with ``==`` (``0 != None``).
-    return bool(expected == actual)
+    return same_json_value(expected, actual)
 
 
 _UNHASHABLE = object()
 
 
 def _eq_key(value: Any) -> Any:
-    """Hashable snapshot of Python ``==`` for intern (not the string-cell rule).
+    """Hashable snapshot of typed JSON equality (not the string-cell rule).
 
     JSON containers freeze to tagged tuples so intern keys stay plain hashable
     values (no FrozenDict) and JSON-dump after replacing tuples with lists:
@@ -160,6 +176,8 @@ def _eq_key(value: Any) -> Any:
     freeze (mixed incomparable dict keys, a set, ...) stays ``_UNHASHABLE`` so
     that column falls back to pairwise compare.
     """
+    if isinstance(value, bool):
+        return ("b", value)
     if isinstance(value, list):
         parts = tuple(_eq_key(item) for item in value)
         if any(part is _UNHASHABLE for part in parts):
@@ -192,7 +210,7 @@ def _cell_key(
     """Hashable interning key that mirrors ``cell_match`` for non-fuzzy fields.
 
     Two cells share a key iff ``cell_match`` returns True (strings compared
-    with ``normalize_ws``, everything else by ``==``). Strings are tagged
+    with ``normalize_ws``, everything else by ``same_json_value``). Strings are tagged
     apart from non-strings so a normalized string can never collide with a
     look-alike scalar, exactly as ``cell_match`` keeps its str/str branch
     distinct from the ``==`` fallback. List and dict cells freeze to tagged
@@ -205,13 +223,7 @@ def _cell_key(
     """
     if isinstance(value, str):
         return ("s", normalize_ws(value))
-    if isinstance(value, (list, dict)):
-        return _eq_key(value)
-    try:
-        hash(value)
-    except TypeError:
-        return _UNHASHABLE
-    return ("v", value)
+    return _eq_key(value)
 
 
 def _intern_field[K: CellKey](
@@ -375,8 +387,8 @@ def _add_fuzzy_column_mismatches[K: CellKey](
                 )
                 if expected_norm is not None and actual_norm is not None
                 # Not two strings: ``cell_match`` skips both string branches
-                # and falls through to the plain ``==`` compare.
-                else not bool(expected_value == actual_value)
+                # and falls through to typed JSON equality.
+                else not same_json_value(expected_value, actual_value)
             )
             for expected_norm, expected_value in expected_cells
         ]
@@ -405,34 +417,51 @@ def mismatch_cost_matrix[K: CellKey](
     if na == 0 or ne == 0:
         return cost
     for field in subfields:
-        field_schema = (field_schemas or {}).get(field)
-        threshold = fuzzy_field_thresholds.get(field)
-        interned = None
-        if threshold is None:
-            interned = _intern_field(actual_list, expected_list, field, field_schema)
-        if interned is not None:
-            act_ids, exp_ids = interned
-            cost += act_ids[:, None] != exp_ids[None, :]
-            continue
-        if threshold is not None:
-            _add_fuzzy_column_mismatches(cost, actual_list, expected_list, field, threshold=threshold)
-            continue
-        # Unhashable cell in an exact column: original per-pair compare, this column only.
-        for i, actual_row in enumerate(actual_list):
-            actual_dict = actual_row if isinstance(actual_row, dict) else {}
-            actual_value = actual_dict.get(field)
-            cost_row = cost[i]
-            for j, expected_row in enumerate(expected_list):
-                expected_dict = expected_row if isinstance(expected_row, dict) else {}
-                if not cell_match(
-                    expected_dict.get(field),
-                    actual_value,
-                    field,
-                    fuzzy_field_thresholds=fuzzy_field_thresholds,
-                    field_schema=field_schema,
-                ):
-                    cost_row[j] += 1
+        add_column_mismatches(
+            cost,
+            actual_list,
+            expected_list,
+            field,
+            fuzzy_field_thresholds=fuzzy_field_thresholds,
+            field_schema=(field_schemas or {}).get(field),
+        )
     return cost
+
+
+def add_column_mismatches[K: CellKey](
+    cost: np.ndarray,
+    actual_list: Sequence[Any],
+    expected_list: Sequence[Any],
+    field: K,
+    *,
+    fuzzy_field_thresholds: Mapping[K, float],
+    field_schema: Any = None,
+) -> None:
+    """Accumulate one field into the shared actual-by-expected cost matrix."""
+    threshold = fuzzy_field_thresholds.get(field)
+    if threshold is not None:
+        _add_fuzzy_column_mismatches(cost, actual_list, expected_list, field, threshold=threshold)
+        return
+    interned = _intern_field(actual_list, expected_list, field, field_schema)
+    if interned is not None:
+        act_ids, exp_ids = interned
+        cost += act_ids[:, None] != exp_ids[None, :]
+        return
+    # Unhashable cell in an exact column: original per-pair compare, this column only.
+    for i, actual_row in enumerate(actual_list):
+        actual_dict = actual_row if isinstance(actual_row, dict) else {}
+        actual_value = actual_dict.get(field)
+        cost_row = cost[i]
+        for j, expected_row in enumerate(expected_list):
+            expected_dict = expected_row if isinstance(expected_row, dict) else {}
+            if not cell_match(
+                expected_dict.get(field),
+                actual_value,
+                field,
+                fuzzy_field_thresholds=fuzzy_field_thresholds,
+                field_schema=field_schema,
+            ):
+                cost_row[j] += 1
 
 
 def _assign_rows(
@@ -636,8 +665,8 @@ def compute_array_record_match_counts(
     exact-row matches are peeled exceeds ``_MAX_RESIDUAL_ASSIGNMENT_CELLS``.
     Otherwise pairing stays keyless.
     """
-    expected = unwrap_value(expected)
-    actual = unwrap_value(actual)
+    expected = unwrap_value(expected, data_schema=data_schema)
+    actual = unwrap_value(actual, data_schema=data_schema)
     if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
         return None
     if normalize_dates:

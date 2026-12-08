@@ -217,8 +217,7 @@ class FieldEvidence(BaseModel):
     """One accepted location for a field's value (v0.2 evidence list entry).
 
     A leaf can have multiple evidence entries (the same answer printed in different
-    places, or alternate canonical forms). Pipelines pass v0.2 evidence metrics
-    if they match an accepted entry. Values may be scalars, arrays, or shallow
+    places, or alternate canonical forms). Values may be scalars, arrays, or shallow
     objects depending on the extraction schema.
     """
 
@@ -308,6 +307,14 @@ class ExtractFieldTestRule(BaseModel):
             "{'text': 'case_insensitive', 'category': 'enum'}. None = legacy default."
         ),
     )
+    exclude_from_metrics: bool = Field(
+        default=False,
+        description=(
+            "Evaluation-only exclusion from matching and metric denominators. "
+            "Use a schema field path with [] for all array rows, such as rows[].confidence. "
+            "This does not alter the extraction schema, request, reference or saved prediction."
+        ),
+    )
     normalizers: list[str] = Field(
         default_factory=list,
         description=(
@@ -352,9 +359,14 @@ class ExtractFieldTestRule(BaseModel):
         default=True,
         description="v0.2: when False, pipeline may pass M1 with no grounding evidence.",
     )
-    source_policy: Literal["verbatim", "computed", "inferred"] = Field(
+    source_policy: Literal["verbatim", "computed", "inferred", "open_ended"] = Field(
         default="verbatim",
-        description="v0.2: how the value originates in the source (verbatim, computed, inferred).",
+        description=(
+            "How the value originates in the source: verbatim, computed, inferred, or open_ended. "
+            "Inferred fields are discriminative tasks (classification or regression) with a specific "
+            "target answer. Open-ended fields are generative tasks, such as free-text summaries. "
+            "This metadata does not change scoring."
+        ),
     )
     max_evidence: int | None = Field(
         default=None,

@@ -1,10 +1,7 @@
 """Unified evidence + array-record extract metric.
 
-One metric that subsumes both `array_record_*` (keyless Hungarian row matching,
-order-insensitive, value-aware) and the v0.2 `extract_evidence_*` family
-(OR-acceptable evidence values + page/bbox grounding) -- with NONE of the
-`match_by`-rule dependence that makes the evidence metric cascade on dropped or
-reordered rows.
+Value, page and grounding scores share an array assignment. Each matched
+prediction is compared with the accepted answers and their locations.
 
 Design
 ------
@@ -101,6 +98,7 @@ from scipy.optimize import linear_sum_assignment
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     DEFAULT_FUZZY_FIELD_THRESHOLDS,
     RESERVED_OUTPUT_KEYS,
+    add_column_mismatches,
     array_item_properties,
     array_subfield_names,
     as_rows,
@@ -111,7 +109,12 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     normalize_dates_deep,
     normalize_ws,
     peel_exact_row_matches,
+    same_json_value,
     unwrap_value,
+)
+from extract_bench.evaluation.metrics.extract.field_exclusions import (
+    project_evaluation_citations,
+    project_evaluation_fields,
 )
 from extract_bench.evaluation.metrics.extract.json_subset_match import normalize_date_string
 from extract_bench.inference.providers.extract.citations import format_field_path
@@ -120,7 +123,7 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
     schema_items,
     schema_properties,
 )
-from extract_bench.schemas.evaluation import MetricValue
+from extract_bench.schemas.evaluation import GroundingDiagnostic, MetricValue, ReportLocation
 from extract_bench.test_cases.extract_field_paths import parse_field_path
 from extract_bench.test_cases.schema import ExtractFieldTestRule, iter_rule_evidence
 
@@ -289,13 +292,15 @@ ENVELOPE_DUPLICATE_IOU = 0.9
 ENVELOPE_PART_COVERAGE = 0.5
 
 
-def _validated_bbox(raw: Sequence[SupportsFloat]) -> BBox | None:
-    """Four finite COCO xywh floats with positive size, else None."""
+def validated_bbox(raw: Sequence[SupportsFloat], *, allow_zero_area: bool = False) -> BBox | None:
+    """Four finite COCO xywh floats; coverage may admit zero-area locations."""
     if len(raw) < 4:
         return None
     box = (float(raw[0]), float(raw[1]), float(raw[2]), float(raw[3]))
     _, _, w, h = box
-    if not all(map(math.isfinite, box)) or w <= 0 or h <= 0:
+    if not all(map(math.isfinite, box)) or w < 0 or h < 0:
+        return None
+    if not allow_zero_area and (w == 0 or h == 0):
         return None
     return box
 
@@ -579,12 +584,36 @@ def _item_pairing_fields(
 
 
 def _flatten_pairing_rows(
-    rows: Sequence[Any],
+    rows: Iterable[Any],
     *,
     paths: Sequence[PairingPath],
     item_sch: Mapping[str, Any],
 ) -> Sequence[Mapping[PairingPath, Any]]:
     return [{path: _read_segments(row, segments=path, item_sch=item_sch) for path in paths} for row in rows]
+
+
+def _child_assignment_cost(inner: np.ndarray, actual: Sequence[int], expected: Sequence[int]) -> int:
+    """Apply missing-row penalties after assignment so they cannot change the selected pairs."""
+    rows, cols = linear_sum_assignment(inner)
+    paired = int(inner[rows, cols].sum())
+    if len(actual) > len(expected):
+        paired += sum(actual) - sum(actual[i] for i in rows)
+    elif len(expected) > len(actual):
+        paired += sum(expected) - sum(expected[i] for i in cols)
+    return paired
+
+
+def _distinct_arrays(arrays: list[list[Any]]) -> tuple[list[list[Any]], np.ndarray]:
+    """Return one representative per typed JSON array and the mapping back to parent rows."""
+    try:
+        ids = intern_cell_values(arrays, ())
+    except RecursionError:
+        # Interning traverses even undeclared fields, which can be deeper than the scored schema.
+        ids = None
+    if ids is None:
+        return arrays, np.arange(len(arrays))
+    _, first, positions = np.unique(ids[0], return_index=True, return_inverse=True)
+    return [arrays[i] for i in first], positions
 
 
 def _fuzzy_for_paths(
@@ -774,10 +803,14 @@ class Scorer:
         evidence_targets: Mapping[str, Sequence[ValueEvidence]],
         ordered_arrays: frozenset[str],
         graded_cells: list[GradedCell] | None = None,
+        diagnostics: list[GroundingDiagnostic] | None = None,
+        annotated: frozenset[str] = frozenset(),
         value_cells: MutableSequence[ValueCell] | None = None,
     ) -> None:
         self._alt = alt_values
         self._cells = graded_cells
+        self._diagnostics = diagnostics
+        self._annotated = annotated
         self._value_cells = value_cells
         self._ev_boxes = evidence_boxes
         self._ev_pages = evidence_pages
@@ -821,54 +854,76 @@ class Scorer:
                 if alt is None or len(alt) == 0:
                     continue
                 canon = _read_segments(erow, segments=path, item_sch=item_sch)
-                if any(value != canon for value in alt):
+                if any(not same_json_value(value, canon) for value in alt):
                     return True
         return False
 
-    def _object_array_pair_cost(
+    def _child_cost_columns(
         self,
-        exp_val: Any,
-        act_val: Any,
+        predicted: Sequence[Sequence[Any]],
+        expected: Sequence[Sequence[Any]],
         *,
         schema: Mapping[str, Any],
-        gt_path: str,
-    ) -> int:
-        """F1-aligned mismatch for one nested object-array under an already-paired parent."""
-        exp_rows = as_rows(exp_val)
-        act_rows = as_rows(act_val)
+        gt_paths: Sequence[str],
+    ) -> Iterator[np.ndarray]:
+        """Share child comparisons across parents, but solve each pair's assignment separately."""
         item_sch = array_item_properties(schema)
         names = array_subfield_names(schema)
-        if len(names) == 0:
-            return 0
-        if len(exp_rows) == 0 or len(act_rows) == 0:
-            return sum(_row_leaf_count(row, item_sch=item_sch, names=names) for row in exp_rows) + sum(
-                _row_leaf_count(row, item_sch=item_sch, names=names) for row in act_rows
-            )
-        inner_paths, _, _ = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
-        inner = self._pairing_cost_matrix(
-            act_rows,
-            exp_rows,
-            item_sch=item_sch,
-            subfield_names=names,
-            gt_field=gt_path,
-            use_alts=self._gold_needs_configured_match(
-                exp_rows=exp_rows, pairing_paths=inner_paths, gt_field=gt_path, item_sch=item_sch
-            ),
-        )
-        row_ind, col_ind = linear_sum_assignment(inner)
-        paired = int(inner[row_ind, col_ind].sum())
-        matched_exp = {int(i) for i in col_ind}
-        matched_act = {int(j) for j in row_ind}
-        unmatched = sum(
-            _row_leaf_count(exp_rows[i], item_sch=item_sch, names=names)
-            for i in range(len(exp_rows))
-            if i not in matched_exp
-        ) + sum(
-            _row_leaf_count(act_rows[j], item_sch=item_sch, names=names)
-            for j in range(len(act_rows))
-            if j not in matched_act
-        )
-        return paired + unmatched
+        paths, schemas, children = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
+        configured = [
+            self._gold_needs_configured_match(exp_rows=rows, pairing_paths=paths, gt_field=gt_path, item_sch=item_sch)
+            for rows, gt_path in zip(expected, gt_paths, strict=True)
+        ]
+
+        def prepare(groups: Sequence[Sequence[Any]]) -> list[tuple[slice, list[int]]]:
+            offset = 0
+            spans = []
+            for group in groups:
+                penalties = [_row_leaf_count(row, item_sch=item_sch, names=names) for row in group]
+                spans.append((slice(offset, offset + len(group)), penalties))
+                offset += len(group)
+            return spans
+
+        act_spans = prepare(predicted)
+        exp_spans = prepare(expected)
+        # Only pool comparisons when child costs are independent of their gold
+        # path. Keep the original matrix boundaries for deeper arrays, custom
+        # comparisons and tables that would exceed the dense matrix budget.
+        na, ne = sum(map(len, predicted)), sum(map(len, expected))
+        pooled = None
+        if len(children) == 0 and not any(configured) and 0 < na * ne <= _GROUNDED_MAX_CELLS:
+            # A wide, sparse schema can have many more projected values than
+            # matrix cells. Keep only one field per child row in memory.
+            pooled = np.zeros((na, ne), dtype=np.int16)
+            fuzzy = _fuzzy_for_paths(paths, fuzzy=self._fuzzy)
+            for path in paths:
+                add_column_mismatches(
+                    pooled,
+                    _flatten_pairing_rows(chain.from_iterable(predicted), paths=(path,), item_sch=item_sch),
+                    _flatten_pairing_rows(chain.from_iterable(expected), paths=(path,), item_sch=item_sch),
+                    path,
+                    fuzzy_field_thresholds=fuzzy,
+                    field_schema=schemas[path],
+                )
+        for i, (exp_slice, exp_counts) in enumerate(exp_spans):
+            column = np.empty(len(predicted), dtype=np.int32)
+            for j, (act_slice, act_counts) in enumerate(act_spans):
+                if len(act_counts) == 0 or len(exp_counts) == 0:
+                    column[j] = sum(act_counts) + sum(exp_counts)
+                    continue
+                if pooled is not None:
+                    inner = pooled[act_slice, exp_slice]
+                else:
+                    inner = self._pairing_cost_matrix(
+                        predicted[j],
+                        expected[i],
+                        item_sch=item_sch,
+                        subfield_names=names,
+                        gt_field=gt_paths[i],
+                        use_alts=configured[i],
+                    )
+                column[j] = _child_assignment_cost(inner, act_counts, exp_counts)
+            yield column
 
     def _pairing_cost_matrix(
         self,
@@ -899,7 +954,7 @@ class Scorer:
                     alt = self._alt.get(f"{gt_field}[{i}].{_gt_rel_path(path)}")
                     cand = [canon]
                     if alt:
-                        cand += [v for v in alt if v != canon and v not in cand]
+                        cand.extend(v for v in alt if not any(same_json_value(v, old) for old in cand))
                     row_cands.append(cand)
                 exp_cands.append(row_cands)
             for j, arow in enumerate(act_rows):
@@ -927,20 +982,19 @@ class Scorer:
             ).astype(np.int32, copy=False)
         else:
             cost = np.zeros((na, ne), dtype=np.int32)
-        if array_fields:
-            extra = np.zeros((na, ne), dtype=np.int32)
-            for j, arow in enumerate(act_rows):
-                for i, erow in enumerate(exp_rows):
-                    extra[j, i] = sum(
-                        self._object_array_pair_cost(
-                            _read_segments(erow, segments=path, item_sch=item_sch),
-                            _read_segments(arow, segments=path, item_sch=item_sch),
-                            schema=array_schema,
-                            gt_path=f"{gt_field}[{i}].{_gt_rel_path(path)}",
-                        )
-                        for path, array_schema in array_fields
-                    )
-            cost = cost + extra
+        # Gold rows can have different alternate answers and normalizers at the
+        # same child path. Reuse costs only across identical predicted arrays,
+        # keeping every parent row in its original position for assignment.
+        for path, array_schema in array_fields:
+            if len(array_item_properties(array_schema)) == 0:
+                continue
+            predicted = [as_rows(_read_segments(row, segments=path, item_sch=item_sch)) for row in act_rows]
+            distinct, positions = _distinct_arrays(predicted)
+            expected = [as_rows(_read_segments(row, segments=path, item_sch=item_sch)) for row in exp_rows]
+            gt_paths = [f"{gt_field}[{i}].{_gt_rel_path(path)}" for i in range(ne)]
+            columns = self._child_cost_columns(distinct, expected, schema=array_schema, gt_paths=gt_paths)
+            for i, column in enumerate(columns):
+                cost[:, i] += column[positions]
         return cost
 
     def _value_match(self, gt_path: str, canonical: Any, actual: Any, field: str) -> bool:
@@ -985,7 +1039,11 @@ class Scorer:
         matched = self._value_match(gt_path, canonical, actual, field)
         locations = self._ev_targets.get(gt_path, ())
         eligible_evidence = None
-        if matched and len(locations) > 1 and (ground or self._value_cells is not None):
+        if (
+            matched
+            and len(locations) > 1
+            and (ground or self._value_cells is not None or self._diagnostics is not None)
+        ):
             eligible_evidence = matching_value_evidence(
                 locations,
                 actual,
@@ -1004,11 +1062,36 @@ class Scorer:
                 boxed, paged = self._match_grounding(pred_path, locations)
                 c.g_correct += int(boxed)
                 c.p_correct += int(paged)
-        if self._cells is not None and ground:
-            cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed)
-            if cell is not None:
+        if self._cells is not None or self._diagnostics is not None:
+            cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed) if ground else None
+            if self._cells is not None and cell is not None:
                 self._cells.append(cell)
+            if self._diagnostics is not None and (gt_path in self._annotated or pred_path in self._pred_pages):
+                row = self._diagnostic(gt_path, pred_path, matched, eligible_evidence)
+                if cell is not None:
+                    row.page_pass = cell.page_correct if cell.page_claim else None
+                    if cell.grounded_claim:
+                        row.grounded_pass = cell.grounded_correct
+                        row.iou = _best_iou(locations, cell.pred_boxes)
+                self._diagnostics.append(row)
         return matched
+
+    def _diagnostic(
+        self,
+        gt: str | None,
+        pred: str | None,
+        correct: bool | None,
+        eligible: Sequence[ValueEvidence] | None = None,
+    ) -> GroundingDiagnostic:
+        row = GroundingDiagnostic(gt_path=gt, pred_path=pred, value_pass=correct)
+        if eligible is not None:
+            boxes = [(b.page, b.box) for group in eligible for b in group.boxes]
+            row.gt = _locations(boxes, {p for group in eligible for p in group.pages})
+        elif gt is not None and gt in self._ev_pages:
+            row.gt = _locations(self._ev_boxes.get(gt, ()), self._ev_pages[gt])
+        if pred is not None and pred in self._pred_pages:
+            row.pred = _locations(self._pred_boxes.get(pred, ()), self._pred_pages[pred])
+        return row
 
     def _graded_cell(
         self,
@@ -1083,6 +1166,8 @@ class Scorer:
                 return
         if self._value_cells is not None:
             self._value_cells.append(ValueCell(path if expected else None, None if expected else path, False))
+        if self._diagnostics is not None and path in (self._annotated if expected else self._pred_pages):
+            self._diagnostics.append(self._diagnostic(path if expected else None, None if expected else path, False))
         if expected:
             c.expected += 1
             if ground:
@@ -1142,7 +1227,7 @@ class Scorer:
                 if (
                     ids is not None
                     and path not in self._normalizers
-                    and all(alt == value for alt in self._alt.get(path, ()))
+                    and all(same_json_value(alt, value) for alt in self._alt.get(path, ()))
                 ):
                     actual_ids, expected_ids = ids
                     weights += actual_ids == expected_ids[i]
@@ -1170,6 +1255,7 @@ class Scorer:
         probe = copy(self)
         probe._value_cells = None
         probe._cells = None
+        probe._diagnostics = None
 
         def matched_values(i: int, j: int) -> int:
             counts = _Counts()
@@ -1185,10 +1271,10 @@ class Scorer:
             exp_end, act_end = len(exp_rows), len(act_rows)
             start = 0
             pairs: dict[int, int] = {}
-            while start < min(exp_end, act_end) and exp_rows[start] == act_rows[start]:
+            while start < min(exp_end, act_end) and same_json_value(exp_rows[start], act_rows[start]):
                 pairs[start] = start
                 start += 1
-            while start < min(exp_end, act_end) and exp_rows[exp_end - 1] == act_rows[act_end - 1]:
+            while start < min(exp_end, act_end) and same_json_value(exp_rows[exp_end - 1], act_rows[act_end - 1]):
                 exp_end -= 1
                 act_end -= 1
                 pairs[exp_end] = act_end
@@ -1513,6 +1599,12 @@ class Scorer:
             in_e, ev = lookup(expected, name, schema)
             in_a, av = lookup(actual, name, schema)
             self._score_pair(name, name, in_e, ev, in_a, av, schema, c)
+        if self._diagnostics is not None:
+            # Containers and scalar-array elements can have overlays without a graded alignment.
+            for path in sorted(self._ev_pages.keys() - {row.gt_path for row in self._diagnostics}):
+                self._diagnostics.append(self._diagnostic(path, None, None))
+            for path in sorted(self._pred_pages.keys() - {row.pred_path for row in self._diagnostics}):
+                self._diagnostics.append(self._diagnostic(None, path, None))
         return c
 
 
@@ -1545,7 +1637,7 @@ def build_rule_indexes(
         for e in entries:
             if e.page is not None:
                 pages.setdefault(path, set()).add(int(e.page))
-                parsed = _validated_bbox(e.bbox) if e.bbox is not None else None
+                parsed = validated_bbox(e.bbox) if e.bbox is not None else None
                 if parsed is not None:
                     boxes.setdefault(path, []).append((int(e.page), parsed))
     return alt, boxes, pages, normalizers
@@ -1567,7 +1659,7 @@ def build_evidence_targets(field_rules: Sequence[ExtractFieldTestRule]) -> Targe
         for e in iter_rule_evidence(rule):
             if e.page is None or e.bbox is None:
                 continue
-            parsed = _validated_bbox(e.bbox)
+            parsed = validated_bbox(e.bbox)
             if parsed is None:
                 continue
             items.setdefault(rule.field_path, []).append((int(e.page), parsed, bool(e.coarse)))
@@ -1597,13 +1689,13 @@ def build_value_evidence(
                 continue
             value = normalize_dates_deep(entry.value) if normalize_dates else entry.value
             for group_value, group_pages, group_boxes in entries_by_value:
-                if group_value == value:
+                if same_json_value(group_value, value):
                     pages, boxes = group_pages, group_boxes
                     break
             else:
                 pages, boxes = set(), []
                 entries_by_value.append((value, pages, boxes))
-            box = _validated_bbox(entry.bbox) if entry.bbox is not None else None
+            box = validated_bbox(entry.bbox) if entry.bbox is not None else None
             if box is None:
                 pages.add(page)
             else:
@@ -1684,6 +1776,31 @@ def group_evidence_targets(
     return out
 
 
+def _touching_union(box: BBox, boxes: Sequence[BBox]) -> BBox | None:
+    """Only citations overlapping the envelope contribute to its union."""
+    return union_xywh([pb for pb in boxes if _inter_xywh(box, pb) > 0.0])
+
+
+def _locations(boxes: Sequence[PageBBox], pages: set[int]) -> list[ReportLocation]:
+    locations: list[ReportLocation] = list(boxes)
+    locations.extend((page, None) for page in sorted(pages - {p for p, _ in boxes}))
+    return locations
+
+
+def _best_iou(locations: Sequence[ValueEvidence], pred: Sequence[PageBBox]) -> float:
+    """Geometric overlap only. The verdict also requires value and envelope-part matches."""
+    best = 0.0
+    for page, box, parts in chain.from_iterable(group.targets for group in locations):
+        boxes = [pb for pp, pb in pred if pp == page]
+        if len(parts) > 0:
+            union = _touching_union(box, boxes)
+            if union is not None:
+                boxes.append(union)
+        for candidate in boxes:
+            best = max(best, iou_xywh(box, candidate))
+    return best
+
+
 def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou_threshold: float) -> bool:
     """Match one evidence target against citation boxes.
 
@@ -1699,8 +1816,7 @@ def evidence_target_hit(target: EvidenceTarget, pred: Sequence[PageBBox], *, iou
     if any(iou_xywh(box, pb) >= iou_threshold for pb in boxes):
         covered = True
     elif len(parts) > 0:
-        touching = [pb for pb in boxes if _inter_xywh(box, pb) > 0.0]
-        union = union_xywh(touching) if len(touching) > 0 else None
+        union = _touching_union(box, boxes)
         covered = union is not None and iou_xywh(box, union) >= iou_threshold
     else:
         covered = False
@@ -1727,7 +1843,7 @@ def index_citations(
         if not path or page is None:
             continue
         pages.setdefault(path, set()).add(int(page))
-        parsed = _validated_bbox(bbox) if isinstance(bbox, (list, tuple)) else None
+        parsed = validated_bbox(bbox) if isinstance(bbox, (list, tuple)) else None
         if parsed is not None:
             boxes.setdefault(path, []).append((int(page), parsed))
     return boxes, pages
@@ -1751,6 +1867,7 @@ def compute_unified_evidence_metrics(
     normalize_dates: bool = True,
     bbox_iou_threshold: float = 0.5,
     graded_cells: list[GradedCell] | None = None,
+    grounding_diagnostics: list[GroundingDiagnostic] | None = None,
     value_cells: MutableSequence[ValueCell] | None = None,
 ) -> list[MetricValue]:
     """Value + grounded precision/recall/F1 with per-array row alignment.
@@ -1762,11 +1879,30 @@ def compute_unified_evidence_metrics(
     would otherwise discard (see ``GradedCell``). It is a pure side-channel: the
     metrics and their metadata are identical either way.
 
+    ``grounding_diagnostics`` adds the aligned paths, eligible locations and IoU
+    for detailed reporting, including annotations without a grading claim.
+
     ``value_cells`` collects every Value-F1 leaf, including one-sided misses
     and cells with no citations. Paths address the normalized scoring inputs.
     """
-    expected = unwrap_value(expected_output)
-    actual = unwrap_value(extracted_data)
+    source_data, source_schema, source_rules = extracted_data, data_schema, field_rules
+    removed_paths: set[str] = set()
+    expected_output, extracted_data, data_schema, field_rules = project_evaluation_fields(
+        expected_output,
+        extracted_data,
+        data_schema,
+        field_rules,
+        removed_paths=removed_paths,
+    )
+    field_citations = project_evaluation_citations(
+        source_data,
+        source_schema,
+        source_rules,
+        field_citations or [],
+        removed_paths=removed_paths,
+    )
+    expected = unwrap_value(expected_output, data_schema=data_schema)
+    actual = unwrap_value(extracted_data, data_schema=data_schema)
     if not isinstance(expected, Mapping) or not isinstance(actual, Mapping):
         return []
     if normalize_dates:
@@ -1806,6 +1942,8 @@ def compute_unified_evidence_metrics(
         fuzzy=fuzzy,
         iou_threshold=bbox_iou_threshold,
         graded_cells=graded_cells,
+        diagnostics=grounding_diagnostics,
+        annotated=frozenset(r.field_path for r in field_rules) if grounding_diagnostics is not None else frozenset(),
         value_cells=value_cells,
         evidence_targets=ev_targets,
         ordered_arrays=_ordered_record_paths(field_rules, resolved),

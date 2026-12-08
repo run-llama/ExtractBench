@@ -35,12 +35,16 @@ from extract_bench.evaluation.evaluators.layoutdet import LayoutDetectionEvaluat
 from extract_bench.evaluation.evaluators.parse import ParseEvaluator
 from extract_bench.evaluation.evaluators.qa import QAEvaluator
 from extract_bench.evaluation.layout_adapters import create_layout_adapter_for_result
+from extract_bench.evaluation.metrics.extract import datalab
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import pooled_leaderboard_confidence
-from extract_bench.evaluation.metrics.field_grounding.extract_adapter import (
-    compute_failure_field_denominator,
+from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields
+from extract_bench.evaluation.scoring_windows import (
+    CONFIDENCE_SIGNAL_COVERAGE,
+    ScoringWindowValues,
+    metric_base_name,
+    windowed_metrics,
 )
 from extract_bench.evaluation.stats import (
-    COST_STAT_NAMES,
     apply_cost_sidecar,
     build_cost_stats,
     build_operational_stats,
@@ -52,7 +56,7 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.schemas.evaluation import EvaluationResult, EvaluationSummary, MetricValue
 from extract_bench.schemas.layout_detection_output import LayoutOutput
-from extract_bench.schemas.pipeline_io import EXECUTION_TIMEOUT_S, InferenceRequest, InferenceResult
+from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
 from extract_bench.test_cases import load_test_cases
 from extract_bench.test_cases.parse_rule_schemas import get_rule_type
@@ -123,33 +127,6 @@ _NON_SCORE_METRICS = frozenset(
     }
 )
 
-# Extract metric names whose successful-path metadata carries pooled
-# ``tp/fp/fn`` counts with the per-doc eligible rule count as denominator
-# (see ``_compute_v02_evidence_metrics`` in
-# ``metrics/field_grounding/extract_adapter.py``: every one of these emits
-# ``tp + fp + fn == total = len(eligible)``). When a doc fails inference we
-# project the failure as ``tp=0, fp=N, fn=0`` for these so the doc counts
-# in pooled (micro) aggregations as ``0/N`` instead of being silently
-# dropped as ``0/0``.
-#
-# Excluded on purpose:
-#  - ``extract_evidence_page_covered_pass_rate`` — denominator is
-#    ``page_qualified``, not the full rule count; mixing ``fp=N`` (=total)
-#    into the pooled denominator would over-penalize via the wrong base.
-#  - ``extract_evidence_bbox_IOU_alignment`` /
-#    ``extract_evidence_bbox_IOU_pass_rate`` — diagnostic metrics that emit
-#    ``tp=fp=fn=0`` on the success path; injecting ``fp=N`` on failure
-#    would surface a brand-new ``micro_*`` aggregate that doesn't exist
-#    today and isn't well-defined as a 0/N pool.
-_EXTRACT_FAILURE_POOLED_METRICS: frozenset[str] = frozenset(
-    {
-        "extract_evidence_value_pass_rate",
-        "extract_evidence_page_pass_rate",
-        "extract_evidence_bbox_coverage",
-        "extract_evidence_bbox_covered_pass_rate",
-    }
-)
-
 # Headline metrics emitted for *every* document of a product type, used only to
 # zero-fill a run in which nothing succeeded at all. In the normal partial-
 # failure path the metric names come from the successful results, which is
@@ -159,10 +136,19 @@ _EXTRACT_FAILURE_POOLED_METRICS: frozenset[str] = frozenset(
 # are conditional on the ground truth carrying evidence boxes, so synthesizing
 # them would invent a denominator the successful path would not have produced.
 _FALLBACK_METRIC_NAMES: dict[str, tuple[str, ...]] = {
-    "extract": (
-        "extract_unified_value_precision",
-        "extract_unified_value_recall",
-        "extract_unified_value_f1",
+    "extract": tuple(
+        metric.metric_name
+        for metric in windowed_metrics(
+            metrics=[
+                MetricValue(metric_name=name, value=0.0)
+                for name in (
+                    "extract_unified_value_precision",
+                    "extract_unified_value_recall",
+                    "extract_unified_value_f1",
+                )
+            ],
+            latency_ms=0,
+        )
     ),
 }
 
@@ -179,34 +165,6 @@ _FAILURE_SYNTHESIS_EXCLUDED_METRIC_PREFIXES: tuple[str, ...] = ("confidence_",)
 
 def _eligible_for_failure_synthesis(metric_name: str) -> bool:
     return not metric_name.startswith(_FAILURE_SYNTHESIS_EXCLUDED_METRIC_PREFIXES)
-
-
-def _build_failure_metric_metadata(
-    metric_name: str,
-    failure_metadata: dict[str, Any],
-    pooled_denom: int,
-) -> dict[str, Any]:
-    """Per-metric metadata for an inference-failed Extract result.
-
-    For metrics in :data:`_EXTRACT_FAILURE_POOLED_METRICS` with a positive
-    denominator, inject ``tp=0, fp=N, fn=0`` so the failure pools into
-    micro aggregations as ``0/N``. Other metrics keep the bare failure
-    marker — the runner aggregator's PRF / pass_rate path is gated on
-    ``tp+fp+fn > 0``, so omitting the counts preserves the current
-    "diagnostic / wrong-denominator metric stays out of micro" behaviour.
-    """
-    md = dict(failure_metadata)
-    if pooled_denom > 0 and metric_name in _EXTRACT_FAILURE_POOLED_METRICS:
-        md.update(
-            {
-                "tp": 0,
-                "fp": pooled_denom,
-                "fn": 0,
-                "total": pooled_denom,
-                "denominator": "inference_failed_synthesised",
-            }
-        )
-    return md
 
 
 # Longest a low-cost eval batch may go with NOTHING completing before the
@@ -369,6 +327,8 @@ def _evaluate_single_worker(
     enable_teds: bool = False,
     skip_rules: bool = False,
     verified_only: bool = False,
+    collect_grounding: bool = False,
+    omniextractbench: bool = False,
 ) -> dict[str, Any]:
     """
     Worker function for parallel evaluation using ProcessPoolExecutor.
@@ -428,7 +388,7 @@ def _evaluate_single_worker(
             str,
             ExtractEvaluator | ParseEvaluator | LayoutDetectionEvaluator,
         ] = {
-            "extract": ExtractEvaluator(),
+            "extract": ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
             "parse": ParseEvaluator(
                 enable_teds=enable_teds,
                 enable_rule_based=not skip_rules,
@@ -497,6 +457,8 @@ def _evaluate_single_worker(
             result = evaluator.evaluate(inference_result, test_case)
             return result.model_dump()
 
+    except datalab.DatalabScoringError:
+        raise
     except Exception as e:
         # Return error result
         return {
@@ -578,6 +540,8 @@ class EvaluationRunner:
         skip_rules: bool = False,
         layout_ontology: str = "basic",
         verified_only: bool = False,
+        collect_grounding: bool = False,
+        omniextractbench: bool = False,
     ):
         """
         Initialize the evaluation runner.
@@ -589,6 +553,8 @@ class EvaluationRunner:
         :param skip_rules: Skip rule-based metric computation in parse evaluation
         :param layout_ontology: Default layout ontology when test case does not specify one
         :param verified_only: Discard test rules explicitly marked verified=false
+        :param collect_grounding: Save unified per-field verdicts for the detailed HTML report.
+        :param omniextractbench: Include Datalab field-matching diagnostics.
         """
         self.output_dir = Path(output_dir)
         self.test_cases_dir = Path(test_cases_dir) if test_cases_dir else None
@@ -597,6 +563,8 @@ class EvaluationRunner:
         self.skip_rules = skip_rules
         self.layout_ontology = layout_ontology
         self.verified_only = verified_only
+        self.collect_grounding = collect_grounding
+        self.omniextractbench = omniextractbench
 
         # Register default evaluators
         self._evaluators: dict[str, Any] = {}
@@ -615,7 +583,10 @@ class EvaluationRunner:
             "layout_detection",
             LayoutDetectionEvaluator(default_ontology=self.layout_ontology),
         )
-        self.register_evaluator("extract", ExtractEvaluator())
+        self.register_evaluator(
+            "extract",
+            ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
+        )
 
     def register_evaluator(self, product_type: str, evaluator: Any) -> None:
         """
@@ -837,6 +808,10 @@ class EvaluationRunner:
                     )
             if self.verified_only:
                 test_cases = [filter_verified_test_rules(tc) for tc in test_cases]
+            if product_type == "extract":
+                for case in test_cases:
+                    if isinstance(case, ExtractTestCase) and case.expected_output is None:
+                        raise ValueError(f"Extract evaluation requires expected_output for {case.test_id}")
             test_cases_dict = {tc.test_id: tc for tc in test_cases}
             if verbose:
                 print(f"📋 Loaded {len(test_cases_dict)} test cases")
@@ -882,7 +857,6 @@ class EvaluationRunner:
         # established the metric set, so a document the evaluator could not score
         # still counts against the pipeline instead of vanishing.
         evaluation_failures: dict[tuple[str, str], tuple[str, dict[str, Any]]] = {}
-        late_predictions: dict[tuple[str, str], InferenceResult] = {}
 
         # Separate QA and non-QA evaluations
         qa_evaluation_tasks: list[tuple[InferenceResult, ParseTestCase, QAEvaluator]] = []
@@ -951,17 +925,6 @@ class EvaluationRunner:
                         f"(example_id: {inference_result.request.example_id})"
                     )
                 continue
-
-            if inference_result.product_type == ProductType.EXTRACT:
-                timeout = inference_result.raw_output.get(EXECUTION_TIMEOUT_S)
-                if timeout is not None:
-                    key = (inference_result.pipeline_name, test_case.test_id)
-                    evaluation_failures[key] = (
-                        f"Per-file timeout ({timeout:g}s) exceeded; prediction retained",
-                        {"inference_failed": True, "error_type": "TimeoutError", "timeout_seconds": timeout},
-                    )
-                    late_predictions[key] = inference_result
-                    continue
 
             # Get appropriate evaluator
             # Expand qa_configs (plural) into per-question QA evaluation tasks
@@ -1050,6 +1013,12 @@ class EvaluationRunner:
                             )
                         continue
                     if not evaluator.can_evaluate(inference_result, test_case):
+                        if (
+                            result_product_type == "extract"
+                            and isinstance(test_case, ExtractTestCase)
+                            and test_case.expected_output is None
+                        ):
+                            raise ValueError(f"Extract evaluation requires expected_output for {test_case.test_id}")
                         skipped += 1
                         if verbose:
                             reason = "Evaluator cannot evaluate this case"
@@ -1256,6 +1225,8 @@ class EvaluationRunner:
                         bool,
                         bool,
                         bool,
+                        bool,
+                        bool,
                     ]
                 ] = []
                 for inf_result, tc, _eval_obj, mode in parallelizable_evaluations:
@@ -1290,11 +1261,14 @@ class EvaluationRunner:
                             self.enable_teds,
                             self.skip_rules,
                             self.verified_only,
+                            self.collect_grounding,
+                            self.omniextractbench,
                         )
                     )
 
                 task_pipelines = [
-                    inf_result.pipeline_name for inf_result, _tc, _eval_obj, _mode in parallelizable_evaluations
+                    pipeline_name or inf_result.pipeline_name
+                    for inf_result, _tc, _eval_obj, _mode in parallelizable_evaluations
                 ]
                 task_labels = [tc.test_id for _inf_result, tc, _eval_obj, _mode in parallelizable_evaluations]
 
@@ -1349,6 +1323,8 @@ class EvaluationRunner:
                 def _handle_future(future: Future) -> None:
                     try:
                         _record_eval_result(future.result())
+                    except datalab.DatalabScoringError:
+                        raise
                     except Exception as exc:
                         # Worker process error: recorded here, scored as a zero
                         # row once the metric set is known.
@@ -1453,11 +1429,10 @@ class EvaluationRunner:
                     "_pipeline_dir": failure_pipeline,
                     "error": error,
                     "_failure_metadata": metadata,
-                    "_late_prediction": late_predictions.get((failure_pipeline, test_id)),
                 }
                 for (failure_pipeline, test_id), (error, metadata) in evaluation_failures.items()
             ]
-            evaluated_result_keys = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+            evaluated_result_keys = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
             synthesized_evaluation_failures = self._synthesize_failure_results(
                 failure_entries=evaluation_failure_entries,
                 evaluated_result_keys=evaluated_result_keys,
@@ -1483,7 +1458,7 @@ class EvaluationRunner:
             failed += len(set(evaluation_failures) - represented_evaluation_failures)
 
             inference_errors = self._load_inference_errors(self.output_dir, pipeline_name=pipeline_name)
-            evaluated_result_keys = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+            evaluated_result_keys = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
             synthesized_inference_failures = self._synthesize_failure_results(
                 failure_entries=inference_errors,
                 evaluated_result_keys=evaluated_result_keys,
@@ -1521,16 +1496,17 @@ class EvaluationRunner:
                         f"(pipeline produced no result.json) with zero-scored results"
                     )
 
-        # Scoring errors do not erase an already incurred inference bill.
-        inference_costs = {
-            (inf.pipeline_name, tc.test_id): build_cost_stats(inf.raw_output)
+        # Provider time and spend survive scoring failures and worker crashes.
+        inference_stats = {
+            (inf.pipeline_name, tc.test_id): build_operational_stats(inf)
             for inf, tc, _evaluator, _mode in non_qa_evaluations
             if inf.product_type == ProductType.EXTRACT
         }
         for result in evaluation_results:
-            cost_stats = inference_costs.get((result.pipeline_name, result.test_id))
-            if cost_stats is not None:
-                result.stats = [stat for stat in result.stats if stat.name not in COST_STAT_NAMES] + cost_stats
+            operational_stats = inference_stats.get((result.pipeline_name, result.test_id))
+            if operational_stats is not None:
+                names = {stat.name for stat in operational_stats}
+                result.stats = [stat for stat in result.stats if stat.name not in names] + operational_stats
 
         # Aggregate metrics
         aggregate_metrics = self._aggregate_metrics(evaluation_results)
@@ -1588,8 +1564,8 @@ class EvaluationRunner:
     ) -> list[Path]:
         """Discover pipeline roots at or immediately below ``output_dir``.
 
-        A direct pipeline output root contains ``_metadata.json`` and wins over
-        child discovery; its children are document groups, not pipelines. When
+        A direct pipeline output root matches the requested name or contains
+        ``_metadata.json`` in an unfiltered run. Its children are document groups. When
         ``output_dir`` is a multi-pipeline parent, a child is considered a
         pipeline directory when it contains either ``_metadata.json`` or at
         least one ``*.result.json`` file. The result is sorted by name and
@@ -1597,7 +1573,7 @@ class EvaluationRunner:
         """
         if not output_dir.is_dir():
             return []
-        if (output_dir / "_metadata.json").exists() and (pipeline_name is None or output_dir.name == pipeline_name):
+        if output_dir.name == pipeline_name or (pipeline_name is None and (output_dir / "_metadata.json").exists()):
             return [output_dir]
         candidates: list[Path] = []
         for child in sorted(output_dir.iterdir()):
@@ -1659,6 +1635,33 @@ class EvaluationRunner:
                 errors.append(tagged)
         return errors
 
+    def _failure_diagnostics(
+        self,
+        names: set[str],
+        case: TestCase,
+        product_type: str | None,
+        metadata: dict[str, Any],
+    ) -> list[MetricValue]:
+        # Datalab eligibility depends on this document's schema and reference,
+        # even when no other prediction succeeded to supply a metric template.
+        diagnostics = [
+            MetricValue(metric_name=name, value=0.0, metadata=metadata)
+            for name in sorted(names)
+            if not name.startswith(datalab.PREFIX)
+        ]
+        if self.omniextractbench and product_type in (None, "extract") and isinstance(case, ExtractTestCase):
+            expected, _, schema, _ = project_evaluation_fields(
+                case.expected_output,
+                None,
+                case.data_schema,
+                case.get_extract_field_rules(),
+            )
+            missing = datalab.field_matching_metrics(None, expected, schema, test_id=case.test_id)
+            for metric in missing:
+                metric.metadata.update(metadata)
+            diagnostics.extend(windowed_metrics(missing, latency_ms=0))
+        return diagnostics
+
     def _synthesize_failure_results(
         self,
         *,
@@ -1696,12 +1699,13 @@ class EvaluationRunner:
         for r in successful_results:
             if not r.success:
                 continue
+            pipe = pipeline_name or r.pipeline_name
             for m in r.metrics:
                 if _eligible_for_failure_synthesis(m.metric_name):
-                    per_pipeline_metrics.setdefault(r.pipeline_name, set()).add(m.metric_name)
+                    per_pipeline_metrics.setdefault(pipe, set()).add(m.metric_name)
             for m in r.diagnostic_metrics:
                 if _eligible_for_failure_synthesis(m.metric_name):
-                    per_pipeline_diagnostic_metrics.setdefault(r.pipeline_name, set()).add(m.metric_name)
+                    per_pipeline_diagnostic_metrics.setdefault(pipe, set()).add(m.metric_name)
 
         synthesized: list[EvaluationResult] = []
         penalized_result_keys: set[tuple[str, str]] = set()
@@ -1718,8 +1722,13 @@ class EvaluationRunner:
                 continue
             penalized_result_keys.add(result_key)
 
-            late_prediction = entry.get("_late_prediction")
-            row_product_type = ProductType.EXTRACT.value if late_prediction is not None else product_type or ""
+            row_product_type = (
+                product_type
+                if product_type is not None
+                else ProductType.EXTRACT.value
+                if isinstance(test_case, ExtractTestCase)
+                else ""
+            )
             metric_names = set(per_pipeline_metrics.get(failure_pipeline, set()))
             diagnostic_metric_names = set(per_pipeline_diagnostic_metrics.get(failure_pipeline, set()))
             if not metric_names and not diagnostic_metric_names:
@@ -1740,7 +1749,6 @@ class EvaluationRunner:
             else:
                 failure_metadata = {"inference_failed": True, "error_type": entry.get("error_type")}
                 rendered_error = f"Inference failed: {error_msg}"
-            pooled_denom = self._failure_pooled_denominator(test_case)
             synthesized.append(
                 EvaluationResult(
                     test_id=test_case.test_id,
@@ -1749,51 +1757,22 @@ class EvaluationRunner:
                     product_type=row_product_type,
                     success=True,
                     metrics=[
-                        MetricValue(
-                            metric_name=name,
-                            value=0.0,
-                            metadata=_build_failure_metric_metadata(name, failure_metadata, pooled_denom),
-                        )
+                        MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
                         for name in sorted(metric_names)
                     ],
-                    diagnostic_metrics=[
-                        MetricValue(
-                            metric_name=name,
-                            value=0.0,
-                            metadata=_build_failure_metric_metadata(name, failure_metadata, pooled_denom),
-                        )
-                        for name in sorted(diagnostic_metric_names)
-                    ],
-                    stats=(
-                        build_operational_stats(late_prediction)
-                        if late_prediction is not None
-                        else build_cost_stats(entry)
-                        if row_product_type == "extract"
-                        else []
+                    diagnostic_metrics=self._failure_diagnostics(
+                        diagnostic_metric_names,
+                        test_case,
+                        row_product_type,
+                        failure_metadata,
                     ),
+                    stats=build_cost_stats(entry) if row_product_type == "extract" else [],
                     error=rendered_error,
-                    job_id=late_prediction.raw_output.get("job_id")
-                    if late_prediction is not None
-                    else entry.get("job_id"),
-                    parse_job_id=late_prediction.raw_output.get("parse_job_id")
-                    if late_prediction is not None
-                    else None,
+                    job_id=entry.get("job_id"),
                     tags=list(test_case.tags),
                 )
             )
         return synthesized
-
-    def _failure_pooled_denominator(self, test_case: TestCase) -> int:
-        """Return the per-rule denominator used to project an inference-failed
-        result as ``0/N`` in pooled (micro) aggregations.
-
-        Returns 0 for product types that don't have a natural per-rule pooling
-        — in that case the failure still contributes to macro as 0.0 (existing
-        behaviour) but not to micro.
-        """
-        if isinstance(test_case, ExtractTestCase):
-            return compute_failure_field_denominator(test_case.get_extract_field_rules())
-        return 0
 
     def _synthesize_missing_attempts(
         self,
@@ -1810,27 +1789,34 @@ class EvaluationRunner:
         are penalized as zeros so pipelines that silently skip a subset of
         documents don't appear better than pipelines that emit (wrong) outputs.
 
-        Only pipelines that have at least one successful result for this
-        product_type are zero-filled; otherwise an unrelated pipeline (wrong
-        product type, never run) would be spuriously injected.
+        Without an explicit pipeline name, only zero-fill pipelines with a
+        successful result for this product type.
         """
         if not test_cases_dict:
             return []
+        # A completely empty run has no result file to identify the product.
+        if (
+            product_type is None
+            and pipeline_name is not None
+            and all(isinstance(case, ExtractTestCase) for case in test_cases_dict.values())
+        ):
+            product_type = ProductType.EXTRACT.value
         pipeline_dirs = self._find_pipeline_dirs(output_dir, pipeline_name)
         if not pipeline_dirs:
             return []
 
-        accounted: set[tuple[str, str]] = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+        # A named run is scoped to one directory, even if cached predictions
+        # still carry the pipeline name from before the directory was renamed.
+        accounted = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
 
         per_pipeline_metrics: dict[str, set[str]] = {}
         per_pipeline_diag_metrics: dict[str, set[str]] = {}
         for r in evaluation_results:
             if not r.success:
                 continue
-            per_pipeline_metrics.setdefault(r.pipeline_name, set()).update(m.metric_name for m in r.metrics)
-            per_pipeline_diag_metrics.setdefault(r.pipeline_name, set()).update(
-                m.metric_name for m in r.diagnostic_metrics
-            )
+            pipe = pipeline_name or r.pipeline_name
+            per_pipeline_metrics.setdefault(pipe, set()).update(m.metric_name for m in r.metrics)
+            per_pipeline_diag_metrics.setdefault(pipe, set()).update(m.metric_name for m in r.diagnostic_metrics)
 
         synthesized: list[EvaluationResult] = []
         failure_metadata = {"missing_prediction": True}
@@ -1869,10 +1855,12 @@ class EvaluationRunner:
                             MetricValue(metric_name=name, value=0.0, metadata=dict(failure_metadata))
                             for name in sorted(metric_names)
                         ],
-                        diagnostic_metrics=[
-                            MetricValue(metric_name=name, value=0.0, metadata=dict(failure_metadata))
-                            for name in sorted(diag_names)
-                        ],
+                        diagnostic_metrics=self._failure_diagnostics(
+                            diag_names,
+                            tc,
+                            product_type,
+                            failure_metadata,
+                        ),
                         stats=build_cost_stats(cost_raw) if product_type == "extract" else [],
                         error="No prediction emitted",
                         tags=list(tc.tags),
@@ -1955,7 +1943,7 @@ class EvaluationRunner:
                 continue
             result_metrics = result.diagnostic_metrics if metric_list_name == "diagnostic_metrics" else result.metrics
             for metric in result_metrics:
-                if metric.metric_name == "confidence_signal_coverage":
+                if metric.metric_name == f"{CONFIDENCE_SIGNAL_COVERAGE}@{ScoringWindowValues.EXTENDED}":
                     latency_ms = next((stat.value for stat in result.stats if stat.name == "latency_ms"), None)
                     confidence_counts.append((metric, latency_ms))
                 if metric.metric_name not in metric_values:
@@ -2039,7 +2027,7 @@ class EvaluationRunner:
         # tp/fp/fn counts to pool, so only avg_* (macro) reflects failures.
         if failed_by_product:
             for metric_name, values in metric_values.items():
-                if metric_name in metric_count_sums or metric_name in _NON_SCORE_METRICS:
+                if metric_name in metric_count_sums or metric_base_name(metric_name) in _NON_SCORE_METRICS:
                     continue
                 if not values or not all(0.0 <= v <= 1.0 for v in values):
                     continue
@@ -2084,20 +2072,21 @@ class EvaluationRunner:
             precision = tp / (tp + fp) if (tp + fp) > 0 else 0.0
             recall = tp / (tp + fn) if (tp + fn) > 0 else 0.0
             f1 = 2.0 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0.0
-            if metric_name.endswith("_precision"):
+            base_name = metric_base_name(metric_name)
+            if base_name.endswith("_precision"):
                 aggregate[f"micro_{metric_name}"] = precision
-            elif metric_name.endswith("_recall"):
+            elif base_name.endswith("_recall"):
                 aggregate[f"micro_{metric_name}"] = recall
-            elif metric_name.endswith("_f1"):
+            elif base_name.endswith("_f1"):
                 aggregate[f"micro_{metric_name}"] = f1
-            elif metric_name.endswith("accuracy"):
+            elif base_name.endswith("accuracy"):
                 total = tp + fp + fn
                 if total > 0:
                     aggregate[f"micro_{metric_name}"] = tp / total
             aggregate[f"total_{metric_name}_tp"] = float(tp)
             aggregate[f"total_{metric_name}_fp"] = float(fp)
             aggregate[f"total_{metric_name}_fn"] = float(fn)
-            if metric_name.endswith("pass_rate") and metric_name not in metric_counts:
+            if base_name.endswith("pass_rate") and metric_name not in metric_counts:
                 total = tp + fp + fn
                 if total > 0:
                     aggregate[f"micro_{metric_name}"] = tp / total
@@ -2156,8 +2145,9 @@ class EvaluationRunner:
         """
         Aggregate operational stats across all evaluation results.
 
-        Collects values by stat name from successful results and computes
-        total, avg, min, max, p50, p95, p99, count for each.
+        Collects recorded operational stats from every Extract attempt,
+        independently of quality windows and success. Other products retain
+        successful-result statistics. Computes totals, means, and percentiles.
 
         :param evaluation_results: List of individual evaluation results
         :return: Dict keyed by stat name, each value containing aggregates + unit
@@ -2167,7 +2157,7 @@ class EvaluationRunner:
         stat_units: dict[str, str] = {}
         for r in evaluation_results:
             for s in r.stats:
-                if not r.success and (r.product_type != "extract" or s.name not in COST_STAT_NAMES):
+                if not r.success and r.product_type != "extract":
                     continue
                 stat_values.setdefault(s.name, []).append(s.value)
                 stat_units[s.name] = s.unit

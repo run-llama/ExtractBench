@@ -6,8 +6,10 @@ converts each schema into such a tree (:func:`convert_json_schema`), keeps one
 mailbox per converted schema, uploads the PDF, polls the document and maps the
 result back to the schema's shape (:func:`decode_result`).
 
-Environment: ``PARSEUR_API_KEY`` (required). Parseur returns no per-field
-evidence, so ``field_citations`` stays empty.
+With ``field_locations`` on, the mailbox also returns where each value is printed
+(its ``FieldLocations`` field), read as citations (:func:`decode_result_with_citations`).
+
+Environment: ``PARSEUR_API_KEY`` (required).
 """
 
 from __future__ import annotations
@@ -40,10 +42,11 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.citations import format_field_path
 from extract_bench.inference.providers.extract.direct_model_utils import page_count
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import resolve_refs
 from extract_bench.inference.providers.registry import register_provider
-from extract_bench.schemas.extract_output import ExtractOutput
+from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
     InferenceRequest,
@@ -75,6 +78,10 @@ PENDING_STATUSES = frozenset({"INCOMING", "ANALYZING", "PROGRESS"})
 SUCCESS_STATUSES = frozenset({"PARSEDOK", "EXPORTKO"})
 
 SCALAR_ARRAY_COLUMN = "value"
+# The result key of the FieldLocations metadata field, a mirror of the result's keys and rows: each value as a list of
+# boxes {"page", "left", "top", "width", "height"} (fractions of the page from its top-left corner), or {"page"} alone.
+FIELD_LOCATIONS_KEY = "FieldLocations"
+BOX_KEYS = ("left", "top", "width", "height")
 BOOLEAN_CHOICES = ["true", "false"]
 
 
@@ -295,17 +302,22 @@ def convert_json_schema(schema: dict[str, Any]) -> dict[str, Any]:
     return {"parser_object_set": parser_object_set, "fields": fields, "dropped": dropped}
 
 
-def conversion_hash(conversion: dict[str, Any], *, ai_engine: str, ai_instructions: str | None) -> str:
+def conversion_hash(
+    conversion: dict[str, Any], *, ai_engine: str, ai_instructions: str | None, field_locations: bool = False
+) -> str:
     """Stable id for a converted schema + the mailbox settings that shape extraction.
 
     12 hex chars: short enough to keep the mailbox name legible in the Parseur app, long
-    enough that two schemas never share a mailbox by accident.
+    enough that two schemas never share a mailbox by accident. ``field_locations`` enters
+    the hash only when on, so mailboxes made without it keep their names.
     """
-    payload = {
+    payload: dict[str, Any] = {
         "ai_engine": ai_engine,
         "ai_instructions": ai_instructions or "",
         "parser_object_set": conversion["parser_object_set"],
     }
+    if field_locations:
+        payload["field_locations"] = True
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:12]
 
 
@@ -369,25 +381,108 @@ def _set_path(target: dict[str, Any], path: list[str], value: Any) -> None:
     node[path[-1]] = value
 
 
-def _decode_value(raw: Any, spec: dict[str, Any]) -> Any:
-    """Decode one field value: a scalar, a table (list of row dicts) or a scalar list (``[{"value": x}]``)."""
+def _cite(citations: list[FieldCitation], path: tuple[str, ...], boxes: Any) -> None:
+    """Add a value's citations: per page, the envelope of its boxes there (a value on several lines has a box per
+    line, and the benchmark's evidence is often the whole value's box), or the page alone when it has no usable box."""
+    extents: dict[int, list[list[float]]] = {}
+    for box in boxes if isinstance(boxes, list) else []:
+        page = box.get("page") if isinstance(box, dict) else None
+        if not isinstance(page, int) or page < 1:
+            continue
+        page_extents = extents.setdefault(page, [])
+        if (extent := _page_extent(box)) is not None:
+            page_extents.append(extent)
+    for page, page_extents in extents.items():
+        bbox = None
+        if page_extents:
+            x0, y0 = min(e[0] for e in page_extents), min(e[1] for e in page_extents)
+            x1, y1 = max(e[2] for e in page_extents), max(e[3] for e in page_extents)
+            bbox = [round(v, 8) for v in (x0, y0, x1 - x0, y1 - y0)]  # no float noise from the sums
+        citations.append(FieldCitation(field_path=format_field_path(path), page=page, bbox=bbox, source="parseur"))
+
+
+def _page_extent(box: dict[str, Any]) -> list[float] | None:
+    """``[x0, y0, x1, y1]`` of a box clipped to its page, or None when its coordinates are unreadable or it has no
+    area on the page, so it cannot widen the envelope of the value's other boxes."""
+    try:
+        left, top, width, height = (float(box[key]) for key in BOX_KEYS)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return None
+    x0, y0, x1, y1 = max(left, 0.0), max(top, 0.0), min(left + width, 1.0), min(top + height, 1.0)
+    return [x0, y0, x1, y1] if x1 > x0 and y1 > y0 else None  # False for NaN too
+
+
+def _row_locations(locations: Any, index: int) -> Any:
+    """A result row's locations: FieldLocations has a row per result row (``null`` for a row with no location)."""
+    return locations[index] if isinstance(locations, list) and index < len(locations) else None
+
+
+def _list_item(row: Any) -> Any:
+    """A scalar list's item, or its locations: ``{"value": x}`` or ``x`` alone."""
+    return row.get(SCALAR_ARRAY_COLUMN) if isinstance(row, dict) else row
+
+
+def _decode_scalar(
+    raw: Any, spec: dict[str, Any], locations: Any, path: tuple[str, ...], citations: list[FieldCitation]
+) -> Any:
+    """Cast a scalar, and cite its locations only when it decodes to a value: a null has nothing to ground."""
+    value = _cast_scalar(raw, spec)
+    if value is not None and isinstance(locations, list):
+        _cite(citations, path, locations)
+    return value
+
+
+def _decode_value(
+    raw: Any, spec: dict[str, Any], locations: Any, path: tuple[str, ...], citations: list[FieldCitation]
+) -> Any:
+    """Decode one field value: a scalar, a table (list of row dicts) or a scalar list (``[{"value": x}]``).
+
+    ``locations`` is the value's entry in FieldLocations (anything else than boxes or rows: nothing to cite); the
+    values decoded to something are cited in ``citations``, at their path in the decoded result (``path``: its tokens).
+    """
     if raw is _MISSING or raw is None:
         return None
     kind = spec.get("kind", "scalar")
     if kind == "scalar":
-        return _cast_scalar(raw, spec)
+        return _decode_scalar(raw, spec, locations, path, citations)
     rows = raw if isinstance(raw, list) else []
     if kind == "scalar_array":
-        return [_cast_scalar(row.get(SCALAR_ARRAY_COLUMN) if isinstance(row, dict) else row, spec) for row in rows]
-    return [_decode_fields(row, spec["columns"], keep_missing=True) for row in rows if isinstance(row, dict)]
+        values = []
+        for index, row in enumerate(rows):
+            item_locations = _list_item(_row_locations(locations, index))
+            values.append(_decode_scalar(_list_item(row), spec, item_locations, (*path, f"[{index}]"), citations))
+        return values
+    decoded: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        if isinstance(row, dict):  # only dict rows are kept: the decoded index counts them
+            row_path = (*path, f"[{len(decoded)}]")
+            row_locations = _row_locations(locations, index)
+            decoded.append(
+                _decode_fields(
+                    row, spec["columns"], keep_missing=True, citations=citations, locations=row_locations, path=row_path
+                )
+            )
+    return decoded
 
 
-def _decode_fields(container: dict[str, Any], specs: dict[str, Any], *, keep_missing: bool) -> dict[str, Any]:
+def _decode_fields(
+    container: dict[str, Any],
+    specs: dict[str, Any],
+    *,
+    keep_missing: bool,
+    citations: list[FieldCitation],
+    locations: Any = None,
+    path: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """The fields of ``specs`` read from ``container`` (the result, or a table row); ``locations``: their FieldLocations
+    (see :func:`_decode_value`)."""
     decoded: dict[str, Any] = {}
     for name, spec in specs.items():
         raw = _lookup(container, name, spec["path"])
         if raw is not _MISSING or keep_missing:
-            _set_path(decoded, list(spec["path"]), _decode_value(raw, spec))
+            field_locations = _lookup(locations, name, spec["path"]) if isinstance(locations, dict) else None
+            value = _decode_value(raw, spec, field_locations, (*path, *spec["path"]), citations)
+            _set_path(decoded, list(spec["path"]), value)
     return decoded
 
 
@@ -397,7 +492,31 @@ def decode_result(result: dict[str, Any], conversion: dict[str, Any]) -> dict[st
     A table row carries every column the mailbox defines, the ones Parseur returned empty as
     ``None``, so every row has the same shape. A top-level field Parseur did not return is omitted.
     """
-    return _decode_fields(result, conversion["fields"], keep_missing=False)
+    return _decode_fields(result, conversion["fields"], keep_missing=False, citations=[])
+
+
+def _field_locations_problem(result: dict[str, Any], conversion: dict[str, Any]) -> str | None:
+    """Why the result's FieldLocations field cannot give citations, or None when it can."""
+    if any(spec["path"][0] == FIELD_LOCATIONS_KEY for spec in conversion["fields"].values()):
+        return "is a field of the schema: its key holds the schema's value, not the locations"
+    locations = result.get(FIELD_LOCATIONS_KEY, _MISSING)
+    if locations is _MISSING:
+        return "is missing (a mailbox made without the setting?)"
+    if locations is None:
+        return "is null (nothing located)"
+    return None if isinstance(locations, dict) else "is not an object"
+
+
+def decode_result_with_citations(
+    result: dict[str, Any], conversion: dict[str, Any]
+) -> tuple[dict[str, Any], list[FieldCitation], str | None]:
+    """:func:`decode_result`, the citations of its values from the result's FieldLocations field (at the decoded
+    paths, for the values decoded to something), and why there are none when :func:`_field_locations_problem` says."""
+    citations: list[FieldCitation] = []
+    problem = _field_locations_problem(result, conversion)
+    locations = None if problem else result[FIELD_LOCATIONS_KEY]
+    data = _decode_fields(result, conversion["fields"], keep_missing=False, citations=citations, locations=locations)
+    return data, citations, problem
 
 
 # =============================================================================
@@ -412,6 +531,7 @@ class ParseurProvider(Provider):
     Config keys (``base_config``):
 
     - ``ai_engine``: mailbox AI engine (default ``GCP_AI_2``, AI Vision v3).
+    - ``field_locations``: ask where each value is printed, returned as citations (default off).
     - ``price_per_page_usd``: flat per-page price reported as ``cost_usd``.
     - ``poll_interval_s``: document polling cadence.
     - ``timeout_s``: budget per document from its upload, across runner retries.
@@ -428,6 +548,7 @@ class ParseurProvider(Provider):
             raise ProviderConfigError("PARSEUR_API_KEY environment variable is required for the parseur provider.")
 
         self._ai_engine = str(self.base_config.get("ai_engine", DEFAULT_AI_ENGINE))
+        self._field_locations = bool(self.base_config.get("field_locations", False))
         self._price_per_page = float(self.base_config.get("price_per_page_usd", 0.0))
         # The slowest document of a full benchmark run took 1015 s. Past the runner's per-file
         # deadline. A transient retry resumes polling the same document within this budget.
@@ -524,6 +645,10 @@ class ParseurProvider(Provider):
             }
             if instructions:
                 payload["ai_instructions"] = instructions
+            if self._field_locations:
+                # The setting finds the locations; the FieldLocations metadata field returns them in the result.
+                payload["field_locations_enabled"] = True
+                payload["field_locations_field"] = True
             try:
                 created = self._request("POST", "/parser", context="mailbox creation", json=payload)
             except ProviderTransientError:
@@ -684,7 +809,9 @@ class ParseurProvider(Provider):
         # section, global conventions): the mailbox AI instructions in Parseur.
         description = request.schema_override.get("description")
         instructions = description.strip() if isinstance(description, str) else ""
-        schema_hash = conversion_hash(conversion, ai_engine=self._ai_engine, ai_instructions=instructions)
+        schema_hash = conversion_hash(
+            conversion, ai_engine=self._ai_engine, ai_instructions=instructions, field_locations=self._field_locations
+        )
         mailbox_id = self._pooled_mailbox(schema_hash, conversion, instructions)
 
         example_id = request.example_id
@@ -773,11 +900,23 @@ class ParseurProvider(Provider):
             raise ProviderPermanentError("raw_output is missing the schema conversion needed to decode the result")
 
         self._attach_cost_stats(raw_output)
+        citations: list[FieldCitation] = []
+        if self._field_locations:
+            extracted, citations, problem = decode_result_with_citations(result, conversion)
+            if problem:
+                logger.warning(
+                    "%s: the FieldLocations field of Parseur document %s %s: no citations",
+                    raw_result.request.example_id,
+                    raw_output.get("document_id"),
+                    problem,
+                )
+        else:
+            extracted = decode_result(result, conversion)
         output = ExtractOutput(
             example_id=raw_result.request.example_id,
             pipeline_name=raw_result.pipeline_name,
-            extracted_data=decode_result(result, conversion),
-            field_citations=[],
+            extracted_data=extracted,
+            field_citations=citations,
         )
         return InferenceResult(
             request=raw_result.request,
