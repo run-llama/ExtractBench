@@ -17,6 +17,7 @@ from typing import Any
 
 from extract_bench.analysis.aggregation_report import _DEFAULT_METRICS
 from extract_bench.analysis.cost_summary import summarize_documents, summarize_splits
+from extract_bench.analysis.metric_aggregates import category_averages
 from extract_bench.analysis.metric_definitions import METRIC_GROUP_SEPARATOR, order_metrics
 from extract_bench.analysis.metric_definitions import display_name as _display_name
 from extract_bench.schemas.evaluation import EvaluationSummary
@@ -50,15 +51,7 @@ def _load_pipeline_data(pipeline_dir: Path) -> dict[str, Any] | None:
         except Exception:
             continue
 
-        # Extract avg metrics, same filtering as aggregation_report
-        metrics_dict: dict[str, float] = {}
-        for key in sorted(summary.aggregate_metrics.keys()):
-            if not key.startswith("avg_"):
-                continue
-            metric_name = key[len("avg_") :]
-            if "_predicted" in metric_name or "_judge" in metric_name:
-                continue
-            metrics_dict[metric_name] = summary.aggregate_metrics[key]
+        metrics_dict = category_averages(summary.aggregate_metrics)
 
         examples = list(summary.per_example_results or [])
         per_split_examples[subdir.name] = examples
@@ -74,7 +67,7 @@ def _load_pipeline_data(pipeline_dir: Path) -> dict[str, Any] | None:
             seen_here = set()
             for metric in getattr(example, "metrics", None) or ():
                 name = metric.metric_name if hasattr(metric, "metric_name") else metric.get("metric_name")
-                if name and name not in seen_here:
+                if name in metrics_dict and name not in seen_here:
                     seen_here.add(name)
                     metric_counts[name] = metric_counts.get(name, 0) + 1
 

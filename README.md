@@ -64,7 +64,7 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 | 9 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
 | 10 | LlamaExtract Agentic | LlamaExtract | 95.65 | 96.06 | 94.79 | 94.73 | 0.01635 | 3.12¢ |
 
-Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -89,7 +89,7 @@ Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 64 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
@@ -246,6 +246,14 @@ uv run extract-bench run <pipeline_name> --test
 
 For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and row identity hints in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
 
+To include [Datalab’s OmniExtractBench scorer](https://github.com/datalab-to/omni_extract_bench/blob/main/docs/METRIC_SPEC.md) in a new run, add the `omniextractbench` extra alongside your provider and pass `--omniextractbench`.
+
+```bash
+uv run --extra llamaextract --extra omniextractbench extract-bench run llamaextract_agentic --omniextractbench
+```
+
+OmniExtractBench scores against the canonical `expected_output` only, so alternate readings accepted by ExtractBench can score as mismatches.
+
 ### Viewing & Comparing Results
 
 Pipeline names resolve to `output/<name>`; pass `output-pro/<name>` paths for Pro results.
@@ -282,6 +290,10 @@ uv run extract-bench evaluation run output/<pipeline_name> --test_cases_dir data
 # Generate detailed HTML report from evaluation results
 uv run extract-bench analysis generate_report --evaluation_dir ./output/<pipeline_name>
 ```
+
+Standalone extraction evaluation requires `expected_output` in each `.test.json`. Field rules supply alternative answers and evidence locations. They cannot substitute for the reference document.
+
+With `--export_html=False`, evaluation skips collecting per-field grounding verdicts. To include them later, rerun `evaluation run` on the saved predictions with `--export_html=True`. This does not rerun inference.
 
 </details>
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from extract_bench.evaluation.runner import _FALLBACK_METRIC_NAMES, EvaluationRunner
 from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
 from extract_bench.test_cases.schema import ExtractTestCase
@@ -19,9 +21,7 @@ EXTRACT_FALLBACK = set(_FALLBACK_METRIC_NAMES["extract"])
 
 
 def _runner_with_output(output_dir: Path) -> EvaluationRunner:
-    runner = object.__new__(EvaluationRunner)
-    runner.output_dir = output_dir  # type: ignore[attr-defined]
-    return runner
+    return EvaluationRunner(output_dir=output_dir)
 
 
 def _extract_test_case(test_id: str) -> ExtractTestCase:
@@ -154,3 +154,34 @@ def test_errors_json_round_trips(tmp_path):
     runner = _runner_with_output(tmp_path)
     errors = runner._load_inference_errors(tmp_path, pipeline_name="my_pipeline")
     assert errors[0]["error_type"] == "Transient"
+
+
+def test_datalab_total_failure_penalizes_only_eligible_documents(tmp_path: Path) -> None:
+    pytest.importorskip("omni_extract_bench")
+    runner = EvaluationRunner(output_dir=tmp_path, omniextractbench=True)
+    case = _extract_test_case("short/form").model_copy(update={"expected_output": {"id": "a", "blank": None}})
+    rules_only = case.model_copy(update={"expected_output": None, "test_id": "short/rules"})
+    cases = {c.test_id: c for c in (case, rules_only)}
+    failures = runner._synthesize_failure_results(
+        failure_entries=[{"example_id": c.test_id, "error": "timeout"} for c in cases.values()],
+        evaluated_result_keys=set(),
+        test_cases_dict=cases,
+        successful_results=[],
+        pipeline_name="fake",
+        product_type="extract",
+    )
+    (tmp_path / "fake").mkdir()
+    (tmp_path / "fake" / "_metadata.json").write_text("{}", encoding="utf-8")
+    missing = runner._synthesize_missing_attempts(
+        output_dir=tmp_path,
+        evaluation_results=[],
+        test_cases_dict=cases,
+        pipeline_name="fake",
+        product_type="extract",
+    )
+    for results in (failures, missing):
+        diagnostics = {r.test_id: {m.metric_name: m for m in r.diagnostic_metrics} for r in results}
+        metric = diagnostics[case.test_id]["datalab_field_matching_accuracy"]
+        assert metric.value == 0.0
+        assert diagnostics[case.test_id]["datalab_field_matching_f1@3h"].value == 0.0
+        assert "datalab_field_matching_accuracy" not in diagnostics[rules_only.test_id]

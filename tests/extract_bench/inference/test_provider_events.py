@@ -4,7 +4,7 @@ import asyncio
 import errno
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -30,12 +30,18 @@ def test_event_context_survives_worker_handoff_and_is_reset_after_failure() -> N
 
 
 @pytest.mark.parametrize("cancel_after_parse", [False, True])
-def test_landingai_records_parse_before_cancellation_and_rechecks_budget(cancel_after_parse: bool) -> None:
+def test_landingai_records_parse_before_cancellation_and_rechecks_budget(
+    cancel_after_parse: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     pytest.importorskip("landingai_ade")
     from extract_bench.inference.providers.extract.landingai import LandingAIExtractProvider
 
     budget = ExecutionBudget(100)
-    client = Mock()
+    monkeypatch.setenv("VISION_AGENT_API_KEY", "test-key")
+    with patch("extract_bench.inference.providers.extract.landingai.LandingAIADE") as sdk:
+        provider = LandingAIExtractProvider("landingai_extract", {"api_key": "test-key"})
+    client = sdk.return_value
 
     def parse(**kwargs: object) -> SimpleNamespace:
         budget.deadline -= 30
@@ -45,10 +51,6 @@ def test_landingai_records_parse_before_cancellation_and_rechecks_budget(cancel_
 
     client.parse.side_effect = parse
     client.extract.return_value = SimpleNamespace(extraction={}, model_dump=lambda: {"extraction": {}})
-    provider = LandingAIExtractProvider.__new__(LandingAIExtractProvider)
-    provider._base_config = {}
-    provider._model = None
-    provider._client = client
     received = []
     with budget.activate(), bind_provider_event_sink(lambda event, data: received.append((event, data))):
         if cancel_after_parse:

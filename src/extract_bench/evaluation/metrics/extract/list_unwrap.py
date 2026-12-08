@@ -1,9 +1,6 @@
 """Normalize list-rooted per_table_row extract predictions for evaluation.
 
-This module is a pure **shape adapter**. ``accuracy``, ``array_record_*``,
-unified F1, and v0.2 evidence metrics score the normalized prediction;
-``skip_field_paths`` on those evidence metrics records scalars the
-list-unwrap excluded.
+Accuracy, array-record metrics and unified F1 score the normalized prediction.
 
 The v0.5 test cases were authored for ``extraction_target=per_doc``, so every
 ``ExtractFieldTestRule.field_path`` is dict-rooted (e.g. ``personnel[0].name``,

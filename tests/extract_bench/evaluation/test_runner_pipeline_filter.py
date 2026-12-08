@@ -33,7 +33,7 @@ def _build_output_tree(root, pipelines):
 
 def test_load_inference_errors_ignores_prefix_siblings(tmp_path):
     _build_output_tree(tmp_path, COLLIDING)
-    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
 
     errors = runner._load_inference_errors(tmp_path, pipeline_name="llamaextract_agentic")
 
@@ -42,7 +42,7 @@ def test_load_inference_errors_ignores_prefix_siblings(tmp_path):
 
 def test_load_inference_errors_unfiltered_returns_all(tmp_path):
     _build_output_tree(tmp_path, COLLIDING)
-    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
 
     errors = runner._load_inference_errors(tmp_path, pipeline_name=None)
 
@@ -53,7 +53,7 @@ def test_load_inference_errors_unfiltered_returns_all(tmp_path):
 def test_load_inference_errors_when_output_dir_is_the_pipeline_dir(tmp_path):
     """The documented flow passes ``output/<pipeline>`` directly as output_dir."""
     _build_output_tree(tmp_path, COLLIDING)
-    runner = EvaluationRunner.__new__(EvaluationRunner)
+    runner = EvaluationRunner(output_dir=tmp_path)
 
     errors = runner._load_inference_errors(tmp_path / "llamaextract_agentic", pipeline_name="llamaextract_agentic")
 

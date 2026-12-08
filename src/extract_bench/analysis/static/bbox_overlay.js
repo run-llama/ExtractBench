@@ -51,9 +51,10 @@ window.BboxOverlay = (function () {
       ctx.font = (style.font || '11px var(--font-body, Arial)');
       var tw = ctx.measureText(style.label).width;
       ctx.fillStyle = style.stroke;
-      ctx.fillRect(rect.x, Math.max(0, rect.y - 14), tw + 6, 14);
+      var labelY = style.labelBelow ? Math.min(ctx.canvas.height - 14, rect.y + rect.h) : Math.max(0, rect.y - 14);
+      ctx.fillRect(rect.x, labelY, tw + 6, 14);
       ctx.fillStyle = '#fff';
-      ctx.fillText(style.label, rect.x + 3, Math.max(10, rect.y - 3));
+      ctx.fillText(style.label, rect.x + 3, labelY + 11);
     }
     ctx.restore();
   }
@@ -155,11 +156,18 @@ window.BboxOverlay = (function () {
   }
 
   function styleForExtractItem(item, layerStyle, selectedField, layer) {
-    var isSelected = selectedField && item.fieldPath === selectedField;
+    var isSelected = selectedField && (item.selectionKey ?? item.fieldPath) === selectedField;
     if (isSelected) {
       var selectedStyle = STYLES.selectedPred;
       if (layer === 'gt') selectedStyle = STYLES.selectedGt;
       else if (layer === 'predB') selectedStyle = STYLES.selectedPredAlt;
+      if (item.selectionKey != null) {
+        var predicted = layer === 'pred';
+        return Object.assign({}, selectedStyle, {
+          label: (predicted ? 'Pred: ' : 'GT: ') + item.fieldPath,
+          labelBelow: predicted,
+        });
+      }
       return Object.assign({}, selectedStyle, { label: item.fieldPath });
     }
     return layerStyle;
@@ -174,7 +182,7 @@ window.BboxOverlay = (function () {
 
     function pageFilter(item) {
       if (Number(item.page) !== Number(page) || !item.bbox) return false;
-      if (selectedOnly && item.fieldPath !== selectedField) return false;
+      if (selectedOnly && (item.selectionKey ?? item.fieldPath) !== selectedField) return false;
       return true;
     }
 

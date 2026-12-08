@@ -176,7 +176,7 @@ def test_failure_report_retains_known_cost_and_distinguishes_unbilled_from_free(
         summary = RunSummary(errors=[{"example_id": "doc", "error": "failed"}])
         runner._attach_error_costs(summary)
         (runner.output_dir / "_errors.json").write_text(json.dumps(summary.errors), encoding="utf-8")
-        evaluator = EvaluationRunner.__new__(EvaluationRunner)
+        evaluator = EvaluationRunner(output_dir=runner.output_dir)
         entries = evaluator._load_inference_errors(runner.output_dir, pipeline_name=None)
         case = ExtractTestCase(
             test_id="doc", group="g", file_path=source, schema={"type": "object"}, expected_output={}
@@ -256,7 +256,7 @@ def test_cancelled_worker_preserves_stage_charge_before_it_returns(tmp_path: Pat
 def test_report_does_not_publish_billed_subset_as_complete_run_cost(tmp_path: Path) -> None:
     from extract_bench.schemas.evaluation import EvaluationResult
 
-    evaluator = EvaluationRunner.__new__(EvaluationRunner)
+    evaluator = EvaluationRunner(output_dir=tmp_path)
     results = [
         EvaluationResult(
             test_id=str(index),
@@ -454,7 +454,7 @@ def test_malformed_cost_sidecar_preserves_prediction_and_failure_rows(tmp_path: 
     try:
         runner._process_document(source, "doc", ProductType.EXTRACT)
         (runner.output_dir / "doc.cost.json").write_text(content, encoding="utf-8")
-        evaluator = EvaluationRunner.__new__(EvaluationRunner)
+        evaluator = EvaluationRunner(output_dir=runner.output_dir)
         with pytest.warns(UserWarning, match="Unable to read cost accounting"):
             result = evaluator._load_inference_result(runner.output_dir / "doc.result.json")
         assert result is not None

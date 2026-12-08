@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from extract_bench.analysis.metric_definitions import display_name, order_metrics
 
 _AGG_PREFIXES = ("avg_", "min_", "max_")
+
+
+def superseded_metrics(names: Iterable[str]) -> set[str]:
+    """Keep legacy evidence scores visible in reports that predate unified scoring."""
+    names = set(names)
+    if any(name.startswith("extract_unified_") for name in names):
+        return {name for name in names if name.startswith("extract_evidence_")}
+    return set()
+
+
+def category_averages(flat: Mapping[str, float]) -> dict[str, float]:
+    return {
+        name: values["avg"]
+        for name, values in group_avg_min_max(flat).items()
+        if "avg" in values and "_predicted" not in name and "_judge" not in name
+    }
 
 
 def group_avg_min_max(
@@ -30,6 +46,8 @@ def group_avg_min_max(
                     break
                 groups.setdefault(base, {})[prefix.rstrip("_")] = float(value)
                 break
+    for name in superseded_metrics(groups):
+        del groups[name]
     return groups
 
 

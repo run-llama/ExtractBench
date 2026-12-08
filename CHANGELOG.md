@@ -12,7 +12,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 - Field annotations accept `source_policy: "open_ended"` for generative tasks, distinct from `inferred` classification or regression tasks with a specific target answer. This metadata does not change scoring.
 
-- Auxiliary evidence value metrics grade all applicable fields; page and bbox metrics grade only references with boxes. Verification and evidence-required flags no longer filter these metrics. Failed-document denominators follow the same cohorts. Rescore cached predictions when comparing these auxiliary metrics across versions.
+- Removed the seven `extract_evidence_*` metrics and their reporting windows. Use `extract_unified_value_f1`, `extract_unified_page_f1` and `extract_unified_grounded_f1` for comparisons. Existing unified scores are unchanged.
 
 - Value, page, and grounding metrics accept equivalent leading minus glyphs in numeric strings. Rescore cached predictions with the same scorer version when comparing results across this change.
 
@@ -38,6 +38,7 @@ Notable changes to `llama-extract-bench`. This project follows
 - LlamaExtract leaderboard pipelines use Extract 2.6. The Cost Effective and Agentic `_standard_bbox` variants were removed. [#86](https://github.com/run-llama/ExtractBench/pull/86) [#87](https://github.com/run-llama/ExtractBench/pull/87)
 - LlamaExtract results retain API latency and state transitions. Agentic Plus Max Effort uses reported billing when available. [#76](https://github.com/run-llama/ExtractBench/pull/76) [#114](https://github.com/run-llama/ExtractBench/pull/114)
 - Added Parseur AI Vision, Extend Operator, Gemini 4 Argon, and more Codex pipelines. The Extend Performance and Max Context pipelines now use Review Agent. [#85](https://github.com/run-llama/ExtractBench/pull/85) [#90](https://github.com/run-llama/ExtractBench/pull/90) [#98](https://github.com/run-llama/ExtractBench/pull/98) [#104](https://github.com/run-llama/ExtractBench/pull/104) [#124](https://github.com/run-llama/ExtractBench/pull/124)
+- Added Sarvam Extract pipelines (`sarvam_extract_basic`, `sarvam_extract_advanced`).
 - Layout average precision uses ParseBench, removing the direct scikit-learn dependency. [#116](https://github.com/run-llama/ExtractBench/pull/116)
 
 ### Leaderboards
