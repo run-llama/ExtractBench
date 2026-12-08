@@ -4,6 +4,7 @@ Ports json_subset_match_score from extract-tests with date normalization support
 """
 
 import re
+from datetime import date
 from functools import lru_cache
 from typing import Any
 
@@ -18,6 +19,7 @@ from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import
 
 _COMMA_WS_RE = re.compile(r"\s*,\s*")
 _LONG_DIGIT_RUN_RE = re.compile(r"\d{10,}")
+_GERMAN_DOTTED_DATE_RE = re.compile(r"\s*([0-9]{1,2})\.([0-9]{1,2})\.([0-9]{4})\s*")
 
 _DATE_PATTERNS = tuple(
     re.compile(pattern)
@@ -62,14 +64,20 @@ def _normalize_date_text(date_str: str) -> str:
     # doubled spaces) would silently widen what counts as a date everywhere.
     probe = _COMMA_WS_RE.sub(", ", date_str) if "," in date_str else date_str
 
-    if not any(pattern.search(probe) for pattern in _DATE_PATTERNS):
+    dotted = _GERMAN_DOTTED_DATE_RE.fullmatch(probe) if "." in probe else None
+    if dotted is None and not any(pattern.search(probe) for pattern in _DATE_PATTERNS):
         return date_str
 
     try:
-        parsed = date_parser.parse(probe, fuzzy=False)
+        if dotted is None:
+            parsed = date_parser.parse(probe, fuzzy=False).date()
+        else:
+            # Construct the date directly to enforce day-month order even for invalid months.
+            day, month, year = map(int, dotted.groups())
+            parsed = date(year, month, day)
         if parsed.year < 1900 or parsed.year > 2100:
             return date_str
-        return str(parsed.strftime("%Y-%m-%d"))
+        return parsed.isoformat()
     except (ValueError, TypeError, date_parser.ParserError, OverflowError):
         return date_str
 
