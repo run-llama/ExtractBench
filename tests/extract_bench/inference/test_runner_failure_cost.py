@@ -176,7 +176,7 @@ def test_failure_report_retains_known_cost_and_distinguishes_unbilled_from_free(
         summary = RunSummary(errors=[{"example_id": "doc", "error": "failed"}])
         runner._attach_error_costs(summary)
         (runner.output_dir / "_errors.json").write_text(json.dumps(summary.errors), encoding="utf-8")
-        evaluator = EvaluationRunner.__new__(EvaluationRunner)
+        evaluator = EvaluationRunner(output_dir=runner.output_dir)
         entries = evaluator._load_inference_errors(runner.output_dir, pipeline_name=None)
         case = ExtractTestCase(
             test_id="doc", group="g", file_path=source, schema={"type": "object"}, expected_output={}

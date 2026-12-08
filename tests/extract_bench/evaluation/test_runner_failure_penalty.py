@@ -16,9 +16,7 @@ from extract_bench.test_cases.schema import ExtractTestCase
 
 
 def _runner_with_output(output_dir: Path) -> EvaluationRunner:
-    runner = object.__new__(EvaluationRunner)
-    runner.output_dir = output_dir  # type: ignore[attr-defined]
-    return runner
+    return EvaluationRunner(output_dir=output_dir)
 
 
 def _success_result(

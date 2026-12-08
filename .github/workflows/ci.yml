@@ -55,7 +55,7 @@ jobs:
         run: uv run pytest tests/ -q
 
       - name: Sync dependencies (with runners)
-        run: uv sync --locked --extra runners --extra dev
+        run: uv sync --locked --extra runners --extra dev --extra omniextractbench
 
       - name: Pytest with runners
         run: uv run pytest tests/ -q

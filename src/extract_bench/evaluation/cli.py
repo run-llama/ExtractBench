@@ -51,6 +51,7 @@ class EvaluationCLI:
         skip_rules: bool = False,
         ontology: str = "basic",
         verified_only: bool = False,
+        omniextractbench: bool = False,
     ) -> int:
         """
         Run evaluation on inference results.
@@ -74,6 +75,7 @@ class EvaluationCLI:
             skip_rules: Skip rule-based metric computation in parse evaluation (default: False)
             ontology: Default ontology for layout evaluation when test case omits ontology
                 (e.g. "basic", "canonical")
+            omniextractbench: Include Datalab field-matching diagnostics.
             verified_only: Discard test_rules explicitly marked verified=false before
                 evaluation (default: False)
 
@@ -148,6 +150,7 @@ class EvaluationCLI:
                 layout_ontology=ontology,
                 verified_only=verified_only,
                 collect_grounding=export_html,
+                omniextractbench=omniextractbench,
             )
 
             print(f"Running evaluation on: {output_dir_path}")

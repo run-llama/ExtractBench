@@ -35,7 +35,9 @@ from extract_bench.evaluation.evaluators.layoutdet import LayoutDetectionEvaluat
 from extract_bench.evaluation.evaluators.parse import ParseEvaluator
 from extract_bench.evaluation.evaluators.qa import QAEvaluator
 from extract_bench.evaluation.layout_adapters import create_layout_adapter_for_result
+from extract_bench.evaluation.metrics.extract import datalab
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import pooled_leaderboard_confidence
+from extract_bench.evaluation.metrics.extract.field_exclusions import project_evaluation_fields
 from extract_bench.evaluation.scoring_windows import (
     CONFIDENCE_SIGNAL_COVERAGE,
     ScoringWindowValues,
@@ -326,6 +328,7 @@ def _evaluate_single_worker(
     skip_rules: bool = False,
     verified_only: bool = False,
     collect_grounding: bool = False,
+    omniextractbench: bool = False,
 ) -> dict[str, Any]:
     """
     Worker function for parallel evaluation using ProcessPoolExecutor.
@@ -385,7 +388,7 @@ def _evaluate_single_worker(
             str,
             ExtractEvaluator | ParseEvaluator | LayoutDetectionEvaluator,
         ] = {
-            "extract": ExtractEvaluator(collect_grounding=collect_grounding),
+            "extract": ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
             "parse": ParseEvaluator(
                 enable_teds=enable_teds,
                 enable_rule_based=not skip_rules,
@@ -454,6 +457,8 @@ def _evaluate_single_worker(
             result = evaluator.evaluate(inference_result, test_case)
             return result.model_dump()
 
+    except datalab.DatalabScoringError:
+        raise
     except Exception as e:
         # Return error result
         return {
@@ -536,6 +541,7 @@ class EvaluationRunner:
         layout_ontology: str = "basic",
         verified_only: bool = False,
         collect_grounding: bool = False,
+        omniextractbench: bool = False,
     ):
         """
         Initialize the evaluation runner.
@@ -548,6 +554,7 @@ class EvaluationRunner:
         :param layout_ontology: Default layout ontology when test case does not specify one
         :param verified_only: Discard test rules explicitly marked verified=false
         :param collect_grounding: Save unified per-field verdicts for the detailed HTML report.
+        :param omniextractbench: Include Datalab field-matching diagnostics.
         """
         self.output_dir = Path(output_dir)
         self.test_cases_dir = Path(test_cases_dir) if test_cases_dir else None
@@ -557,6 +564,7 @@ class EvaluationRunner:
         self.layout_ontology = layout_ontology
         self.verified_only = verified_only
         self.collect_grounding = collect_grounding
+        self.omniextractbench = omniextractbench
 
         # Register default evaluators
         self._evaluators: dict[str, Any] = {}
@@ -575,7 +583,10 @@ class EvaluationRunner:
             "layout_detection",
             LayoutDetectionEvaluator(default_ontology=self.layout_ontology),
         )
-        self.register_evaluator("extract", ExtractEvaluator(collect_grounding=collect_grounding))
+        self.register_evaluator(
+            "extract",
+            ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
+        )
 
     def register_evaluator(self, product_type: str, evaluator: Any) -> None:
         """
@@ -1215,6 +1226,7 @@ class EvaluationRunner:
                         bool,
                         bool,
                         bool,
+                        bool,
                     ]
                 ] = []
                 for inf_result, tc, _eval_obj, mode in parallelizable_evaluations:
@@ -1250,11 +1262,13 @@ class EvaluationRunner:
                             self.skip_rules,
                             self.verified_only,
                             self.collect_grounding,
+                            self.omniextractbench,
                         )
                     )
 
                 task_pipelines = [
-                    inf_result.pipeline_name for inf_result, _tc, _eval_obj, _mode in parallelizable_evaluations
+                    pipeline_name or inf_result.pipeline_name
+                    for inf_result, _tc, _eval_obj, _mode in parallelizable_evaluations
                 ]
                 task_labels = [tc.test_id for _inf_result, tc, _eval_obj, _mode in parallelizable_evaluations]
 
@@ -1309,6 +1323,8 @@ class EvaluationRunner:
                 def _handle_future(future: Future) -> None:
                     try:
                         _record_eval_result(future.result())
+                    except datalab.DatalabScoringError:
+                        raise
                     except Exception as exc:
                         # Worker process error: recorded here, scored as a zero
                         # row once the metric set is known.
@@ -1416,7 +1432,7 @@ class EvaluationRunner:
                 }
                 for (failure_pipeline, test_id), (error, metadata) in evaluation_failures.items()
             ]
-            evaluated_result_keys = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+            evaluated_result_keys = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
             synthesized_evaluation_failures = self._synthesize_failure_results(
                 failure_entries=evaluation_failure_entries,
                 evaluated_result_keys=evaluated_result_keys,
@@ -1442,7 +1458,7 @@ class EvaluationRunner:
             failed += len(set(evaluation_failures) - represented_evaluation_failures)
 
             inference_errors = self._load_inference_errors(self.output_dir, pipeline_name=pipeline_name)
-            evaluated_result_keys = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+            evaluated_result_keys = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
             synthesized_inference_failures = self._synthesize_failure_results(
                 failure_entries=inference_errors,
                 evaluated_result_keys=evaluated_result_keys,
@@ -1548,8 +1564,8 @@ class EvaluationRunner:
     ) -> list[Path]:
         """Discover pipeline roots at or immediately below ``output_dir``.
 
-        A direct pipeline output root contains ``_metadata.json`` and wins over
-        child discovery; its children are document groups, not pipelines. When
+        A direct pipeline output root matches the requested name or contains
+        ``_metadata.json`` in an unfiltered run. Its children are document groups. When
         ``output_dir`` is a multi-pipeline parent, a child is considered a
         pipeline directory when it contains either ``_metadata.json`` or at
         least one ``*.result.json`` file. The result is sorted by name and
@@ -1557,7 +1573,7 @@ class EvaluationRunner:
         """
         if not output_dir.is_dir():
             return []
-        if (output_dir / "_metadata.json").exists() and (pipeline_name is None or output_dir.name == pipeline_name):
+        if output_dir.name == pipeline_name or (pipeline_name is None and (output_dir / "_metadata.json").exists()):
             return [output_dir]
         candidates: list[Path] = []
         for child in sorted(output_dir.iterdir()):
@@ -1619,6 +1635,33 @@ class EvaluationRunner:
                 errors.append(tagged)
         return errors
 
+    def _failure_diagnostics(
+        self,
+        names: set[str],
+        case: TestCase,
+        product_type: str | None,
+        metadata: dict[str, Any],
+    ) -> list[MetricValue]:
+        # Datalab eligibility depends on this document's schema and reference,
+        # even when no other prediction succeeded to supply a metric template.
+        diagnostics = [
+            MetricValue(metric_name=name, value=0.0, metadata=metadata)
+            for name in sorted(names)
+            if not name.startswith(datalab.PREFIX)
+        ]
+        if self.omniextractbench and product_type in (None, "extract") and isinstance(case, ExtractTestCase):
+            expected, _, schema, _ = project_evaluation_fields(
+                case.expected_output,
+                None,
+                case.data_schema,
+                case.get_extract_field_rules(),
+            )
+            missing = datalab.field_matching_metrics(None, expected, schema, test_id=case.test_id)
+            for metric in missing:
+                metric.metadata.update(metadata)
+            diagnostics.extend(windowed_metrics(missing, latency_ms=0))
+        return diagnostics
+
     def _synthesize_failure_results(
         self,
         *,
@@ -1656,12 +1699,13 @@ class EvaluationRunner:
         for r in successful_results:
             if not r.success:
                 continue
+            pipe = pipeline_name or r.pipeline_name
             for m in r.metrics:
                 if _eligible_for_failure_synthesis(m.metric_name):
-                    per_pipeline_metrics.setdefault(r.pipeline_name, set()).add(m.metric_name)
+                    per_pipeline_metrics.setdefault(pipe, set()).add(m.metric_name)
             for m in r.diagnostic_metrics:
                 if _eligible_for_failure_synthesis(m.metric_name):
-                    per_pipeline_diagnostic_metrics.setdefault(r.pipeline_name, set()).add(m.metric_name)
+                    per_pipeline_diagnostic_metrics.setdefault(pipe, set()).add(m.metric_name)
 
         synthesized: list[EvaluationResult] = []
         penalized_result_keys: set[tuple[str, str]] = set()
@@ -1716,10 +1760,12 @@ class EvaluationRunner:
                         MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
                         for name in sorted(metric_names)
                     ],
-                    diagnostic_metrics=[
-                        MetricValue(metric_name=name, value=0.0, metadata=failure_metadata)
-                        for name in sorted(diagnostic_metric_names)
-                    ],
+                    diagnostic_metrics=self._failure_diagnostics(
+                        diagnostic_metric_names,
+                        test_case,
+                        row_product_type,
+                        failure_metadata,
+                    ),
                     stats=build_cost_stats(entry) if row_product_type == "extract" else [],
                     error=rendered_error,
                     job_id=entry.get("job_id"),
@@ -1743,27 +1789,34 @@ class EvaluationRunner:
         are penalized as zeros so pipelines that silently skip a subset of
         documents don't appear better than pipelines that emit (wrong) outputs.
 
-        Only pipelines that have at least one successful result for this
-        product_type are zero-filled; otherwise an unrelated pipeline (wrong
-        product type, never run) would be spuriously injected.
+        Without an explicit pipeline name, only zero-fill pipelines with a
+        successful result for this product type.
         """
         if not test_cases_dict:
             return []
+        # A completely empty run has no result file to identify the product.
+        if (
+            product_type is None
+            and pipeline_name is not None
+            and all(isinstance(case, ExtractTestCase) for case in test_cases_dict.values())
+        ):
+            product_type = ProductType.EXTRACT.value
         pipeline_dirs = self._find_pipeline_dirs(output_dir, pipeline_name)
         if not pipeline_dirs:
             return []
 
-        accounted: set[tuple[str, str]] = {(r.pipeline_name, r.test_id) for r in evaluation_results}
+        # A named run is scoped to one directory, even if cached predictions
+        # still carry the pipeline name from before the directory was renamed.
+        accounted = {(pipeline_name or r.pipeline_name, r.test_id) for r in evaluation_results}
 
         per_pipeline_metrics: dict[str, set[str]] = {}
         per_pipeline_diag_metrics: dict[str, set[str]] = {}
         for r in evaluation_results:
             if not r.success:
                 continue
-            per_pipeline_metrics.setdefault(r.pipeline_name, set()).update(m.metric_name for m in r.metrics)
-            per_pipeline_diag_metrics.setdefault(r.pipeline_name, set()).update(
-                m.metric_name for m in r.diagnostic_metrics
-            )
+            pipe = pipeline_name or r.pipeline_name
+            per_pipeline_metrics.setdefault(pipe, set()).update(m.metric_name for m in r.metrics)
+            per_pipeline_diag_metrics.setdefault(pipe, set()).update(m.metric_name for m in r.diagnostic_metrics)
 
         synthesized: list[EvaluationResult] = []
         failure_metadata = {"missing_prediction": True}
@@ -1802,10 +1855,12 @@ class EvaluationRunner:
                             MetricValue(metric_name=name, value=0.0, metadata=dict(failure_metadata))
                             for name in sorted(metric_names)
                         ],
-                        diagnostic_metrics=[
-                            MetricValue(metric_name=name, value=0.0, metadata=dict(failure_metadata))
-                            for name in sorted(diag_names)
-                        ],
+                        diagnostic_metrics=self._failure_diagnostics(
+                            diag_names,
+                            tc,
+                            product_type,
+                            failure_metadata,
+                        ),
                         stats=build_cost_stats(cost_raw) if product_type == "extract" else [],
                         error="No prediction emitted",
                         tags=list(tc.tags),
