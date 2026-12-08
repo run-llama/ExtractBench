@@ -23,18 +23,18 @@ _LONG_DIGIT_RUN_RE = re.compile(r"\d{10,}")
 _DATE_PATTERNS = tuple(
     (re.compile(pattern), replacement)
     for pattern, replacement in (
-        (r"\d{4}-\d{1,2}-\d{1,2}", None),  # YYYY-MM-DD
-        (r"\d{1,2}/\d{1,2}/\d{4}", None),  # MM/DD/YYYY
-        (r"\d{1,2}/\d{1,2}/\d{2}\b", None),  # MM/DD/YY
+        (r"\d{4}-\d{1,2}-\d{1,2}", None),  # 2024-03-04 or 2024-3-4
+        (r"\d{1,2}/\d{1,2}/\d{4}", None),  # 03/04/2024 or 3/4/2024
+        (r"\d{1,2}/\d{1,2}/\d{2}\b", None),  # 03/04/24 or 3/4/24
         (
             r"\A\s*(?P<day>[0-9]{1,2})\.(?P<month>[0-9]{1,2})\.(?P<year>[0-9]{4})\s*\Z",
             r"\g<year>-\g<month>-\g<day>",
-        ),  # DD.MM.YYYY
-        (r"\d{1,2}-\d{1,2}-\d{4}", None),  # MM-DD-YYYY
-        (r"\d{1,2}-\d{1,2}-\d{2}\b", None),  # MM-DD-YY
-        (r"[A-Za-z]+ \d{1,2},? \d{4}", None),  # Month DD, YYYY
-        (r"[A-Za-z]+\.? [A-Za-z]+\.? \d{1,2},? \d{4}", None),  # Weekday Month DD YYYY
-        (r"\d{1,2} [A-Za-z]+ \d{4}", None),  # DD Month YYYY
+        ),  # 04.03.2024 or 4.3.2024
+        (r"\d{1,2}-\d{1,2}-\d{4}", None),  # 03-04-2024 or 3-4-2024
+        (r"\d{1,2}-\d{1,2}-\d{2}\b", None),  # 03-04-24 or 3-4-24
+        (r"[A-Za-z]+ \d{1,2},? \d{4}", None),  # March 4, 2024 or Mar 04 2024
+        (r"[A-Za-z]+\.? [A-Za-z]+\.? \d{1,2},? \d{4}", None),  # Monday March 4 2024 or Mon. Mar. 04, 2024
+        (r"\d{1,2} [A-Za-z]+ \d{4}", None),  # 4 March 2024 or 04 Mar 2024
     )
 )
 
