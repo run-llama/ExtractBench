@@ -212,7 +212,7 @@ Both benchmarks use the same deterministic evaluator: one metric for value accur
 <summary><strong>How the unified value F1 is computed</strong></summary>
 
 - **Array alignment.** Record arrays use Hungarian matching by default. An array-parent rule with `structural: "ordered"` uses sequence alignment to maximize matching values while preserving relative row order. Unmatched expected records lower recall, and surplus predictions lower precision.
-- **Normalization.** Matching is deterministic and mostly exact: dates in eight written formats canonicalize to ISO form, strings compare exactly after whitespace collapsing, and everything else uses plain equality, with no numeric tolerance and no LLM judge.
+- **Normalization.** Matching is deterministic and mostly exact. Dates in eight written formats canonicalize to ISO form. String matching collapses whitespace and treats straight and curly quotes as equivalent. Other values use plain equality without numeric tolerance or an LLM judge.
 - **Missing values.** An omitted key scores as an explicit `null`, every scalar field enters both denominators, and a correct `null` on a blank field is credited. Only repeated records move precision and recall apart, so a gap between them means records were dropped or invented.
 
 </details>
