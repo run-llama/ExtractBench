@@ -18,19 +18,23 @@ from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import
 
 _COMMA_WS_RE = re.compile(r"\s*,\s*")
 _LONG_DIGIT_RUN_RE = re.compile(r"\d{10,}")
-_GERMAN_DOTTED_DATE_RE = re.compile(r"\A\s*(?P<day>[0-9]{1,2})\.(?P<month>[0-9]{1,2})\.(?P<year>[0-9]{4})\s*\Z")
 
+# A replacement supplies explicit year-month-day order to the parser.
 _DATE_PATTERNS = tuple(
-    re.compile(pattern)
-    for pattern in (
-        r"\d{4}-\d{1,2}-\d{1,2}",  # YYYY-MM-DD
-        r"\d{1,2}/\d{1,2}/\d{4}",  # MM/DD/YYYY
-        r"\d{1,2}/\d{1,2}/\d{2}\b",  # MM/DD/YY (v5 GT canonical format)
-        r"\d{1,2}-\d{1,2}-\d{4}",  # MM-DD-YYYY
-        r"\d{1,2}-\d{1,2}-\d{2}\b",  # MM-DD-YY
-        r"[A-Za-z]+ \d{1,2},? \d{4}",  # Month DD, YYYY
-        r"[A-Za-z]+\.? [A-Za-z]+\.? \d{1,2},? \d{4}",  # Weekday Month DD YYYY
-        r"\d{1,2} [A-Za-z]+ \d{4}",  # DD Month YYYY
+    (re.compile(pattern), replacement)
+    for pattern, replacement in (
+        (r"\d{4}-\d{1,2}-\d{1,2}", None),  # YYYY-MM-DD
+        (r"\d{1,2}/\d{1,2}/\d{4}", None),  # MM/DD/YYYY
+        (r"\d{1,2}/\d{1,2}/\d{2}\b", None),  # MM/DD/YY (v5 GT canonical format)
+        (
+            r"\A\s*(?P<day>[0-9]{1,2})\.(?P<month>[0-9]{1,2})\.(?P<year>[0-9]{4})\s*\Z",
+            r"\g<year>-\g<month>-\g<day>",
+        ),  # DD.MM.YYYY
+        (r"\d{1,2}-\d{1,2}-\d{4}", None),  # MM-DD-YYYY
+        (r"\d{1,2}-\d{1,2}-\d{2}\b", None),  # MM-DD-YY
+        (r"[A-Za-z]+ \d{1,2},? \d{4}", None),  # Month DD, YYYY
+        (r"[A-Za-z]+\.? [A-Za-z]+\.? \d{1,2},? \d{4}", None),  # Weekday Month DD YYYY
+        (r"\d{1,2} [A-Za-z]+ \d{4}", None),  # DD Month YYYY
     )
 )
 
@@ -54,13 +58,16 @@ def _normalize_date_text(date_str: str) -> str:
     if _LONG_DIGIT_RUN_RE.search(date_str):
         return date_str
 
-    # Prepare a probe with normalized comma spacing and explicit year-month-day
-    # order for German dotted dates. Unparseable values retain the original text.
+    # Normalize comma spacing on the probe so unparseable values keep the original text.
     probe = _COMMA_WS_RE.sub(", ", date_str) if "," in date_str else date_str
-    if "." in probe:
-        probe = _GERMAN_DOTTED_DATE_RE.sub(r"\g<year>-\g<month>-\g<day>", probe)
-
-    if not any(pattern.search(probe) for pattern in _DATE_PATTERNS):
+    for pattern, replacement in _DATE_PATTERNS:
+        match = pattern.search(probe)
+        if match is None:
+            continue
+        if replacement is not None:
+            probe = match.expand(replacement)
+        break
+    else:
         return date_str
 
     try:
