@@ -51,7 +51,7 @@ from extract_bench.schemas.product import ProductType
 
 API_URL = "https://api.pageindex.ai"
 API_KEY_ENV = "PAGEINDEX_API_KEY"
-TIERS = ("standard", "pro")
+TIERS = ("standard", "pro", "max")
 USD_PER_CREDIT = 0.01  # usage.credits: one credit is one US cent
 HTTP_TIMEOUT_S = 120.0
 UPLOAD_TIMEOUT_S = 600.0
@@ -111,7 +111,7 @@ def _scalar_paths(node: Any, path: list[str]) -> list[list[str]]:
 class PageIndexExtractProvider(Provider):
     """Page Extract over its public REST API.
 
-    Config keys (``base_config``): ``tier`` (``standard`` or ``pro``) and ``poll_interval``.
+    Config keys (``base_config``): ``tier`` (``standard``, ``pro`` or ``max``) and ``poll_interval``.
     """
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
