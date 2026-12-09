@@ -112,9 +112,10 @@ Paths address the **normalized scoring inputs**: schema defaults, list
 normalization, and EOB layout reconciliation can change the representation from
 the submitted JSON. A defaulted field can therefore receive credit even if
 omitted from the submitted file. Acceptable values and normalizers use the
-existing evaluator's comparison rules. Oversized flat arrays use exact sparse row matching. If the
-remaining graph exceeds the memory budget, grading fails explicitly. Invalid submissions produce an empty cell list and
-an error status. A failed grader removes stale feedback and produces no reward.
+existing evaluator's comparison rules. Flat arrays use exact row matching. If
+the assignment exceeds the memory budget, grading fails explicitly. Invalid
+submissions produce an empty cell list and an error status. A failed grader
+removes stale feedback and produces no reward.
 
 The published prompt does not ask for citations, so this lane does not report
 grounding quality. It does not impose a new schema-validation penalty beyond
