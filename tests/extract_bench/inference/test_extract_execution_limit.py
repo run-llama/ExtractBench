@@ -72,12 +72,12 @@ def test_healthy_pending_polls_do_not_back_off(monkeypatch: pytest.MonkeyPatch) 
         waits.append(seconds)
 
     monkeypatch.setattr(provider, "_interruptible_wait", wait)
-    states = iter([{"status": "pending"}] * 4 + [{"status": "completed", "result": {"ok": True}}])
+    states = iter([{"status": "queued"}] * 4 + [{"status": "completed"}])
     response = Mock(status_code=200)
     response.json.side_effect = lambda: next(states)
     monkeypatch.setattr(pulse.requests, "get", lambda *args, **kwargs: response)
     monkeypatch.setattr(provider, "_register_job", lambda *args: True)
-    provider._poll_job("job", context="extract", example_id="doc", control=control)
+    provider._poll_job("parse-job", context="extract", example_id="doc", control=control)
     assert waits == [2.5] * 5
 
 

@@ -685,8 +685,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
 
     pulse_schema_common = {
-        "model": "pulse-ultra-2",
-        "extensions": {"altOutputs": {"wlbb": True}},
+        "model": "ultra-2",
+        "extensions": {"word_level_bounding_boxes": True},
         "schema_prompt": (
             "Extract the document into the provided JSON schema. Use only information present in the document."
         ),
