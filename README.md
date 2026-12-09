@@ -58,9 +58,9 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 | 3 | LlamaExtract Agentic Plus | LlamaExtract | 96.17 | 97.02 | 94.30 | 94.65 | 0.01504 | 7.50¢ |
 | 4 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 96.17 | 96.82 | **95.48** | 91.36 | — | 19.11¢ |
 | 5 | Reducto Deep Extract | Specialized APIs | 96.08 | 96.84 | 94.80 | 92.85 | 0.02477 | 6.35¢ |
-| 6 | Pulse (Effort) | Specialized APIs | 96.07 | 96.83 | 94.70 | 93.24 | — | 10.50¢ |
-| 7 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
-| 8 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
+| 6 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
+| 7 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
+| 8 | Pulse (Effort) | Specialized APIs | 95.94 | 97.06 | 94.32 | 89.82 | 0.01495 | 10.50¢ |
 | 9 | LlamaExtract Agentic | LlamaExtract | 95.65 | 96.06 | 94.79 | 94.73 | 0.01635 | 3.12¢ |
 | 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | — | 2.50¢ |
 
