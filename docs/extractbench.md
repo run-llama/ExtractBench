@@ -8,6 +8,8 @@ Details specific to the original ExtractBench benchmark. Installation, download,
 - **Leaderboard:** [README](../README.md#extractbench-leaderboard), full table in [leaderboard.csv](../leaderboard.csv)
 - **Leaderboard annotations:** [ExtractBench v1.2](https://huggingface.co/datasets/llamaindex/ExtractBench/tree/950b6131fad4e1dd3f5c931fb855d1c27cf0edf7), scored with [ExtractBench #222](https://github.com/run-llama/ExtractBench/pull/222).
 
+The v1.2 leaderboard uses 26,339 [saved predictions](https://huggingface.co/datasets/llamaindex/ExtractBench-results/tree/db061706e246b7fcdbc46cb6facabdfdbcf57eb0) across 73 submissions. Each of the 671 missing predictions receives zero credit. The KYNEX GPT-5.5 and GPT-6.1 Sol archives omit per-document timing. For these two submissions, the leaderboard assumes all 370 predictions finished within 30 minutes.
+
 ## Overview
 
 The benchmark covers **370 documents (4,869 pages)** across 8 business domains and 67 document types, each type with its own schema. Every document is tagged along five independent axes: task challenge, perception challenge, table structure, length, and business domain, so a low score can be traced to its cause.
