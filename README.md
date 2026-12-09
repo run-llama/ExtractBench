@@ -62,7 +62,7 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 | 7 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
 | 8 | Pulse (Effort) | Specialized APIs | 95.98 | 97.07 | 94.43 | 89.83 | 0.01494 | 10.50¢ |
 | 9 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
-| 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | — | 2.50¢ |
+| 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | 0.02386 | 2.50¢ |
 
 Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->

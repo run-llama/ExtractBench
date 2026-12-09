@@ -92,9 +92,10 @@ def _citations(extracted: Any, annotations: Any) -> list[FieldCitation]:
             source = sources[0] if sources and isinstance(sources[0], dict) else None
             page = source.get("page_num") if source else None
             if not isinstance(page, int) or page < 1:
-                return
+                # No place on a page (often an empty value): keep its confidence, page unknown.
+                page = None
             bbox = None
-            box = source.get("bbox_norm")
+            box = source.get("bbox_norm") if page is not None else None
             if isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
                 x1, y1, x2, y2 = (float(v) for v in box)
                 bbox = [x1, y1, max(x2 - x1, 0.0), max(y2 - y1, 0.0)]
