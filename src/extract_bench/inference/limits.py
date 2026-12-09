@@ -24,6 +24,7 @@ class ExecutionBudget:
     def __init__(self, seconds: float = EXTRACT_HARD_TIMEOUT_S) -> None:
         self.deadline = time.monotonic() + seconds
         self.cancelled = threading.Event()
+        self.inference_completed = False
         self._lock = threading.Lock()
         self._tasks: dict[asyncio.Task[Any], asyncio.AbstractEventLoop] = {}
 
@@ -33,9 +34,18 @@ class ExecutionBudget:
             raise TimeoutError("Document execution deadline exceeded")
         return remaining
 
-    def cancel(self) -> None:
-        self.cancelled.set()
+    def complete_inference(self) -> None:
+        """Keep a timely prediction while auxiliary retrieval finishes."""
         with self._lock:
+            self.remaining()
+            self.inference_completed = True
+
+    def cancel(self) -> bool:
+        """Cancel pending inference; a completed prediction cannot be invalidated."""
+        with self._lock:
+            if self.inference_completed:
+                return False
+            self.cancelled.set()
             for task, loop in self._tasks.items():
                 try:
                     loop.call_soon_threadsafe(task.cancel)
@@ -44,6 +54,7 @@ class ExecutionBudget:
                     # Other loops and provider cancellation still need signaling.
                     if not loop.is_closed():
                         raise
+        return True
 
     def wait(self, seconds: float) -> None:
         self.cancelled.wait(min(seconds, self.remaining()))
