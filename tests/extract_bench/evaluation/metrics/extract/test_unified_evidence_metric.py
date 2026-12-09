@@ -2091,6 +2091,26 @@ def test_sparse_assignment_preserves_global_optimum_or_reports_budget_exhaustion
         compute_unified_evidence_metrics(expected, actual, [], [], _schema())
 
 
+def test_larger_sparse_budget_preserves_page_score_when_dense_assignment_fits(monkeypatch: Any) -> None:
+    # Two real edges plus two dummy edges. Dense and sparse LAP resolve this
+    # value tie differently, so Page F1 detects a change to the dense crossover.
+    def rows(codes: tuple[int, int], note: str) -> dict[str, Any]:
+        return {"holdings": [{"security": "A", "coupon": code, "note": note} for code in codes]}
+
+    gold = rows((1, 1), "gold")
+    pred = rows((2, 1), "pred")
+    rules = [_rule(f"holdings[{i}].security", "A", page=i + 1) for i in range(2)]
+    citations = [{"field_path": rule.field_path, "page": i + 1} for i, rule in enumerate(rules)]
+    monkeypatch.setattr(array_record_match_metric, "_DENSE_SOLVER_CROSSOVER_EDGES", 3)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 4)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 4)
+    metrics = compute_unified_evidence_metrics(gold, pred, rules, citations, _schema())
+    assert _val(metrics, "extract_unified_page_f1") == 1.0
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 3)
+    metrics = compute_unified_evidence_metrics(gold, pred, rules, citations, _schema())
+    assert _val(metrics, "extract_unified_value_f1") == 0.5
+
+
 def test_giant_threshold_does_not_touch_nested_or_below_threshold(monkeypatch: Any) -> None:
     """The skip must not fire for arrays with nested object arrays (peel would shift
     nested TP), nor below the threshold."""

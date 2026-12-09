@@ -474,9 +474,10 @@ def mismatch_cost_matrix[K: CellKey](
     return cost
 
 
-# At 20M edges the packed index/weight buffers occupy 240 MB. SciPy needs
-# additional graph copies and solver workspace, within the ~1 GB dense budget.
-_MAX_SPARSE_EDGES = 20_000_000
+# When a dense matrix fits, the crossover also determines how assignment ties
+# resolve. The separate ceiling bounds sparse storage when dense cannot fit.
+_DENSE_SOLVER_CROSSOVER_EDGES = 20_000_000
+_MAX_SPARSE_EDGES = 100_000_000
 
 
 def assign_flat_rows[K: CellKey](
@@ -538,6 +539,8 @@ def assign_flat_rows[K: CellKey](
     indices = array("i")
     costs = array("d")
     indptr = array("i", [0])
+    dense_fits = na * ne <= _MAX_RESIDUAL_ASSIGNMENT_CELLS
+    edge_limit = _DENSE_SOLVER_CROSSOVER_EDGES if dense_fits else _MAX_SPARSE_EDGES
     dense_solver_costs = None
     # Reuse the credit vector. The indexed builder touches and clears only
     # positive edges; both builders emit columns in the same ascending order.
@@ -582,8 +585,8 @@ def assign_flat_rows[K: CellKey](
 
         # Choose solver storage by graph density independently of the builder.
         # Dense LAP fits some graphs whose packed sparse edges exceed budget.
-        if dense_solver_costs is None and len(indices) + len(js) + na - i > _MAX_SPARSE_EDGES:
-            if na * ne > _MAX_RESIDUAL_ASSIGNMENT_CELLS:
+        if dense_solver_costs is None and len(indices) + len(js) + na - i > edge_limit:
+            if not dense_fits:
                 raise ValueError(
                     f"{field_path}: exact assignment for {na:,} predicted × {ne:,} expected residual rows "
                     f"exceeds the {_MAX_SPARSE_EDGES:,}-edge memory budget."
