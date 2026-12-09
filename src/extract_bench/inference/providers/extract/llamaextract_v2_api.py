@@ -19,6 +19,7 @@ import httpx
 
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
+    COST_IS_ESTIMATE,
     COST_USD,
     PARSE_JOB_ID,
     RAW_COST_COMPLETE,
@@ -38,6 +39,7 @@ from extract_bench.inference.providers.extract.citations import extract_llamaext
 from extract_bench.inference.providers.extract.llamaextract_pricing import (
     USD_PER_CREDIT,
     apply_pricing_fields,
+    estimate_missing_extract_credits,
     local_page_count,
 )
 from extract_bench.inference.providers.registry import register_provider
@@ -55,6 +57,7 @@ _PRODUCTION_BASE_URL = "https://api.cloud.llamaindex.ai"
 
 _DEFAULT_TIMEOUT = EXTRACT_HARD_TIMEOUT_S
 _TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
+_BILLING_COMPONENT_PREFIX = "llamaextract"
 
 # Pipeline config keys handled by this provider (not forwarded to extract config)
 _PROVIDER_ONLY_PARAMS = {
@@ -348,6 +351,15 @@ class LlamaExtractV2Provider(Provider):
 
             # 4. Poll
             result = self._poll_job(client, job_id, params, parse_job_id=parse_job_id)
+            estimated_extract = estimate_missing_extract_credits(result, extract_configuration)
+            if estimated_extract is not None:
+                apply_pricing_fields(result, extract_configuration)
+                # Replace only the Extract charge. Parse retains its independent job ID.
+                record_response_cost(
+                    estimated_extract * USD_PER_CREDIT,
+                    {"extract_credits": estimated_extract, COST_IS_ESTIMATE: True},
+                    component_id=f"{_BILLING_COMPONENT_PREFIX}/extract/{job_id}",
+                )
             emit_provider_event(
                 "stage.completed",
                 provider="llamaextract_v2",
@@ -558,7 +570,7 @@ class LlamaExtractV2Provider(Provider):
                             record_response_cost(
                                 value * USD_PER_CREDIT if isinstance(value, (int, float)) else None,
                                 {f"{stage}_credits": value},
-                                component_id=f"llamaextract/{stage}/{stage_id}",
+                                component_id=f"{_BILLING_COMPONENT_PREFIX}/{stage}/{stage_id}",
                                 complete=status in _TERMINAL_STATUSES,
                             )
                     data[COST_USD] = sum(known) * USD_PER_CREDIT
