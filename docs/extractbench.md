@@ -100,9 +100,7 @@ See "Output Structure" under [Configuration](../README.md#configuration) for the
 
 ## Submitting results
 
-Add one row per system to [leaderboard.csv](../leaderboard.csv). Each row carries `Pipeline`, `Reasoning`, `include_in_rankings` (`true` or `false`), value F1 (`Overall`, `Short`, `Medium`, `Long`), precision and recall per split (`P_*`, `R_*`), word- and page-level grounding F1 overall and per split, cost per page overall and per split, and latency per document per split. Then follow the shared steps in [Submitting results](../README.md#submitting-results).
-
-The `Latency_S_Per_Doc_*` fields report mean seconds per document. Use `Latency_Median_S` for the median across all documents and `Latency_Median_S_Short`, `Latency_Median_S_Medium`, and `Latency_Median_S_Long` for length-specific medians. Compute these from the recorded end-to-end document timings for the same run, in seconds. Pool the individual timings across all lengths for the overall median. Leave median fields blank when matching document timings are unavailable.
+Add one row per system to [leaderboard.csv](../leaderboard.csv). Each row carries `Pipeline`, `Reasoning`, `include_in_rankings` (`true` or `false`), value F1 (`Overall`, `Short`, `Medium`, `Long`), precision and recall per split (`P_*`, `R_*`), word- and page-level grounding F1 overall and per split, cost per page overall and per split, mean seconds per document by split, and median seconds per document overall and by split where available. Then follow the shared steps in [Submitting results](../README.md#submitting-results).
 
 Inference runs use a three-hour execution limit per document. Job-status polling defaults to three seconds, with backoff for rate limits and transient errors.
 
