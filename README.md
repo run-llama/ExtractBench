@@ -48,7 +48,7 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 
 ### ExtractBench leaderboard
 
-All 370 documents in v1.2 have both page and box annotations. Each document contributes equally to the overall mean. See the [v1.2 scoring details](docs/extractbench.md#grounding-coverage) for field coverage and the one incomplete grounding result.
+All 370 documents in v1.2 have both page and box annotations. Each document contributes equally to the overall mean. See the [v1.2 scoring details](docs/extractbench.md#grounding-coverage) for field coverage and averaging.
 
 <!-- LEADERBOARD:START -->
 **Unified value F1** — rows are ordered by Overall Value F1, then lower cost.
