@@ -765,6 +765,9 @@ class PulseExtractProvider(Provider):
                     example_id=request.example_id,
                     control=control,
                 )
+                # Values and citation references are ready; the parse read only resolves their geometry.
+                completed_at = datetime.now(UTC)
+                inference_completed = time.monotonic()
             except ProviderError as exc:
                 schema_error = exc
             debug = _as_mapping(schema_error.debug_payload) if schema_error is not None else {}
@@ -820,6 +823,7 @@ class PulseExtractProvider(Provider):
         raw_output: dict[str, Any] = {
             "extract": extract_raw,
             "schema": schema_raw,
+            "citation_download_latency_in_ms": int((time.monotonic() - inference_completed) * 1000),
             "_config": {
                 "model": self._model,
                 "pages": self._pages,
@@ -840,8 +844,7 @@ class PulseExtractProvider(Provider):
             raw_output["job_id"] = schema_job["job_id"]
         _apply_usage_cost_fields(raw_output)
 
-        completed_at = datetime.now(UTC)
-        latency_ms = int((time.monotonic() - started) * 1000)
+        latency_ms = int((inference_completed - started) * 1000)
         return RawInferenceResult(
             request=request,
             pipeline=pipeline,
