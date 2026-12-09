@@ -542,13 +542,13 @@ class InferenceRunner:
         self,
         example_id: str,
         future: concurrent.futures.Future[Any],
-    ) -> None:
-        """Signal provider cancellation and mark the Python future cancelled."""
+    ) -> bool:
+        """Cancel pending inference, returning False once its prediction is complete."""
         if self.pipeline.product_type == ProductType.EXTRACT:
-            self._cancelled_examples.add(example_id)
             budget = self._execution_budgets.get(example_id)
-            if budget is not None:
-                budget.cancel()
+            if budget is not None and not budget.cancel():
+                return False
+            self._cancelled_examples.add(example_id)
         with self._cost_lock:
             active = next(
                 (
@@ -582,6 +582,7 @@ class InferenceRunner:
             if self.pipeline.product_type == ProductType.EXTRACT:
                 with self._cost_lock:
                     self._persist_costs(example_id)
+        return True
 
     def _cancel_inflight_and_drain(
         self,
@@ -589,13 +590,15 @@ class InferenceRunner:
         future: concurrent.futures.Future[Any],
         *,
         drain_timeout_seconds: float = 5.0,
-    ) -> None:
-        """Best-effort timeout cancel for synchronous retry loops."""
-        self._signal_cancel_and_cancel_future(example_id, future)
+    ) -> bool:
+        """Drain cancelled work; return False when completed inference must be retained."""
+        if not self._signal_cancel_and_cancel_future(example_id, future):
+            return False
         try:
             future.result(timeout=drain_timeout_seconds)
         except (concurrent.futures.TimeoutError, concurrent.futures.CancelledError, Exception):
             pass
+        return True
 
     async def _cancel_inflight_and_drain_async(
         self,
@@ -603,13 +606,15 @@ class InferenceRunner:
         future: concurrent.futures.Future[Any],
         *,
         drain_timeout_seconds: float = 5.0,
-    ) -> None:
-        """Best-effort timeout cancel for async retry loops without blocking the event loop."""
-        self._signal_cancel_and_cancel_future(example_id, future)
+    ) -> bool:
+        """Drain asynchronously; return False when completed inference must be retained."""
+        if not self._signal_cancel_and_cancel_future(example_id, future):
+            return False
         try:
             await asyncio.wait_for(asyncio.wrap_future(future), timeout=drain_timeout_seconds)
         except (TimeoutError, concurrent.futures.CancelledError, asyncio.CancelledError, Exception):
             pass
+        return True
 
     def _is_already_processed(self, example_id: str) -> bool:
         """Check if a file has already been processed."""
@@ -686,7 +691,9 @@ class InferenceRunner:
 
     def _extract_deadline_exceeded(self, example_id: str) -> bool:
         budget = self._execution_budgets[example_id]
-        return example_id in self._cancelled_examples or time.monotonic() >= budget.deadline
+        return example_id in self._cancelled_examples or (
+            not budget.inference_completed and time.monotonic() >= budget.deadline
+        )
 
     def _mark_late_result(self, raw: RawInferenceResult, example_id: str) -> None:
         if raw.product_type != ProductType.EXTRACT or EXECUTION_TIMEOUT_S in raw.raw_output:
@@ -1349,7 +1356,9 @@ class InferenceRunner:
                         raw_result, normalized_result, error_info = future.result(timeout=self.per_file_timeout)
                         break  # Success (or handled provider error) - exit retry loop
                     except concurrent.futures.TimeoutError:
-                        self._cancel_inflight_and_drain(test_case.test_id, future)
+                        if not self._cancel_inflight_and_drain(test_case.test_id, future):
+                            raw_result, normalized_result, error_info = future.result()
+                            break
                         remaining = self.timeout_retries - timeout_attempt
                         if remaining > 0:
                             self._emit_sync_message(
@@ -1501,13 +1510,15 @@ class InferenceRunner:
                 future = self._submit_attempt(self._process_test_case, test_case, product_type)
                 try:
                     outcome = await asyncio.wait_for(
-                        asyncio.wrap_future(future),
+                        asyncio.shield(asyncio.wrap_future(future)),
                         timeout=self.per_file_timeout,
                     )
                     raw_result, normalized_result, error_info = outcome
                     break  # Success (or handled provider error) - exit retry loop
                 except TimeoutError:
-                    await self._cancel_inflight_and_drain_async(test_case.test_id, future)
+                    if not await self._cancel_inflight_and_drain_async(test_case.test_id, future):
+                        raw_result, normalized_result, error_info = await asyncio.wrap_future(future)
+                        break
                     remaining = self.timeout_retries - timeout_attempt
                     if remaining > 0:
                         print(
@@ -1603,13 +1614,15 @@ class InferenceRunner:
                 future = self._submit_attempt(self._process_document, pdf_path, example_id, product_type)
                 try:
                     outcome = await asyncio.wait_for(
-                        asyncio.wrap_future(future),
+                        asyncio.shield(asyncio.wrap_future(future)),
                         timeout=self.per_file_timeout,
                     )
                     raw_result, normalized_result, error_info = outcome
                     break  # Success (or handled provider error) - exit retry loop
                 except TimeoutError:
-                    await self._cancel_inflight_and_drain_async(example_id, future)
+                    if not await self._cancel_inflight_and_drain_async(example_id, future):
+                        raw_result, normalized_result, error_info = await asyncio.wrap_future(future)
+                        break
                     remaining = self.timeout_retries - timeout_attempt
                     if remaining > 0:
                         print(f"  Timeout after {self.per_file_timeout}s for {example_id}, retrying ({remaining} left)")

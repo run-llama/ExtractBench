@@ -19,12 +19,11 @@ from extract_bench.inference.providers.extract.pulse import (
     PulseExtractProvider,
     _apply_usage_cost_fields,
     _build_pulse_anchor_index,
-    _extract_pulse_field_citations,
     _extract_v2_field_citations,
-    _resolve_pulse_citation_anchors,
     _source_page,
 )
-from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
+from extract_bench.inference.runner import InferenceRunner
+from extract_bench.schemas.pipeline_io import EXECUTION_TIMEOUT_S, InferenceRequest, RawInferenceResult
 from extract_bench.schemas.product import ProductType
 
 _PROMPT = "Extract the document into the provided JSON schema. Use only information present in the document."
@@ -121,114 +120,11 @@ def test_rate_limited_submission_raises_without_waiting() -> None:
     assert calls == 1
 
 
-def test_cost_uses_document_page_count_and_official_credit_rates() -> None:
-    actual = {
-        "extract": {
-            "page_count": 2,
-            "plan_info": {"pages_used": 999},
-            "credits_used": 4,
-        },
-        "schema": {"credits_used": 10},
-        "_config": {"effort": True},
-    }
-    _apply_usage_cost_fields(actual)
-
-    assert actual["num_pages"] == 2
-    assert actual["extract_credits_used"] == 4
-    assert actual["schema_credits_used"] == 10
-    assert actual["cost_usd"] == pytest.approx(0.21)
-    assert actual["cost_per_page_usd"] == pytest.approx(0.105)
-    assert actual["extract_credits_estimated"] is False
-    assert actual["schema_credits_estimated"] is False
-
-    estimated = {
-        "extract": {"page_count": 2},
-        "schema": {},
-        "_config": {"effort": True},
-    }
-    _apply_usage_cost_fields(estimated)
-
-    assert estimated["extract_credits_used"] == 2
-    assert estimated["schema_credits_used"] == 12
-    assert estimated["cost_per_page_usd"] == pytest.approx(0.105)
-    assert estimated["extract_credits_estimated"] is True
-    assert estimated["schema_credits_estimated"] is True
-
-
-def test_anchor_index_covers_all_block_categories_and_never_invents_page() -> None:
-    boxes = {
-        "Title": [
-            {"id": "txt-title", "page": 1, "bounding_box": [0.1, 0.1, 0.4, 0.2]},
-        ],
-        "Footer": [
-            {"id": "txt-footer", "page": 2, "bbox_normalized": [0.1, 0.8, 0.4, 0.9]},
-        ],
-        "Tables": [
-            {
-                "table_info": {
-                    "id": "tbl-1",
-                    "location": {"page": 2, "coordinates": [0.1, 0.1, 0.4, 0.4]},
-                },
-                "cell_data": [
-                    {
-                        "location": {"page": 2, "coordinates": [0.2, 0.2, 0.3, 0.3]},
-                        "position": {"row": 0, "column": 0},
-                    }
-                ],
-            }
-        ],
-        "FutureCategory": [
-            {"id": "txt-future", "page": 3, "coordinates": [0.2, 0.2, 0.3, 0.3]},
-        ],
-        "Header": [
-            {"id": "txt-no-page", "bounding_box": [0.1, 0.1, 0.2, 0.2]},
-        ],
-        "Words": [{"text": "Invoice", "page": 1, "bounding_box": [0.1, 0.1, 0.2, 0.2]}],
-    }
-
-    index = _build_pulse_anchor_index(boxes)
-    resolved = _resolve_pulse_citation_anchors(
-        {
-            "title": "txt-title",
-            "footer": "txt-footer",
-            "amount": "tbl-1-r0c0",
-            "future": "txt-future",
-            "missing_page": "txt-no-page",
-        },
-        index,
-    )
-    citations = _extract_pulse_field_citations(resolved)
-
-    assert set(index) == {
-        "txt-title",
-        "txt-footer",
-        "tbl-1",
-        "tbl-1-r0c0",
-        "txt-future",
-        "txt-no-page",
-    }
-    assert {(citation.field_path, citation.page) for citation in citations} == {
-        ("title", 1),
-        ("footer", 2),
-        ("amount", 2),
-        ("future", 3),
-    }
-
-    composite = _extract_pulse_field_citations(
-        _resolve_pulse_citation_anchors(
-            {"combined": "txt-title, tbl-1-r0c0, missing-anchor"},
-            index,
-        )
-    )
-    assert [(citation.field_path, citation.page) for citation in composite] == [
-        ("combined", 1),
-        ("combined", 2),
-    ]
-
-
-def test_normalize_uses_schema_confidence_with_and_without_grounding(tmp_path: Path) -> None:
+def test_archived_v2_response_normalizes_without_private_config(tmp_path: Path) -> None:
+    """Public raw exports omit _config; values, citations and usage must survive replay."""
     pipeline = get_pipeline("pulse_schema_effort")
     now = datetime(2026, 1, 1, tzinfo=UTC)
+    values = {"amount": 12, "note": "Paid"}
     raw = RawInferenceResult(
         request=_request(tmp_path / "invoice.pdf", {}),
         pipeline=pipeline,
@@ -236,30 +132,18 @@ def test_normalize_uses_schema_confidence_with_and_without_grounding(tmp_path: P
         product_type=ProductType.EXTRACT,
         raw_output={
             "extract": {
-                "bounding_boxes": {
-                    "Text": [
-                        {"id": "txt-1", "page_number": 1, "bounding_box": [0.1, 0.1, 0.2, 0.2], "confidence": 0.9},
-                        {
-                            "id": "txt-2",
-                            "page_number": 2,
-                            "bounding_box": [0.2, 0.2, 0.4, 0.4],
-                            "average_word_confidence": 0.99,
-                        },
-                    ]
-                }
+                "elements": [{"id": "Text-1", "page": 2, "bbox": [0.1, 0.1, 0.2, 0.2]}],
+                "usage": _usage(2, 2),
             },
             "schema": {
-                "schema_output": {
-                    "values": {
-                        "items": [{"amount": 12, "note": "Paid"}, {"amount": None}],
-                        "title": "Invoice",
+                "extraction": {
+                    "raw": values,
+                    "enriched": {
+                        "amount": {"value": 12, "citation": [{"element_id": "Text-1"}], "confidence": 0.0},
+                        "note": {"value": "Paid", "citation": [], "confidence": 0.8},
                     },
-                    "citations": {
-                        "items": [{"amount": "txt-1, txt-2", "note": "missing-anchor"}, {"amount": None}],
-                        "title": "txt-1",
-                    },
-                    "confidence": {"items": [{"amount": 0.0, "note": 0.8}, {"amount": 0.7}]},
-                }
+                },
+                "usage": _usage(2, 12),
             },
         },
         started_at=now,
@@ -267,15 +151,17 @@ def test_normalize_uses_schema_confidence_with_and_without_grounding(tmp_path: P
         latency_in_ms=0,
     )
 
-    output = _provider({"model": "pulse-ultra-2", "extensions": {"altOutputs": {"wlbb": True}}}).normalize(raw).output
+    result = _provider().normalize(raw)
 
-    assert [(c.field_path, c.page, c.bbox, c.confidence) for c in output.field_citations] == [
-        ("items[0].amount", 1, [0.1, 0.1, 0.1, 0.1], 0.0),
-        ("items[0].amount", 2, [0.2, 0.2, 0.2, 0.2], 0.0),
-        ("title", 1, [0.1, 0.1, 0.1, 0.1], None),
-        ("items[0].note", None, None, 0.8),
-        ("items[1].amount", None, None, 0.7),
+    assert result.output.extracted_data == values
+    assert [(c.field_path, c.page, c.bbox, c.confidence) for c in result.output.field_citations] == [
+        ("amount", 2, [0.1, 0.1, 0.1, 0.1], 0.0),
+        ("note", None, None, 0.8),
     ]
+    assert result.raw_output["num_pages"] == 2
+    assert result.raw_output["credits_used"] == 14
+    assert result.raw_output["cost_usd"] == pytest.approx(0.21)
+    assert result.raw_output["_cost_complete"] is True
 
 
 def test_cancel_targets_current_remote_job(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -810,3 +696,53 @@ def test_lost_extract_submission_response_does_not_consume_parse_result(
             pipeline, _request(source, {"type": "object", "properties": {"title": {"type": "string"}}})
         )
     assert submitted == ["https://pulse.test/parse", "https://pulse.test/extract"]
+
+
+@pytest.mark.parametrize("extract_finished_at", [9.0, 11.0])
+def test_citation_download_cannot_timeout_a_timely_extraction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extract_finished_at: float,
+) -> None:
+    source = tmp_path / "invoice.pdf"
+    source.write_bytes(b"%PDF-1.4\n")
+    pipeline = get_pipeline("pulse_schema_non_effort")
+    provider = _provider({"run_timeout": 10, "request_timeout": 5})
+    clock = [100.0]
+    monkeypatch.setattr("extract_bench.inference.providers.extract.pulse.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(provider, "_extract_file", lambda *args, **kwargs: {"parse_id": "parse-1"})
+
+    def extract(**kwargs: Any) -> dict[str, Any]:
+        clock[0] = 100 + extract_finished_at
+        return {"extraction": {"raw": {"title": "Invoice"}, "enriched": {}}}
+
+    def get(url: str, **kwargs: Any) -> _FakeResponse:
+        assert url.endswith("/parse/parse-1/result")
+        assert kwargs["timeout"] == 5
+        clock[0] = 111.0
+        assert provider.cancel("invoice/doc-1") is False
+        return _FakeResponse({"elements": [], "usage": _usage(1, 1)})
+
+    monkeypatch.setattr(provider, "_apply_schema", extract)
+    monkeypatch.setattr("extract_bench.inference.providers.extract.pulse.requests.get", get)
+    if extract_finished_at > 10:
+        with pytest.raises(ProviderPermanentError, match="document deadline"):
+            provider.run_inference(pipeline, _request(source, {"type": "object"}))
+    else:
+        runner = InferenceRunner(
+            provider=provider,
+            pipeline=pipeline,
+            output_dir=tmp_path / "results",
+            per_file_timeout=10,
+            use_rich=False,
+        )
+        try:
+            raw = runner._run_provider_inference(_request(source, {"type": "object"}))
+            normalized, error = runner._normalize_and_save_result(raw, "invoice/doc-1")
+            assert error is None
+            assert EXECUTION_TIMEOUT_S not in raw.raw_output
+            assert raw.latency_in_ms == 9_000
+            assert raw.raw_output["citation_download_latency_in_ms"] == 2_000
+            assert normalized.output.extracted_data == {"title": "Invoice"}
+        finally:
+            runner.shutdown()

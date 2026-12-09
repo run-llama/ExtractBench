@@ -8,7 +8,7 @@ import json
 import os
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,7 +18,7 @@ import requests
 
 from extract_bench.inference.cost_contract import RAW_COST_COMPLETE
 from extract_bench.inference.events import emit_provider_event
-from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S
+from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -59,18 +59,21 @@ class _AttemptControl:
 
     deadline: float
     cancelled: threading.Event = field(default_factory=threading.Event)
-
-
-@dataclass(frozen=True)
-class _PulseAnchorGroup:
-    """Resolved multi-anchor scalar without a user-schema key collision."""
-
-    boxes: tuple[dict[str, Any], ...]
+    inference_completed: bool = False
 
 
 @register_provider("pulse_extract")
 class PulseExtractProvider(Provider):
-    """Provider for Pulse structured extraction via REST."""
+    """Provider for Pulse structured extraction via REST.
+
+    Extraction latency ends when the /extract result is received. The later
+    parse-result download resolves citation IDs to Pulse-provided page and box
+    coordinates for scoring; its duration is recorded separately as
+    citation_download_latency_in_ms, under per-request timeouts after extraction
+    completes. Native per-field confidence scores are
+    retained, including zero and fields without citation geometry. These
+    pipelines use standard confidence; agentic confidence is not enabled.
+    """
 
     CREDIT_RATE_USD = _CREDIT_RATE_USD
 
@@ -228,6 +231,8 @@ class PulseExtractProvider(Provider):
         *,
         stage_deadline: float | None = None,
     ) -> float:
+        if control.inference_completed:
+            return self._request_timeout
         deadline = control.deadline
         if stage_deadline is not None:
             deadline = min(deadline, stage_deadline)
@@ -241,6 +246,8 @@ class PulseExtractProvider(Provider):
         stage_deadline: float | None = None,
         job_id: str | None = None,
     ) -> None:
+        if control.inference_completed:
+            return
         if control.cancelled.is_set():
             if job_id is not None:
                 self._cancel_remote_job(job_id)
@@ -745,7 +752,9 @@ class PulseExtractProvider(Provider):
 
         started_at = datetime.now(UTC)
         started = time.monotonic()
+        budget = execution_budget()
         control = self._register_request(request.example_id)
+        control.deadline = min(control.deadline, budget.deadline)
         try:
             extract_raw = self._extract_file(
                 file_path,
@@ -765,7 +774,11 @@ class PulseExtractProvider(Provider):
                     example_id=request.example_id,
                     control=control,
                 )
-                # Values and citation references are ready; the parse read only resolves their geometry.
+                # The deadline covers Parse + Extract; geometry retrieval uses request timeouts.
+                with self._inflight_lock:
+                    self._ensure_active(control, context="schema completion")
+                    budget.complete_inference()
+                    control.inference_completed = True
                 completed_at = datetime.now(UTC)
                 inference_completed = time.monotonic()
             except ProviderError as exc:
@@ -862,6 +875,8 @@ class PulseExtractProvider(Provider):
             control = self._attempts.get(example_id)
             inflight = self._inflight_jobs.get(example_id)
             job_id = inflight[1] if inflight is not None else None
+            if control is not None and control.inference_completed:
+                return False
             if control is not None:
                 control.cancelled.set()
         if control is None and job_id is None:
@@ -877,46 +892,30 @@ class PulseExtractProvider(Provider):
             )
 
         _apply_usage_cost_fields(raw_result.raw_output)
-        if _as_mapping(raw_result.raw_output.get("_config")).get(_API_VERSION_KEY) == _API_VERSION:
-            schema_raw = _as_mapping(raw_result.raw_output.get("schema"))
-            extraction = _as_mapping(schema_raw.get("extraction"))
-            extracted_data = extraction.get("raw")
-            enriched = extraction.get("enriched")
-            if not isinstance(extracted_data, dict) or not isinstance(enriched, dict):
-                raise ProviderPermanentError("Pulse v2 result requires extraction.raw and extraction.enriched objects")
-            parse = _as_mapping(raw_result.raw_output.get("extract"))
-            anchor_index = _build_pulse_anchor_index(
-                {
-                    "elements": parse.get("elements"),
-                    "words": _as_mapping(parse.get("extensions")).get("word_level_bounding_boxes"),
-                }
-            )
-            citations = _extract_v2_field_citations(
-                enriched,
-                anchor_index,
-                page_range=_as_mapping(raw_result.raw_output.get("_config")).get("pages"),
-            )
-        else:
-            schema_output = _as_mapping(_as_mapping(raw_result.raw_output.get("schema")).get("schema_output"))
-            values = schema_output.get("values", {})
-            extracted_data = values if isinstance(values, (dict, list)) else {}
-
-            # Pulse reports per-field citations as element-anchor ids (e.g. "tbl-1-r25c3",
-            # "txt-2"), not geometry. The coordinates live separately in the /extract
-            # payload's bounding_boxes table. Resolve each anchor id to the box Pulse
-            # already reported for it, then reuse the shared citation collector. Boxes
-            # are passed through unchanged (no rescaling or reprojection).
-            anchor_index = _build_pulse_anchor_index(
-                _as_mapping(raw_result.raw_output.get("extract")).get("bounding_boxes")
-            )
-            resolved_citations = _resolve_pulse_citation_anchors(schema_output.get("citations"), anchor_index)
-            citations = _extract_pulse_field_citations(resolved_citations, schema_output.get("confidence"))
+        schema_raw = _as_mapping(raw_result.raw_output.get("schema"))
+        extraction = _as_mapping(schema_raw.get("extraction"))
+        extracted_data = extraction.get("raw")
+        enriched = extraction.get("enriched")
+        if not isinstance(extracted_data, dict) or not isinstance(enriched, dict):
+            raise ProviderPermanentError("Pulse v2 result requires extraction.raw and extraction.enriched objects")
+        parse = _as_mapping(raw_result.raw_output.get("extract"))
+        anchor_index = _build_pulse_anchor_index(
+            {
+                "elements": parse.get("elements"),
+                "words": _as_mapping(parse.get("extensions")).get("word_level_bounding_boxes"),
+            }
+        )
+        citations = _extract_v2_field_citations(
+            enriched,
+            anchor_index,
+            page_range=_as_mapping(raw_result.raw_output.get("_config")).get("pages"),
+        )
 
         output = ExtractOutput(
             task_type="extract",
             example_id=raw_result.request.example_id,
             pipeline_name=raw_result.pipeline_name,
-            extracted_data=extracted_data if isinstance(extracted_data, (dict, list)) else {},
+            extracted_data=extracted_data,
             field_citations=citations,
         )
 
@@ -938,7 +937,7 @@ def _problem_detail(error: Any) -> str:
     return str(error or "no error detail")
 
 
-def _apply_v2_usage_cost_fields(raw_output: dict[str, Any]) -> None:
+def _apply_usage_cost_fields(raw_output: dict[str, Any]) -> None:
     credits = []
     for stage in ("extract", "schema"):
         result = _as_mapping(raw_output.get(stage))
@@ -1056,115 +1055,13 @@ def _is_retryable_schema_terminal_error(exc: ProviderPermanentError) -> bool:
     return error.get("retryable") is True
 
 
-def _apply_usage_cost_fields(raw_output: dict[str, Any]) -> None:
-    if _as_mapping(raw_output.get("_config")).get(_API_VERSION_KEY) == _API_VERSION:
-        _apply_v2_usage_cost_fields(raw_output)
-        return
-    extract = _as_mapping(raw_output.get("extract"))
-    schema = _as_mapping(raw_output.get("schema"))
-
-    page_count = _coerce_float(extract.get("page_count"))
-    plan_info = _as_mapping(extract.get("plan_info") or extract.get("plan-info"))
-    pages_used = page_count
-    if pages_used is None:
-        pages_used = _coerce_float(plan_info.get("pages_used"))
-
-    extract_credits = _coerce_float(extract.get("credits_used"))
-    schema_credits = _coerce_float(schema.get("credits_used"))
-    config = _as_mapping(raw_output.get("_config"))
-    estimate_schema_cost = bool(config.get("estimate_schema_cost", True))
-    extract_credits_estimated = False
-    schema_credits_estimated = False
-    if extract_credits is None and pages_used is not None:
-        extract_credits = pages_used
-        extract_credits_estimated = True
-    if schema_credits is None and pages_used is not None and estimate_schema_cost and config.get("effort"):
-        schema_credits = pages_used * 6
-        schema_credits_estimated = True
-    elif schema_credits is None and pages_used is not None and estimate_schema_cost:
-        schema_credits = pages_used
-        schema_credits_estimated = True
-
-    if pages_used is not None:
-        raw_output["num_pages"] = int(pages_used) if pages_used.is_integer() else pages_used
-    if extract_credits is not None:
-        raw_output["extract_credits_used"] = extract_credits
-        raw_output["extract_cost_usd"] = extract_credits * _CREDIT_RATE_USD
-        raw_output["extract_credits_estimated"] = extract_credits_estimated
-    if schema_credits is not None:
-        raw_output["schema_credits_used"] = schema_credits
-        raw_output["schema_cost_usd"] = schema_credits * _CREDIT_RATE_USD
-        raw_output["schema_credits_estimated"] = schema_credits_estimated
-
-    total_credits = (extract_credits or 0.0) + (schema_credits or 0.0)
-    if total_credits > 0:
-        raw_output["credits_used"] = total_credits
-        raw_output["cost_usd"] = total_credits * _CREDIT_RATE_USD
-        if pages_used and pages_used > 0:
-            raw_output["cost_per_page_usd"] = raw_output["cost_usd"] / pages_used
-
-
-def _extract_pulse_field_citations(citations: Any, confidence: Any = None) -> list[FieldCitation]:
-    grounding = _dedupe(_collect_citations(citations, path=[]))
-    # Schema confidence follows the extracted field paths. Anchor scores
-    # describe the source text or cell and measure a different signal.
-    scores = dict(_iter_pulse_field_scores(confidence, path=[]))
-    grounded_paths = {citation.field_path for citation in grounding}
-    normalized = [
-        citation.model_copy(update={"confidence": scores[citation.field_path]})
-        if citation.field_path in scores
-        else citation
-        for citation in grounding
-    ]
-    normalized.extend(
-        FieldCitation(field_path=field_path, page=None, bbox=None, confidence=score, source="pulse")
-        for field_path, score in scores.items()
-        if field_path not in grounded_paths
-    )
-    return normalized
-
-
-def _iter_pulse_field_scores(node: Any, path: list[str]) -> Iterator[tuple[str, float]]:
-    if isinstance(node, Mapping):
-        for key, value in node.items():
-            if isinstance(key, str):
-                yield from _iter_pulse_field_scores(value, [*path, key])
-    elif isinstance(node, list):
-        for index, value in enumerate(node):
-            yield from _iter_pulse_field_scores(value, [*path, f"[{index}]"])
-    elif len(path) > 0 and (score := _coerce_probability(node)) is not None:
-        yield format_field_path(path), score
-
-
 def _build_pulse_anchor_index(bounding_boxes: Any) -> dict[str, dict[str, Any]]:
-    """Map Pulse element-anchor ids to the box Pulse reported for them.
+    """Index v2 Parse elements, table cells and words by their native IDs.
 
-    Pulse's citation payload references elements by id (``tbl-<n>-r<r>c<c>`` for
-    table cells, ``txt-<n>`` for text blocks). The geometry for those ids lives in
-    the /extract ``bounding_boxes`` payload, keyed the same way. Build a lookup so
-    anchor citations can be grounded. Boxes are copied verbatim — the shared
-    collector already understands the 8-value normalized-polygon shape, so no
-    coordinate transform happens here.
+    Geometry is normalized to the source page. The original polygon and text
+    are retained for citation conversion after matching an Extract reference.
     """
     index: dict[str, dict[str, Any]] = {}
-    boxes = _as_mapping(bounding_boxes)
-
-    for table in _as_sequence(boxes.get("Tables")):
-        table = _as_mapping(table)
-        table_id = _as_mapping(table.get("table_info")).get("id")
-        if not isinstance(table_id, str) or not table_id:
-            continue
-        for cell in _as_sequence(table.get("cell_data")):
-            cell = _as_mapping(cell)
-            position = _as_mapping(cell.get("position"))
-            row = _coerce_int(position.get("row"))
-            column = _coerce_int(position.get("column"))
-            if row is not None and column is not None:
-                _register_pulse_anchor(
-                    index,
-                    cell,
-                    fallback_anchor=f"{table_id}-r{row}c{column}",
-                )
 
     def visit(node: Any) -> None:
         if isinstance(node, Mapping):
@@ -1182,15 +1079,12 @@ def _build_pulse_anchor_index(bounding_boxes: Any) -> dict[str, dict[str, Any]]:
 def _register_pulse_anchor(
     index: dict[str, dict[str, Any]],
     node: Any,
-    *,
-    fallback_anchor: str | None = None,
 ) -> None:
     node = _as_mapping(node)
-    anchor = node.get("id") or fallback_anchor
+    anchor = node.get("id")
     if not isinstance(anchor, str) or not anchor:
         return
 
-    # Table cells expose location.coordinates; text blocks expose bounding_box.
     location = _as_mapping(node.get("location"))
     coordinates = (
         location.get("coordinates")
@@ -1211,73 +1105,6 @@ def _register_pulse_anchor(
             resolved["text"] = text
             break
     index[anchor] = resolved
-
-
-def _resolve_pulse_citation_anchors(node: Any, index: dict[str, dict[str, Any]]) -> Any:
-    """Replace each anchor-id leaf with its resolved box, preserving field paths.
-
-    The citation tree mirrors the extracted-values tree, so keeping its dict/list
-    shape lets the shared collector derive field paths like ``holdings[0].cusip``.
-    Anchors that are empty or absent from the index resolve to ``None`` so no
-    citation is emitted for that field.
-    """
-    if isinstance(node, str):
-        exact = index.get(node.strip())
-        if exact is not None:
-            return dict(exact)
-
-        anchor_boxes = [dict(index[anchor]) for part in node.split(",") if (anchor := part.strip()) and anchor in index]
-        if not anchor_boxes:
-            return None
-        return _PulseAnchorGroup(tuple(anchor_boxes))
-    if isinstance(node, Mapping):
-        if _looks_like_citation(node):
-            return dict(node)
-        return {
-            key: _resolve_pulse_citation_anchors(value, index) for key, value in node.items() if isinstance(key, str)
-        }
-    if isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray)):
-        return [_resolve_pulse_citation_anchors(item, index) for item in node]
-    return None
-
-
-def _as_sequence(value: Any) -> Sequence[Any]:
-    if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
-        return value
-    return []
-
-
-def _collect_citations(node: Any, *, path: list[str]) -> list[FieldCitation]:
-    if isinstance(node, _PulseAnchorGroup):
-        field_path = format_field_path(path)
-        if not field_path:
-            return []
-        return [citation for item in node.boxes if (citation := _citation_from_node(field_path, item)) is not None]
-
-    if isinstance(node, Mapping):
-        field_path = format_field_path(path)
-        if field_path and _looks_like_citation(node):
-            citation = _citation_from_node(field_path, node)
-            return [citation] if citation is not None else []
-
-        citations: list[FieldCitation] = []
-        for key, value in node.items():
-            if not isinstance(key, str):
-                continue
-            citations.extend(_collect_citations(value, path=[*path, key]))
-        return citations
-
-    if isinstance(node, Sequence) and not isinstance(node, (str, bytes, bytearray)):
-        citations = []
-        for index, item in enumerate(node):
-            citations.extend(_collect_citations(item, path=[*path, f"[{index}]"]))
-        return citations
-
-    return []
-
-
-def _looks_like_citation(node: Mapping[str, Any]) -> bool:
-    return any(key in node for key in ("bbox", "bounding_box", "boundingBox", "polygon", "page", "page_number"))
 
 
 def _citation_from_node(field_path: str, node: Mapping[str, Any]) -> FieldCitation | None:
