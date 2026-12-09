@@ -51,6 +51,5 @@ excluding it from matching and scoring:
 }
 ```
 
-`[]` applies to every record. Excluded fields cannot be used by `match_by` or
-identity hints. `source_policy: open_ended` alone does not exclude a field.
+`[]` applies to every record. Excluded fields cannot be used as `match_by` keys. `source_policy: open_ended` alone does not exclude a field.
 Rescore saved outputs after changing exclusions.
