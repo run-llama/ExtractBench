@@ -110,6 +110,7 @@ Pool Value F1 cells across the documents in each leaderboard row separately for 
 
 - **`Confidence_Coverage`** is the percentage of returned cells with a confidence score, including explicit zeros.
 - **`Confidence_AUGRC`** ranks returned cells and correctly omitted blanks by descending confidence. Missing scores tie with zero. For $N$ ranked cells and $E_k$ errors among the first $k$, raw AUGRC is $\sum_{k=1}^{N} E_k/N^2$, averaged over orderings within ties. Lower is better.
+- **`Confidence_AUGRC_Short`**, **`Confidence_AUGRC_Medium`**, and **`Confidence_AUGRC_Long`** use the same pooling and cutoff within their respective document lengths.
 
 An omitted null or blank string earns credit only in a represented record. For scalar arrays, use the array score or, if absent, the lowest available element score. Duplicate scores at a path use the highest. A cell without a score inherits its nearest scored object ancestor.
 
