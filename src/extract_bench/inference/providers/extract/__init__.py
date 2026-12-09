@@ -33,6 +33,7 @@ _PROVIDER_MODULES = [
     "landingai_v2",
     "lift",
     "llamaextract_v2_api",
+    "muse_code_extract",
     "nuextract3_extract",
     "openai_responses",
     "kynex",

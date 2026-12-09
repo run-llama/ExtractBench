@@ -622,6 +622,10 @@ class CodexCodeExtractProvider(Provider):
             self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
         )
 
+    def _usage_accounting(self, lines: list[str]) -> tuple[dict[str, int], bool, bool]:
+        """Token sums, whether billable usage was observed, and whether every call reported it."""
+        return codex_usage_accounting(self._json_events(lines))
+
     def _estimate_cost_usd(self, usage: dict[str, int]) -> float:
         input_tokens = int(usage.get("input_tokens", 0) or 0)
         cached_input_tokens = int(usage.get("cached_input_tokens", 0) or 0)
@@ -734,7 +738,7 @@ class CodexCodeExtractProvider(Provider):
             accounting: dict[str, Any] | None = None
             try:
                 returncode, stderr_tail = self._run_cli(cmd, prompt, workdir, request.example_id, lines)
-                usage, usage_observed, cost_complete = codex_usage_accounting(self._json_events(lines))
+                usage, usage_observed, cost_complete = self._usage_accounting(lines)
                 accounting = record_response_cost(
                     self._estimate_cost_usd(usage) if usage_observed else None,
                     usage,
@@ -759,7 +763,7 @@ class CodexCodeExtractProvider(Provider):
                     payload.update(exc.debug_payload)
                 exc.debug_payload = payload
                 if accounting is None:
-                    usage, usage_observed, _ = codex_usage_accounting(self._json_events(lines))
+                    usage, usage_observed, _ = self._usage_accounting(lines)
                     accounting = record_response_cost(
                         self._estimate_cost_usd(usage) if usage_observed else None,
                         usage,

@@ -44,6 +44,8 @@ uv run extract-bench run <pipeline_name>
 | `codex_code_extract_gpt_6_astra_xhigh_evidence` / `codex_code_extract_gpt_6_1_sol_{low,medium,high,xhigh}_evidence` / `codex_code_extract_gpt_6_1_terra_{low,medium}_evidence` | Codex CLI | GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra extraction with page and box citations at the effort in the name; unrestricted shell, no cost cap |
 | `codex_code_extract_gpt_6_luna_{low,medium,high,xhigh}_evidence_prompt_opt` | Codex CLI | GPT-6 Luna evidence extraction plus a short prompt addendum: always write the output files, the documents are authorized for extraction, no field needs web access |
 | `pi_extract_hy4_vision_evidence` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#pi) |
+| `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
+| `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
 | `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.185.0 | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#codebuddy-code) |
 | `reducto_extract` / `reducto_extract_v4` / `reducto_deep_extract` | Reducto | `_v4` uses Reducto's v4 extract model |
 | `extend_extract` | Extend Performance + Review Agent | latest stable model, Review Agent scores, line/property citations; async API 2026-02-09 |
@@ -104,7 +106,7 @@ These pipelines use a separately installed CLI to inspect documents and write ex
 
 Run the commands below from the repository root, with Node.js 22+ and npm installed. Replace `X.Y.Z` in each example with the exact CLI release to use. Each example runs the full public Pro dataset at concurrency 1; the benchmark downloads it automatically. For a single document, replace `--dataset pro` with `--file /path/to/document.pdf`, keeping its matching `document.test.json` beside it. Omit `--dataset pro` to use original ExtractBench.
 
-Set `harness_version` in pipeline config, or pass `--harness_version X.Y.Z` to `extract-bench run` or `extract-bench inference run`; the flag becomes part of the saved pipeline config. Claude Code, Codex (including DeepSeek/GLM variants), Gemini CLI, Antigravity CLI, and pi verify the installed executable before extraction and reject mismatches. Install the same exact release separately and use the matching `claude_bin`, `codex_bin`, `gemini_bin`, `agy_bin`, or `pi_bin` config key for a non-default installation. Each attempt records its version and executable in `traces/<harness>/*.harness.json`; successful outputs also include `raw_output.harness`. Probe failures retain a record with an unknown actual version and the error. For a rerun, install and require the original attempt's recorded version. Omitting the pin records the installed version without requiring one. KYNEX already verifies its fixed Git revision.
+Set `harness_version` in pipeline config, or pass `--harness_version X.Y.Z` to `extract-bench run` or `extract-bench inference run`; the flag becomes part of the saved pipeline config. Claude Code, Codex (including DeepSeek/GLM variants), Gemini CLI, Antigravity CLI, pi, and Muse Code verify the installed executable before extraction and reject mismatches. Install the same exact release separately and use the matching `claude_bin`, `codex_bin`, `gemini_bin`, `agy_bin`, `pi_bin`, or `muse_bin` config key for a non-default installation. Each attempt records its version and executable in `traces/<harness>/*.harness.json`; successful outputs also include `raw_output.harness`. Probe failures retain a record with an unknown actual version and the error. For a rerun, install and require the original attempt's recorded version. Omitting the pin records the installed version without requiring one. KYNEX already verifies its fixed Git revision.
 
 #### Claude Code
 
@@ -198,6 +200,21 @@ uv run extract-bench run codebuddy_extract_hy4_flash_evidence \
 ```
 
 Each request gets a private `HOME` outside the agent's working directory, holding a CodeBuddy `models.json` that points at TokenHub's chat-completions endpoint (`url` in the pipeline config) and refers to the key by environment variable. The run uses no MCP servers and no project settings, blocks web search and fetch, and lets the model read rendered pages as images. The schema is in `./schema.json` and, unless it is too large, also inline in the prompt. Cost is computed from CodeBuddy's reported token usage at TokenHub's list rates; set `max_cost_usd` to stop a run once its running cost passes that amount.
+
+
+#### Muse Code
+
+Install Meta's [Muse Code](https://dev.meta.ai) CLI and set a Meta Model API key with access to the selected Muse Ember model:
+
+```bash
+curl -fsSL https://dev.meta.ai/install.sh | bash
+muse --version
+export META_API_KEY="your-meta-api-key"
+uv run extract-bench run muse_code_extract_ember_1_1_high_evidence \
+  --max_concurrent 1 --harness_version X.Y.Z
+```
+
+`muse --version` must print an exact version, such as `Muse Code 1.4.28 (1.4.28-R10562.1)`, which `--harness_version` pins (`1.4.28`). Each request gets a private Muse home (sessions, config and cache) outside the agent's working directory, and the CLI runs headless with `--yolo`: no approval prompts and no OS sandbox. Cost is read per model call from the session export. Ember 1.0 bills a call at three times its rates once the call's input passes 200K tokens; Ember 1.1 has one rate at every prompt length.
 
 ---
 
