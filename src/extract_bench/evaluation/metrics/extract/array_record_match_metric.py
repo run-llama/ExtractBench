@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import re
-from array import array
 from collections import defaultdict, deque
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -12,8 +11,6 @@ from typing import Any, TypeGuard
 import numpy as np
 from rapidfuzz import fuzz
 from scipy.optimize import linear_sum_assignment
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 
 from extract_bench.evaluation.metrics.extract.json_subset_match import (
     _identity_cell_key,
@@ -472,107 +469,6 @@ def mismatch_cost_matrix[K: CellKey](
             field_schema=(field_schemas or {}).get(field),
         )
     return cost
-
-
-# At 20M edges the packed index/weight buffers occupy 240 MB. SciPy needs
-# additional graph copies and solver workspace, within the ~1 GB dense budget.
-_MAX_SPARSE_EDGES = 20_000_000
-
-
-def sparse_residual_assignment[K: CellKey](
-    actual: Sequence[Any],
-    expected: Sequence[Any],
-    *,
-    subfields: Sequence[K],
-    fuzzy_field_thresholds: Mapping[K, float],
-    field_schemas: Mapping[K, Any],
-    prefer_literal: bool,
-    field_path: str,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Maximum-credit rectangular assignment with implicit zero-credit pairs.
-
-    Index each exact column using the dense scorer's equality relation. Fuzzy
-    and non-internable columns contribute their native pairwise costs one row
-    at a time. Each actual row can take a private dummy at zero credit. After
-    optimization the remaining real rows can only pair at zero additional
-    credit, so pairing them in input order restores rectangular cardinality.
-    """
-    indexed = []
-    pairwise = []
-    for field in subfields:
-        column = (
-            None
-            if field in fuzzy_field_thresholds
-            else _intern_field(actual, expected, field, field_schemas.get(field))
-        )
-        if column is None:
-            pairwise.append(field)
-            continue
-        actual_ids, expected_ids = column
-        # A constant column adds the same credit to every full assignment.
-        if np.all(actual_ids == actual_ids[0]) and np.all(expected_ids == actual_ids[0]):
-            continue
-        postings: dict[int, list[int]] = defaultdict(list)
-        for j, value in enumerate(expected_ids.tolist()):
-            postings[value].append(j)
-        indexed.append((actual_ids, postings))
-
-    n_actual, n_expected = len(actual), len(expected)
-    # One unit of cell credit outweighs all whole-row literal tie bonuses.
-    scale = min(n_actual, n_expected) + 1 if prefer_literal else 1
-    literal_columns: dict[Any, list[int]] = defaultdict(list)
-    if prefer_literal:
-        for j, expected_row in enumerate(expected):
-            key = _eq_key(expected_row)
-            if key is not _UNHASHABLE:
-                literal_columns[key].append(j)
-    dummy_cost = (len(indexed) + len(pairwise) + 1) * scale
-    indices = array("i")
-    costs = array("d")
-    indptr = array("i", [0])
-    for i, row in enumerate(actual):
-        hits: dict[int, int] = defaultdict(int)
-        for actual_ids, postings in indexed:
-            for j in postings.get(actual_ids[i], ()):
-                hits[j] += 1
-        if len(pairwise) > 0:
-            mismatches = mismatch_cost_matrix(
-                [row],
-                expected,
-                subfields=pairwise,
-                fuzzy_field_thresholds=fuzzy_field_thresholds,
-                field_schemas=field_schemas,
-            )[0]
-            for j in np.flatnonzero(mismatches < len(pairwise)):
-                hits[int(j)] += len(pairwise) - int(mismatches[j])
-        literal_matches = set(literal_columns.get(_eq_key(row), ())) if prefer_literal else set()
-        for j in literal_matches:
-            hits.setdefault(j, 0)
-        if len(indices) + len(hits) + n_actual - i > _MAX_SPARSE_EDGES:
-            raise ValueError(
-                f"{field_path}: exact assignment for {n_actual:,} predicted × {n_expected:,} expected residual rows "
-                f"exceeds the {_MAX_SPARSE_EDGES:,}-edge memory budget."
-            )
-        for j, credit in hits.items():
-            indices.append(j)
-            costs.append(dummy_cost - scale * credit - int(j in literal_matches))
-        indices.append(n_expected + i)
-        costs.append(dummy_cost)
-        indptr.append(len(indices))
-
-    graph = csr_matrix(
-        (np.frombuffer(costs, np.float64), np.frombuffer(indices, np.int32), np.frombuffer(indptr, np.int32)),
-        shape=(n_actual, n_expected + n_actual),
-    )
-    rows, cols = min_weight_full_bipartite_matching(graph)
-    real = cols < n_expected
-    paired_cols = cols[real]
-    spare_cols = np.ones(n_expected, dtype=bool)
-    spare_cols[paired_cols] = False
-    free_cols = np.flatnonzero(spare_cols)
-    free_rows = rows[~real]
-    fill = min(len(free_rows), len(free_cols))
-    return np.concatenate((rows[real], free_rows[:fill])), np.concatenate((paired_cols, free_cols[:fill]))
 
 
 def add_column_mismatches[K: CellKey](

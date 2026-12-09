@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from extract_bench.evaluation.metrics.extract import array_record_match_metric, unified_evidence_metric
+from extract_bench.evaluation.metrics.extract import unified_evidence_metric
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
 )
@@ -2035,55 +2035,11 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
 
     # A second changed row leaves four candidate pairs, above the one-pair budget.
     actual["holdings"][3]["coupon"] = 998.0
-    sparse = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
-    monkeypatch.undo()
-    dense = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
-    assert {m.metric_name: (m.value, m.metadata) for m in sparse} == {
-        m.metric_name: (m.value, m.metadata) for m in dense
-    }
-
-
-def test_sparse_grounding_uses_value_pairs_even_when_citations_favor_the_other_tie(monkeypatch: Any) -> None:
-    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
-    box = [0.0, 0.0, 10.0, 10.0]
-    expected = {"holdings": [{"security": "A", "coupon": i, "note": f"n{i}"} for i in (1, 2)]}
-    actual = {"holdings": [{"security": "A", "coupon": 0, "note": note} for note in ("x", "y")]}
-    rules = [_rule(f"holdings[{i}].security", "A", page=i + 1, bbox=box) for i in range(2)]
-    grounded = []
-    for pages in ((1, 2), (2, 1)):
-        citations = [
-            {"field_path": f"holdings[{i}].security", "page": page, "bbox": box} for i, page in enumerate(pages)
-        ]
-        metrics = compute_unified_evidence_metrics(expected, actual, rules, citations, _schema())
-        assert _val(metrics, "extract_unified_value_f1") == pytest.approx(1 / 3)
-        grounded.append(
-            next(m.metadata["g_correct"] for m in metrics if m.metric_name == "extract_unified_grounded_f1")
-        )
-    assert sorted(grounded) == [0, 2]
-
-
-def test_sparse_assignment_preserves_global_optimum_or_reports_budget_exhaustion(monkeypatch: Any) -> None:
-    # Taking the first two-cell match strands the second prediction. Crossing
-    # the pairs earns three cells total. The extra prediction earns no credit.
-    expected = {
-        "holdings": [
-            {"security": "A", "coupon": 1, "note": "x"},
-            {"security": "B", "coupon": 2, "note": "y"},
-        ]
-    }
-    actual = {
-        "holdings": [
-            {"security": "A", "coupon": 1, "note": "y"},
-            {"security": "A", "coupon": 3, "note": "x"},
-            {"security": "C", "coupon": 4, "note": "z"},
-        ]
-    }
-    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
-    metrics = compute_unified_evidence_metrics(expected, actual, [], [], _schema())
-    assert _val(metrics, "extract_unified_value_f1") == pytest.approx(2 * 3 / (6 + 9))
-    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 3)
-    with pytest.raises(ValueError, match="holdings.*3 predicted × 2 expected.*edge memory budget"):
-        compute_unified_evidence_metrics(expected, actual, [], [], _schema())
+    partial = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
+    assert partial[0].metadata["value_incomplete"] is True
+    assert partial[0].metadata["grounded_incomplete"] is True
+    assert _val(partial, "extract_unified_page_f1") is None
+    assert _val(partial, "extract_unified_grounded_f1") is None
 
 
 def test_giant_threshold_does_not_touch_nested_or_below_threshold(monkeypatch: Any) -> None:

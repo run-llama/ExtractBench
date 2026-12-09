@@ -111,7 +111,6 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     normalize_ws,
     peel_exact_row_matches,
     same_json_value,
-    sparse_residual_assignment,
     unwrap_value,
 )
 from extract_bench.evaluation.metrics.extract.field_exclusions import (
@@ -411,6 +410,8 @@ class _Counts:
     p_claims: int = 0  # predicted page claims on cells aligned to a page-bearing GT cell (page precision denom)
     expected_rows: int = 0
     predicted_rows: int = 0
+    grounded_incomplete: bool = False  # a giant array skipped grounding -> emit no grounded metric
+    value_incomplete: bool = False  # a giant flat array skipped the residual value matrix -> value is a lower bound
 
 
 def path_leaf(path: str) -> str:
@@ -1359,6 +1360,7 @@ class Scorer:
             and len(object_names) == 0
             and len(exp_rows) * len(act_rows) > _GROUNDED_MAX_CELLS
         )
+        score_ground = ground
         has_ev_page = any(f"{gt_field}[{i}].{s}" in self._ev_pages for i in range(len(exp_rows)) for s in cell_names)
         has_pred_page = (
             has_ev_page
@@ -1418,16 +1420,20 @@ class Scorer:
                 if len(assignment.unmatched_actual_indices) > 0 and len(assignment.unmatched_expected_indices) > 0:
                     residual_actual = [flat_act[idx] for idx in assignment.unmatched_actual_indices]
                     residual_expected = [flat_exp[idx] for idx in assignment.unmatched_expected_indices]
+                    # Memory ceiling on the residual assignment matrix (parallel to
+                    # the _GROUNDED_MAX_CELLS grounding guard above). After the
+                    # exact-row peel, a flat array whose prediction diverges leaves
+                    # a residual ~= the full array; the dense int16 cost matrix plus
+                    # scipy's internal float64 copy is tens of GB at ~50k+ rows and
+                    # OOMs the eval runner (a 77,400-row array needs ~67 GB). Over
+                    # the cell budget, skip the residual assignment: those rows stay
+                    # unmatched (scored as value misses below) and the value score is
+                    # flagged ``value_incomplete`` -- a lower bound, not a crash.
                     if len(residual_actual) * len(residual_expected) > _GROUNDED_MAX_CELLS:
-                        row_ind, col_ind = sparse_residual_assignment(
-                            residual_actual,
-                            residual_expected,
-                            subfields=pairing_paths,
-                            fuzzy_field_thresholds=path_fuzzy,
-                            field_schemas=path_schemas,
-                            prefer_literal=prefer_literal,
-                            field_path=gt_field,
-                        )
+                        c.value_incomplete = True
+                        if ground and has_ev_page:
+                            c.grounded_incomplete = True
+                            score_ground = False
                     else:
                         cost = mismatch_cost_matrix(
                             residual_actual,
@@ -1440,14 +1446,14 @@ class Scorer:
                             row_ind, col_ind = assign_rows_prefer_literal(cost, residual_actual, residual_expected)
                         else:
                             row_ind, col_ind = linear_sum_assignment(cost)
-                    match_for_exp.update(
-                        {
-                            int(assignment.unmatched_expected_indices[int(expected_idx)]): int(
-                                assignment.unmatched_actual_indices[int(actual_idx)]
-                            )
-                            for actual_idx, expected_idx in zip(row_ind, col_ind, strict=True)
-                        }
-                    )
+                        match_for_exp.update(
+                            {
+                                int(assignment.unmatched_expected_indices[int(expected_idx)]): int(
+                                    assignment.unmatched_actual_indices[int(actual_idx)]
+                                )
+                                for actual_idx, expected_idx in zip(row_ind, col_ind, strict=True)
+                            }
+                        )
         matched_act = set(match_for_exp.values())
         for i, erow in enumerate(exp_rows):
             ed = erow if isinstance(erow, Mapping) else {}
@@ -1467,7 +1473,7 @@ class Scorer:
                         child_av,
                         child_schema,
                         c,
-                        ground=ground,
+                        ground=score_ground,
                     )
             else:
                 self._count_unmatched_nested(
@@ -1477,7 +1483,7 @@ class Scorer:
                     subfield_names,
                     c,
                     expected=True,
-                    ground=ground,
+                    ground=score_ground,
                 )
         for j, arow in enumerate(act_rows):
             if j in matched_act:
@@ -1490,7 +1496,7 @@ class Scorer:
                 subfield_names,
                 c,
                 expected=False,
-                ground=ground,
+                ground=score_ground,
             )
 
     def _score_scalar_cell(
@@ -1953,16 +1959,24 @@ def compute_unified_evidence_metrics(
         "expected_rows": c.expected_rows,
         "predicted_rows": c.predicted_rows,
         "bbox_iou_threshold": bbox_iou_threshold,
-        "grounded_incomplete": False,
-        "value_incomplete": False,
+        "grounded_incomplete": c.grounded_incomplete,
+        "value_incomplete": c.value_incomplete,
     }
     metrics = [
         MetricValue(metric_name="extract_unified_value_precision", value=vp, metadata={**meta, "tp": c.v_correct}),
         MetricValue(metric_name="extract_unified_value_recall", value=vr, metadata={**meta, "tp": c.v_correct}),
         MetricValue(metric_name="extract_unified_value_f1", value=vf1, metadata=meta),
     ]
-    # Page evidence alone suffices for page credit. Box grounding also requires IoU.
-    if c.p_expected > 0:
+    # Page grounding is the coarse counterpart of the bbox grounding below:
+    # value + correct-page, no IoU. It is emitted under the SAME
+    # bbox-bearing-only guard shape as grounded (``c.p_expected`` counts GT cells
+    # whose evidence carries a page; ``grounded_incomplete`` withholds it when a
+    # giant array skipped pairing-sensitive scoring), and it sits between value
+    # and grounded so the three F1s nest: value_f1 >= page_f1 >= grounded_f1.
+    # (Page is a per-cell superset of bbox -- box match implies page match and
+    # page evidence/claims are supersets of bbox evidence/claims -- so a
+    # document that emits a grounded metric always emits a page metric too.)
+    if c.p_expected > 0 and not c.grounded_incomplete:
         pp, pr, pf1 = _prf(c.p_correct, c.p_claims, c.p_expected)
         metrics += [
             MetricValue(metric_name="extract_unified_page_precision", value=pp, metadata={**meta, "tp": c.p_correct}),
@@ -1983,7 +1997,11 @@ def compute_unified_evidence_metrics(
     # A document whose GT *does* carry boxes but whose prediction emits none on
     # those cells still scores 0.0 here (``g_claims``/``g_correct == 0``): that
     # is a real grounding miss and the 0.0 is kept.
-    if c.g_expected > 0:
+    # ``grounded_incomplete`` means at least one giant array's grounding was
+    # skipped to bound eval memory, so any grounded score would be partial and
+    # misleading. Withhold all grounded metrics for the document instead (the
+    # value metrics above are unaffected -- they are exact).
+    if c.g_expected > 0 and not c.grounded_incomplete:
         gp, gr, gf1 = _prf(c.g_correct, c.g_claims, c.g_expected)
         metrics += [
             MetricValue(
