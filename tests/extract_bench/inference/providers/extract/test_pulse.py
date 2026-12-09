@@ -398,7 +398,7 @@ def test_v2_flow_downloads_both_results_and_prices_only_request_usage(
     async_run: bool,
     effort: bool,
 ) -> None:
-    """A V1 request or inline-result assumption loses results under V2's contract."""
+    """V2 must resolve both results without charging citation downloads as extraction latency."""
     source = tmp_path / "invoice.pdf"
     source.write_bytes(b"%PDF-1.4\n")
     schema = {"type": "object", "properties": {"title": {"type": "string"}}}
@@ -469,6 +469,7 @@ def test_v2_flow_downloads_both_results_and_prices_only_request_usage(
         if url.endswith("/parse/parse-1/result"):
             assert lifecycle["extract_ended"] is True, "parse result must wait for every downstream step"
             lifecycle["parse_read"] = True
+            clock[0] += 30.0
             return _FakeResponse(
                 {
                     "parse_id": "parse-1",
@@ -506,7 +507,8 @@ def test_v2_flow_downloads_both_results_and_prices_only_request_usage(
     assert submitted == ["https://pulse.test/parse", "https://pulse.test/extract"]
     assert fetched.count("https://pulse.test/parse/parse-1/result") == 1
     assert fetched.count("https://pulse.test/extract/extract-1/result") == 1
-    assert raw.latency_in_ms == 4_000
+    assert raw.latency_in_ms == 3_000
+    assert raw.raw_output["citation_download_latency_in_ms"] == 31_000
     assert raw.raw_output["num_pages"] == 2
     assert raw.raw_output["credits_used"] == (14 if effort else 4)
     assert raw.raw_output["cost_usd"] == pytest.approx(0.21 if effort else 0.06)
