@@ -53,16 +53,16 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 
 | Rank | Provider | Category | Overall | Short | Medium | Long | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|---:|
-| 1 | PageIndex Page Extract (Max) | Specialized APIs | **97.10** | **97.53** | **96.33** | **95.40** | — | 10.00¢ |
-| 2 | PageIndex Page Extract (Pro) | Specialized APIs | <u>96.72</u> | <u>97.44</u> | <u>95.27</u> | 94.78 | — | 5.00¢ |
-| 3 | PageIndex Page Extract (Standard) | Specialized APIs | 96.54 | 97.21 | 95.09 | 95.21 | — | 3.00¢ |
-| 4 | LlamaExtract Agentic Plus | LlamaExtract | 96.45 | 97.16 | 95.01 | 94.53 | 0.01492 | 7.50¢ |
-| 5 | Reducto Deep Extract | Specialized APIs | 96.08 | 96.84 | 94.80 | 92.85 | 0.02477 | 6.35¢ |
-| 6 | LlamaExtract Agentic | LlamaExtract | 96.07 | 96.51 | 95.07 | <u>95.37</u> | 0.01503 | 3.12¢ |
-| 7 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
-| 8 | Pulse (Effort) | Specialized APIs | 95.98 | 97.07 | 94.43 | 89.83 | 0.01494 | 10.50¢ |
-| 9 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
-| 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | 0.02386 | 2.50¢ |
+| 1 | PageIndex Page Extract (Max) | Specialized APIs | **98.16** | **98.34** | **97.68** | **98.20** | — | 10.00¢ |
+| 2 | LlamaExtract Agentic Plus | LlamaExtract | <u>97.93</u> | <u>98.21</u> | 97.42 | 96.90 | 0.00782 | 7.50¢ |
+| 3 | PageIndex Page Extract (Pro) | Specialized APIs | 97.65 | 98.06 | 96.66 | 97.31 | — | 5.00¢ |
+| 4 | PageIndex Page Extract (Standard) | Specialized APIs | 97.62 | 97.78 | 97.18 | <u>97.85</u> | — | 3.00¢ |
+| 5 | LlamaExtract Agentic | LlamaExtract | 97.41 | 97.27 | <u>97.66</u> | 97.79 | 0.007704 | 3.12¢ |
+| 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01864 | 6.35¢ |
+| 7 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007881 | 10.50¢ |
+| 8 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
+| 9 | Datalab Balanced | Specialized APIs | 96.40 | 96.77 | 95.55 | 95.90 | 0.009257 | 8.61¢ |
+| 10 | Datalab Accurate | Specialized APIs | 96.34 | 96.86 | 95.07 | 96.09 | 0.009562 | 9.10¢ |
 
 Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
@@ -76,16 +76,16 @@ Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv
     <tr><th align="right">Overall</th><th align="right">Short</th><th align="right">Medium</th><th align="right">Long</th><th align="right">Overall</th><th align="right">Short</th><th align="right">Medium</th><th align="right">Long</th></tr>
   </thead>
   <tbody>
-    <tr><td align="right">1</td><td>Codex (GPT-6.1 Sol)</td><td align="right"><strong>87.61</strong></td><td align="right"><strong>89.03</strong></td><td align="right">84.38</td><td align="right">85.70</td><td align="right">89.37</td><td align="right">89.63</td><td align="right">89.25</td><td align="right">86.80</td></tr>
-    <tr><td align="right">2</td><td>Codex (GPT-6.1 Terra)</td><td align="right"><u>85.69</u></td><td align="right"><u>88.13</u></td><td align="right">81.32</td><td align="right">77.21</td><td align="right">87.42</td><td align="right">88.49</td><td align="right">86.10</td><td align="right">81.15</td></tr>
-    <tr><td align="right">3</td><td>Gemini CLI (Gemini 4 Hydrogen)</td><td align="right">85.11</td><td align="right">86.89</td><td align="right">80.34</td><td align="right">86.11</td><td align="right">85.97</td><td align="right">87.63</td><td align="right">82.27</td><td align="right">84.23</td></tr>
-    <tr><td align="right">4</td><td>LlamaExtract Agentic Plus</td><td align="right">84.54</td><td align="right">83.95</td><td align="right"><strong>85.24</strong></td><td align="right"><u>88.19</u></td><td align="right">89.76</td><td align="right">88.85</td><td align="right">91.33</td><td align="right">92.85</td></tr>
-    <tr><td align="right">5</td><td>LlamaExtract Agentic</td><td align="right">84.36</td><td align="right">83.96</td><td align="right"><u>84.65</u></td><td align="right">87.72</td><td align="right">89.25</td><td align="right">88.18</td><td align="right">90.81</td><td align="right">94.31</td></tr>
-    <tr><td align="right">6</td><td>Parseur (AI Engine v4)</td><td align="right">82.70</td><td align="right">83.55</td><td align="right">80.81</td><td align="right">81.31</td><td align="right">88.60</td><td align="right">89.57</td><td align="right">86.11</td><td align="right">89.36</td></tr>
-    <tr><td align="right">7</td><td>LlamaExtract Cost-Effective</td><td align="right">82.24</td><td align="right">82.59</td><td align="right">81.04</td><td align="right">83.57</td><td align="right">86.97</td><td align="right">86.71</td><td align="right">87.30</td><td align="right">88.53</td></tr>
-    <tr><td align="right">8</td><td>Antigravity CLI (Gemini 4 Hydrogen)</td><td align="right">80.37</td><td align="right">81.97</td><td align="right">76.02</td><td align="right">81.38</td><td align="right">82.32</td><td align="right">84.22</td><td align="right">78.27</td><td align="right">79.65</td></tr>
-    <tr><td align="right">9</td><td>Pi (Tencent Hy4)</td><td align="right">79.53</td><td align="right">79.67</td><td align="right">76.60</td><td align="right"><strong>92.19</strong></td><td align="right">76.67</td><td align="right">77.81</td><td align="right">72.67</td><td align="right">82.24</td></tr>
-    <tr><td align="right">10</td><td>Muse Code (Ember 1.1)</td><td align="right">79.28</td><td align="right">81.48</td><td align="right">72.37</td><td align="right">85.38</td><td align="right">86.24</td><td align="right">88.99</td><td align="right">79.28</td><td align="right">85.79</td></tr>
+    <tr><td align="right">1</td><td>Codex (GPT-6.1 Sol)</td><td align="right"><strong>89.79</strong></td><td align="right"><strong>90.80</strong></td><td align="right"><u>87.66</u></td><td align="right"><u>87.52</u></td><td align="right">92.11</td><td align="right">91.72</td><td align="right">93.29</td><td align="right">91.20</td></tr>
+    <tr><td align="right">2</td><td>Codex (GPT-6.1 Terra)</td><td align="right"><u>87.50</u></td><td align="right"><u>89.84</u></td><td align="right">83.63</td><td align="right">77.03</td><td align="right">89.59</td><td align="right">90.04</td><td align="right">89.89</td><td align="right">82.43</td></tr>
+    <tr><td align="right">3</td><td>Gemini CLI (Gemini 4 Hydrogen)</td><td align="right">86.99</td><td align="right">89.10</td><td align="right">81.70</td><td align="right">86.35</td><td align="right">87.86</td><td align="right">89.31</td><td align="right">84.69</td><td align="right">85.14</td></tr>
+    <tr><td align="right">4</td><td>LlamaExtract Agentic Plus</td><td align="right">86.40</td><td align="right">85.71</td><td align="right"><strong>87.82</strong></td><td align="right"><strong>88.18</strong></td><td align="right">92.17</td><td align="right">90.89</td><td align="right">95.12</td><td align="right">93.88</td></tr>
+    <tr><td align="right">5</td><td>LlamaExtract Agentic</td><td align="right">85.97</td><td align="right">85.27</td><td align="right">87.46</td><td align="right">87.49</td><td align="right">91.56</td><td align="right">89.93</td><td align="right">94.99</td><td align="right">95.28</td></tr>
+    <tr><td align="right">6</td><td>Parseur (AI Engine v4)</td><td align="right">84.24</td><td align="right">85.09</td><td align="right">82.61</td><td align="right">81.41</td><td align="right">90.73</td><td align="right">91.76</td><td align="right">88.18</td><td align="right">90.29</td></tr>
+    <tr><td align="right">7</td><td>LlamaExtract Cost-Effective</td><td align="right">83.67</td><td align="right">83.72</td><td align="right">83.53</td><td align="right">83.60</td><td align="right">89.30</td><td align="right">88.70</td><td align="right">90.88</td><td align="right">89.09</td></tr>
+    <tr><td align="right">8</td><td>Antigravity CLI (Gemini 4 Hydrogen)</td><td align="right">83.09</td><td align="right">85.00</td><td align="right">78.47</td><td align="right">81.75</td><td align="right">84.13</td><td align="right">86.07</td><td align="right">79.87</td><td align="right">80.55</td></tr>
+    <tr><td align="right">9</td><td>Claude Code (Opus 5.5)</td><td align="right">80.50</td><td align="right">82.26</td><td align="right">76.81</td><td align="right">76.44</td><td align="right">86.36</td><td align="right">86.57</td><td align="right">87.28</td><td align="right">79.11</td></tr>
+    <tr><td align="right">10</td><td>Muse Code (Ember 1.1)</td><td align="right">80.17</td><td align="right">82.44</td><td align="right">73.20</td><td align="right">85.64</td><td align="right">87.14</td><td align="right">89.89</td><td align="right">80.14</td><td align="right">86.72</td></tr>
   </tbody>
 </table>
 
