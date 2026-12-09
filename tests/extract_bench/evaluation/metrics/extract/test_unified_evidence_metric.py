@@ -2431,6 +2431,91 @@ def test_numeric_minus_glyphs_preserve_value_and_page_credit_in_reordered_rows()
     assert _val(metrics, "extract_unified_page_f1") == 1.0
 
 
+def test_quote_equivalence_applies_inside_ordered_string_arrays() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "headers": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+    metrics = compute_unified_evidence_metrics(
+        {"title": "Owner\u2019s cost", "headers": ["\u201cOwner\u2019s cost\u201d", "Units"]},
+        {"title": "Owner's cost", "headers": ['"Owner\'s cost"', "Units"]},
+        [],
+        data_schema=schema,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+    reordered = compute_unified_evidence_metrics(
+        {"title": "Owner\u2019s cost", "headers": ["\u201cOwner\u2019s cost\u201d", "Units"]},
+        {"title": "Owner's cost", "headers": ["Units", '"Owner\'s cost"']},
+        [],
+        data_schema=schema,
+    )
+    assert _val(reordered, "extract_unified_value_f1") == 0.5
+
+
+def test_reordered_array_descriptions_use_the_same_quote_match_for_pairing_and_scoring() -> None:
+    schema = _schema()
+    schema["properties"]["holdings"]["items"]["properties"]["description"] = {
+        "type": "array",
+        "items": {"type": "string"},
+    }
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"description": ["Maya’s cost"]}, {"description": ["Leo’s cost"]}]},
+        {"holdings": [{"description": ["Leo's cost"]}, {"description": ["Maya's cost"]}]},
+        [],
+        data_schema=schema,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+
+def test_identical_list_rows_keep_their_citations_when_quote_folding_ties() -> None:
+    schema = _schema()
+    schema["properties"]["holdings"]["items"]["properties"]["security"] = {
+        "type": "array",
+        "items": {"type": "string"},
+    }
+    curly, straight = ["Owner’s costs"], ["Owner's costs"]
+    bbox = [0.1, 0.2, 0.3, 0.1]
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"security": curly}, {"security": straight}]},
+        {"holdings": [{"security": straight}, {"security": curly}]},
+        [
+            _rule("holdings[0].security", curly, page=1, bbox=bbox),
+            _rule("holdings[1].security", straight, page=2, bbox=bbox),
+        ],
+        [
+            {"field_path": "holdings[0].security", "page": 2, "bbox": bbox},
+            {"field_path": "holdings[1].security", "page": 1, "bbox": bbox},
+        ],
+        schema,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+    assert _val(metrics, "extract_unified_page_f1") == 1.0
+    assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+
+
+def test_literal_row_preference_does_not_displace_a_better_value_assignment() -> None:
+    schema = _schema()
+    schema["properties"]["holdings"]["items"]["properties"]["security"] = {
+        "type": "array",
+        "items": {"type": "string"},
+    }
+    rules = [
+        _rule("holdings[0].security", ["A"], ["C"]),
+        _rule("holdings[1].security", ["B"], ["A"]),
+    ]
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"security": ["A"]}, {"security": ["B"]}]},
+        {"holdings": [{"security": ["A"]}, {"security": ["C"]}]},
+        rules,
+        data_schema=schema,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+
 def test_quote_equivalence_keeps_located_alternate_eligible_for_grounding() -> None:
     bbox = [0.1, 0.2, 0.3, 0.1]
     rules = [
