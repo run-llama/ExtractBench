@@ -111,6 +111,9 @@ def test_async_pipeline_pins_ultra_2_and_polls_accepted_jobs_without_resubmittin
     get_urls: list[str] = []
 
     def fake_post(url: str, **kwargs: Any) -> _FakeResponse:
+        # The organization default can be V2, where /extract reads a parse_id.
+        if kwargs["headers"].get("Pulse-Version", "2") != "1":
+            return _FakeResponse({"error": "V2 /extract requires parse_id"}, status_code=400)
         if url.endswith("/extract"):
             files = kwargs["files"]
             fields = {name: value[1] for name, value in files if name != "file"}
@@ -342,8 +345,8 @@ def test_large_result_only_forwards_api_key_to_pulse_origin(
 
     assert seen == [
         ("https://storage.example/result.json", {}),
-        ("https://pulse.test/results/result-id", {"x-api-key": "test-key"}),
-        ("https://pulse.test/results/redirected-result", {"x-api-key": "test-key"}),
+        ("https://pulse.test/results/result-id", {"x-api-key": "test-key", "Pulse-Version": "1"}),
+        ("https://pulse.test/results/redirected-result", {"x-api-key": "test-key", "Pulse-Version": "1"}),
         ("https://storage.example/redirected-result.json", {}),
     ]
     assert redirect_flags == [False, False, False, False]
@@ -634,3 +637,51 @@ def test_cancelled_poll_preserves_completed_response(monkeypatch: pytest.MonkeyP
             provider._poll_job("job", context="extract", example_id="doc", control=control)
     completed = [data for event, data in events if event == "stage.completed"]
     assert completed[0]["raw_output"]["credits_used"] == 3
+
+
+@pytest.mark.parametrize("async_run", [False, True])
+def test_downloaded_extract_charge_survives_later_schema_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    async_run: bool,
+) -> None:
+    """URL-backed extracts must report their actual charge before schema can fail."""
+    from extract_bench.inference.events import bind_provider_event_sink
+
+    source = tmp_path / "invoice.pdf"
+    source.write_bytes(b"%PDF-1.4\n")
+    pipeline = get_pipeline("pulse_schema_non_effort")
+    provider = _provider({**pipeline.config, "async_run": async_run})
+    events: list[tuple[str, dict[str, Any]]] = []
+
+    def post(url: str, **kwargs: Any) -> _FakeResponse:
+        if url.endswith("/extract"):
+            if async_run:
+                return _FakeResponse({"job_id": "extract-job", "status": "pending"}, status_code=202)
+            return _FakeResponse({"is_url": True, "url": "/results/extract-job"})
+        return _FakeResponse({"error": "invalid schema"}, status_code=400)
+
+    def get(url: str, **kwargs: Any) -> _FakeResponse:
+        if url.endswith("/job/extract-job"):
+            return _FakeResponse({"status": "completed", "result": {"is_url": True, "url": "/results/extract-job"}})
+        assert url.endswith("/results/extract-job")
+        return _FakeResponse({"extraction_id": "extract-1", "page_count": 2, "credits_used": 9})
+
+    monkeypatch.setattr("extract_bench.inference.providers.extract.pulse.requests.post", post)
+    monkeypatch.setattr("extract_bench.inference.providers.extract.pulse.requests.get", get)
+    with bind_provider_event_sink(lambda event, payload: events.append((event, payload))):
+        with pytest.raises(ProviderPermanentError, match="invalid schema"):
+            provider.run_inference(
+                pipeline,
+                _request(source, {"type": "object", "properties": {"title": {"type": "string"}}}),
+            )
+
+    charges = [
+        payload
+        for event, payload in events
+        if event == "stage.completed"
+        and payload["stage"] == "extract"
+        and payload["raw_output"].get("credits_used") == 9
+    ]
+    assert len(charges) == 1
+    assert charges[0]["job_id"] == ("extract-job" if async_run else None)

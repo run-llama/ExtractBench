@@ -149,7 +149,8 @@ class PulseExtractProvider(Provider):
         self._extensions: dict[str, Any] | None = extensions
 
     def _headers(self) -> dict[str, str]:
-        return {"x-api-key": self._api_key}
+        # /extract -> /schema uses V1 even when the organization defaults to V2.
+        return {"x-api-key": self._api_key, "Pulse-Version": "1"}
 
     def _handle_response(
         self,
@@ -338,6 +339,7 @@ class PulseExtractProvider(Provider):
         *,
         context: str,
         control: _AttemptControl,
+        job_id: str | None = None,
     ) -> dict[str, Any]:
         if not raw.get("is_url") or not raw.get("url"):
             self._ensure_active(control, context=context)
@@ -424,6 +426,14 @@ class PulseExtractProvider(Provider):
         for key in ("plan_info", "plan-info", "credits_used", "page_count"):
             if key in raw and key not in result:
                 result[key] = raw[key]
+        # URL pointers omit usage; retain the downloaded charge if schema later fails.
+        emit_provider_event(
+            "stage.completed",
+            provider="pulse",
+            stage=context,
+            job_id=job_id,
+            raw_output=result,
+        )
         return result
 
     def _register_request(self, example_id: str) -> _AttemptControl:
@@ -636,8 +646,9 @@ class PulseExtractProvider(Provider):
                         )
                     resolved = self._fetch_large_result(
                         result,
-                        context=f"{context} job {job_id}",
+                        context=context,
                         control=control,
+                        job_id=job_id,
                     )
                     resolved["_pulse_job"] = {
                         "job_id": job_id,
@@ -688,14 +699,19 @@ class PulseExtractProvider(Provider):
         self._ensure_active(control, context=context, job_id=accepted_job_id)
         if isinstance(job_id, str) and job_id and (self._async_run or status in {"pending", "queued", "processing"}):
             if status in _JOB_SUCCESS_STATUSES and isinstance(raw.get("result"), dict):
-                return self._fetch_large_result(raw["result"], context=context, control=control)
+                return self._fetch_large_result(
+                    raw["result"],
+                    context=context,
+                    control=control,
+                    job_id=accepted_job_id,
+                )
             return self._poll_job(
                 job_id,
                 context=context,
                 example_id=example_id,
                 control=control,
             )
-        return self._fetch_large_result(raw, context=context, control=control)
+        return self._fetch_large_result(raw, context=context, control=control, job_id=accepted_job_id)
 
     def _build_extract_fields(self) -> list[tuple[str, tuple[None, str]]]:
         fields: list[tuple[str, tuple[None, str]]] = []
