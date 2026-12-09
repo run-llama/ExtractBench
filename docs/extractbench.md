@@ -59,7 +59,7 @@ Ground truth uses a method matched to each source: adjudicated agreement across 
 
 All 370 v1.2 documents have at least one field with a source box and page (252 Short, 98 Medium, 20 Long). Coverage within a document varies. For example, a field annotated with just a page contributes to page-level grounding F1 only. Omitting all citations on an eligible document earns zero grounding credit.
 
-All 73 submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall. For Parseur v3 Vision on Oklahoma, the [one-document replay](https://github.com/run-llama/ExtractBench/blob/98040395f39ed9a7bf9b69402da4e3bc5ef11b1a/release-v12/rescore_oklahoma.py) raised the assignment limit from 100 million to 250 million candidate pairs to complete the remaining row matches. The document scored 67.84% Value F1 and 0% on both grounding metrics because the submission supplied no citations.
+All 73 submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall. On Oklahoma, the default scorer completes the large owner array using exact sparse matching. Parseur v3 Vision scored 67.84% Value F1 and 0% on both grounding metrics because the submission supplied no citations.
 
 ## Leaderboard pipelines
 
