@@ -43,6 +43,7 @@ class CliHarness:
         version: str | None,
         *,
         env: Mapping[str, str] | None = None,
+        version_pattern: re.Pattern[str] | None = None,
     ) -> None:
         if version is not None and (not isinstance(version, str) or re.fullmatch(_EXACT_VERSION, version) is None):
             raise ProviderConfigError(f"{HARNESS_VERSION} must be an exact version, such as 2.1.280")
@@ -50,6 +51,8 @@ class CliHarness:
         self.executable = executable
         self.version = version
         self.env = dict(env) if env is not None else {}
+        # Matches the whole `--version` output; group 1 is the exact version.
+        self.version_pattern = version_pattern or _VERSION_OUTPUT
         self._probes: dict[str, _Probe] = {}
         self._lock = threading.Lock()
 
@@ -113,7 +116,7 @@ class CliHarness:
             budget.remaining()
             if state.process.returncode != 0:
                 raise ProviderConfigError(f"{self.name} version probe failed: {stderr.strip()}")
-            match = _VERSION_OUTPUT.fullmatch(stdout.strip())
+            match = self.version_pattern.fullmatch(stdout.strip())
             if match is None:
                 raise ProviderConfigError(f"Unrecognized {self.name} version output: {stdout.strip()!r}")
             record["version"] = match[1]

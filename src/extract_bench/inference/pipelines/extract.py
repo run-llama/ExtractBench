@@ -505,6 +505,26 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
+    # Muse Code, Meta's coding agent, running Muse Ember headless with page and
+    # box citations. Prices are Meta's list rates in USD per million tokens.
+    for _ember_slug, _ember_model, _ember_efforts in (
+        ("ember_1_0", "muse-ember-1.0", ("high",)),
+        ("ember_1_1", "muse-ember-1.1", ("high", "xhigh", "max")),
+    ):
+        for _reasoning_effort in _ember_efforts:
+            register_fn(
+                _pipeline_spec(
+                    pipeline_name=f"muse_code_extract_{_ember_slug}_{_reasoning_effort}_evidence",
+                    provider_name="muse_code_extract",
+                    config={
+                        "model": _ember_model,
+                        "reasoning_effort": _reasoning_effort,
+                        "max_cost_usd": None,
+                        "evidence_mode": True,
+                    },
+                )
+            )
+
     # =========================================================================
     # Commercial extraction APIs
     # =========================================================================
