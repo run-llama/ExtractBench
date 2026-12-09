@@ -2429,3 +2429,26 @@ def test_numeric_minus_glyphs_preserve_value_and_page_credit_in_reordered_rows()
     )
     assert _val(metrics, "extract_unified_value_f1") == 1.0
     assert _val(metrics, "extract_unified_page_f1") == 1.0
+
+
+def test_quote_equivalence_keeps_located_alternate_eligible_for_grounding() -> None:
+    bbox = [0.1, 0.2, 0.3, 0.1]
+    rules = [
+        ExtractFieldTestRule(
+            field_path="name",
+            evidence=[
+                FieldEvidence(value="North Group", page=1, bbox=bbox),
+                FieldEvidence(value="North’s Group", page=2, bbox=bbox),
+            ],
+        ),
+    ]
+    metrics = compute_unified_evidence_metrics(
+        {"name": "North Group"},
+        {"name": "North's Group"},
+        rules,
+        [{"field_path": "name", "page": 2, "bbox": bbox}],
+        {"type": "object", "properties": {"name": {"type": "string"}}},
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+    assert _val(metrics, "extract_unified_page_f1") == 1.0
+    assert _val(metrics, "extract_unified_grounded_f1") == 1.0
