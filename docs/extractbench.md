@@ -53,7 +53,13 @@ All documents come from public records: SEC and regulatory filings, government p
 
 ## Ground truth
 
-Ground truth uses a method matched to each source: adjudicated agreement across independent extraction systems for real documents, values fixed before rendering for synthetic long lists, and human-verified values and boxes for forms. Each field's ground truth is an *evidence list* — the expected value plus any alternate acceptable readings, each with its source location — and scoring accepts a match against any listed reading.
+Ground truth uses a method matched to each source: adjudicated agreement across independent extraction systems for real documents, values fixed before rendering for synthetic long lists, and human-verified values and boxes for forms. A field can have alternate accepted readings and one or more annotated source locations. Value F1 accepts the reference value or an accepted alternative. Grounding checks the location associated with the matched reading or shared across readings.
+
+### Grounding coverage
+
+All 370 v1.2 documents have at least one field with a source box and page (252 Short, 98 Medium, 20 Long). Coverage within a document varies. For example, a field annotated with just a page contributes to page-level grounding F1 only. Omitting all citations on an eligible document earns zero grounding credit.
+
+The leaderboard averages per-document F1, giving each document equal weight within its split and overall. For 72 of the 73 submissions, both grounding averages include all 370 documents. For Parseur v3 Vision, the scorer flagged array matching on the Oklahoma unclaimed-property document as incomplete and withheld both grounding scores. Its grounding averages therefore use 19 Long documents and 369 overall. Its Value F1 average includes all 370.
 
 ## Leaderboard pipelines
 

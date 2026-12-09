@@ -39,7 +39,7 @@ Report costs using each provider's official public prices intended to remain in 
 <summary><strong>Metric details</strong></summary>
 
 - **Value F1:** F1 of extracted values, averaged across documents. Each document has equal weight, regardless of its length.
-- **Grounding F1:** requires both a correct value and correct evidence: the predicted box must overlap an accepted evidence box at IoU 0.5 or higher (word level). Grounding is evaluated on the subset with verified ground-truth evidence for the corresponding metric.
+- **Grounding F1:** requires a correct value and a citation to its source. Word-level grounding checks the box on the cited page at an IoU threshold of 0.5. Page-level grounding checks the page alone.
 - **% Perfect:** percentage of documents with 100% Value F1.
 
 Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffixed metrics alias the official `@30m` scores. A document completed after a window receives zero credit for that window; completion exactly at the deadline counts. Confidence is pooled over predictions returned within each window. Saved predictions are retained. Cost and latency statistics always include recorded spend and time from all Extract attempts, including failed attempts and predictions beyond either quality window.
@@ -47,6 +47,8 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 </details>
 
 ### ExtractBench leaderboard
+
+All 370 documents in v1.2 have both page and box annotations. Each document contributes equally to the overall mean. See the [v1.2 scoring details](docs/extractbench.md#grounding-coverage) for field coverage and the one incomplete grounding result.
 
 <!-- LEADERBOARD:START -->
 **Unified value F1** — rows are ordered by Overall Value F1, then lower cost.
@@ -202,10 +204,10 @@ The parse and layout-detection rosters inherited from [ParseBench](https://githu
 
 ## Metrics
 
-Both benchmarks use the same deterministic evaluator: one metric for value accuracy and two for grounding. We score the grounding metrics only on fields that carry verified box ground truth.
+Both benchmarks use the same deterministic evaluator. Within a document, a field with an annotated page counts toward page-level grounding. A field with an annotated box counts toward word-level grounding. Each grounding metric measures recall over those eligible reference fields and precision over citation claims aligned to them.
 
 - **Unified value F1** — whether the extracted *values* match the expected output, under one definition for scalar fields and arrays of records. Each output is flattened into cells, one per scalar field and per aligned record subfield, and a cell is correct when it matches its expected counterpart after normalization. Precision, recall, and F1 are computed over these cells per document; slices report unweighted document means.
-- **Word-level grounding F1** — a field is grounded-correct only when its value is accepted *and* its predicted box overlaps any accepted box on its evidence list, at IoU 0.5.
+- **Word-level grounding F1** — a field is grounded-correct only when its value is accepted *and* its citation matches an accepted evidence region for that value on the same page at IoU ≥ 0.5. For a multiline region, the citation must also touch every annotated line inside the region.
 - **Page-level grounding F1** — the same rule against the cited source page instead of the box: a field counts only when its value is accepted and the page it cites is correct.
 
 <details>
