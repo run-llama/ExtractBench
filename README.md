@@ -57,14 +57,14 @@ Extract quality metrics report two completion windows: `@30m` and `@3h`. Unsuffi
 | 2 | PageIndex Page Extract (Pro) | Specialized APIs | <u>96.72</u> | <u>97.44</u> | <u>95.27</u> | 94.78 | — | 5.00¢ |
 | 3 | PageIndex Page Extract (Standard) | Specialized APIs | 96.54 | 97.21 | 95.09 | 95.21 | — | 3.00¢ |
 | 4 | LlamaExtract Agentic Plus | LlamaExtract | 96.45 | 97.16 | 95.01 | 94.53 | 0.01492 | 7.50¢ |
-| 5 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 96.10 | 96.96 | 95.13 | 90.08 | 0.01338 | — |
-| 6 | Reducto Deep Extract | Specialized APIs | 96.08 | 96.84 | 94.80 | 92.85 | 0.02477 | 6.35¢ |
-| 7 | LlamaExtract Agentic | LlamaExtract | 96.07 | 96.51 | 95.07 | <u>95.37</u> | 0.01503 | 3.12¢ |
-| 8 | Pulse (Effort) | Specialized APIs | 96.07 | 96.83 | 94.70 | 93.24 | — | 10.50¢ |
-| 9 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
-| 10 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
+| 5 | Reducto Deep Extract | Specialized APIs | 96.08 | 96.84 | 94.80 | 92.85 | 0.02477 | 6.35¢ |
+| 6 | LlamaExtract Agentic | LlamaExtract | 96.07 | 96.51 | 95.07 | <u>95.37</u> | 0.01503 | 3.12¢ |
+| 7 | Pulse (Effort) | Specialized APIs | 96.07 | 96.83 | 94.70 | 93.24 | — | 10.50¢ |
+| 8 | Datalab Balanced | Specialized APIs | 95.99 | 96.53 | 94.95 | 94.29 | 0.01516 | 8.61¢ |
+| 9 | Datalab Accurate | Specialized APIs | 95.96 | 96.67 | 94.44 | 94.50 | 0.0153 | 9.10¢ |
+| 10 | Sarvam Extract (Advanced) | Specialized APIs | 95.58 | 96.48 | 94.24 | 90.80 | — | 2.50¢ |
 
-Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -89,7 +89,7 @@ Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
