@@ -2024,10 +2024,8 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
     assert _val(full, "extract_unified_grounded_f1") is not None
 
     monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
-    calls = _spy_on_peel(monkeypatch)
     bounded = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
 
-    assert len(calls) == 1
     assert {metric.metric_name: metric.value for metric in bounded} == {
         metric.metric_name: metric.value for metric in full
     }
@@ -2043,23 +2041,29 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
     }
 
 
-def test_sparse_grounding_uses_value_pairs_even_when_citations_favor_the_other_tie(monkeypatch: Any) -> None:
-    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
-    box = [0.0, 0.0, 10.0, 10.0]
-    expected = {"holdings": [{"security": "A", "coupon": i, "note": f"n{i}"} for i in (1, 2)]}
-    actual = {"holdings": [{"security": "A", "coupon": 0, "note": note} for note in ("x", "y")]}
-    rules = [_rule(f"holdings[{i}].security", "A", page=i + 1, bbox=box) for i in range(2)]
-    grounded = []
-    for pages in ((1, 2), (2, 1)):
-        citations = [
-            {"field_path": f"holdings[{i}].security", "page": page, "bbox": box} for i, page in enumerate(pages)
-        ]
-        metrics = compute_unified_evidence_metrics(expected, actual, rules, citations, _schema())
-        assert _val(metrics, "extract_unified_value_f1") == pytest.approx(1 / 3)
-        grounded.append(
-            next(m.metadata["g_correct"] for m in metrics if m.metric_name == "extract_unified_grounded_f1")
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_assignment_backends_choose_the_same_cited_rows_in_value_ties(monkeypatch: Any, duplicate: bool) -> None:
+    rows = [{"security": "A", "coupon": 1, "note": "X"}] * 2
+    actual = rows if duplicate else [dict(rows[0], coupon=2, note="Y"), dict(rows[1], coupon=3)]
+    expected = {"holdings": rows}
+    # Both boxes overlap on page 1. Only the crossed pairing clears IoU 0.5.
+    boxes = [[0.0, 0.0, 10.0, 10.0], [8.0, 0.0, 10.0, 10.0]]
+    rules = [_rule(f"holdings[{i}].security", "A", page=1, bbox=box) for i, box in enumerate(boxes)]
+    citations = [
+        {"field_path": f"holdings[{i}].security", "page": 1, "bbox": box} for i, box in enumerate(reversed(boxes))
+    ]
+    outputs = []
+    for budget in (1, 100_000_000):
+        monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", budget)
+        cells = []
+        metrics = compute_unified_evidence_metrics(
+            expected, {"holdings": actual}, rules, citations, _schema(), value_cells=cells
         )
-    assert sorted(grounded) == [0, 2]
+        assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+        assert _val(metrics, "extract_unified_page_f1") == 1.0
+        assert _val(metrics, "extract_unified_value_f1") == (1.0 if duplicate else 0.5)
+        outputs.append((metrics, cells))
+    assert outputs[0] == outputs[1]
 
 
 def test_sparse_assignment_preserves_global_optimum_or_reports_budget_exhaustion(monkeypatch: Any) -> None:
@@ -2082,6 +2086,7 @@ def test_sparse_assignment_preserves_global_optimum_or_reports_budget_exhaustion
     metrics = compute_unified_evidence_metrics(expected, actual, [], [], _schema())
     assert _val(metrics, "extract_unified_value_f1") == pytest.approx(2 * 3 / (6 + 9))
     monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 3)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 1)
     with pytest.raises(ValueError, match="holdings.*3 predicted × 2 expected.*edge memory budget"):
         compute_unified_evidence_metrics(expected, actual, [], [], _schema())
 

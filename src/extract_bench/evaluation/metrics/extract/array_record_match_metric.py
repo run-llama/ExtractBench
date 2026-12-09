@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from array import array
 from collections import defaultdict, deque
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, TypeGuard
 
@@ -479,7 +479,7 @@ def mismatch_cost_matrix[K: CellKey](
 _MAX_SPARSE_EDGES = 20_000_000
 
 
-def sparse_residual_assignment[K: CellKey](
+def assign_flat_rows[K: CellKey](
     actual: Sequence[Any],
     expected: Sequence[Any],
     *,
@@ -488,16 +488,19 @@ def sparse_residual_assignment[K: CellKey](
     field_schemas: Mapping[K, Any],
     prefer_literal: bool,
     field_path: str,
+    indexed: bool,
+    grounded_hits: Iterator[Mapping[int, int]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Maximum-credit rectangular assignment with implicit zero-credit pairs.
+    """Use one canonical assignment for dense and indexed candidate generation.
 
-    Index each exact column using the dense scorer's equality relation. Fuzzy
-    and non-internable columns contribute their native pairwise costs one row
-    at a time. Each actual row can take a private dummy at zero credit. After
-    optimization the remaining real rows can only pair at zero additional
-    credit, so pairing them in input order restores rectangular cardinality.
+    Each edge earns cell, literal-row, then grounded-cell credit, lexicographically.
+    Constant exact columns add equal credit to every rectangular assignment.
+    Both builders omit that constant and emit the same sorted CSR rows. Private
+    dummies allow zero-credit matches, completed in input order after solving.
     """
-    indexed = []
+    na, ne = len(actual), len(expected)
+    columns = []
+    postings = []
     pairwise = []
     for field in subfields:
         column = (
@@ -508,71 +511,113 @@ def sparse_residual_assignment[K: CellKey](
         if column is None:
             pairwise.append(field)
             continue
-        actual_ids, expected_ids = column
-        # A constant column adds the same credit to every full assignment.
-        if np.all(actual_ids == actual_ids[0]) and np.all(expected_ids == actual_ids[0]):
+        left, right = column
+        if np.all(left == left[0]) and np.all(right == left[0]):
             continue
-        postings: dict[int, list[int]] = defaultdict(list)
-        for j, value in enumerate(expected_ids.tolist()):
-            postings[value].append(j)
-        indexed.append((actual_ids, postings))
+        columns.append((left, right))
+        if indexed:
+            by_value: dict[int, list[int]] = defaultdict(list)
+            for j, val in enumerate(right.tolist()):
+                by_value[val].append(j)
+            postings.append((left, {v: np.asarray(js, dtype=np.int32) for v, js in by_value.items()}))
 
-    n_actual, n_expected = len(actual), len(expected)
-    # One unit of cell credit outweighs all whole-row literal tie bonuses.
-    scale = min(n_actual, n_expected) + 1 if prefer_literal else 1
     literal_columns: dict[Any, list[int]] = defaultdict(list)
     if prefer_literal:
-        for j, expected_row in enumerate(expected):
-            key = _eq_key(expected_row)
+        for j, row in enumerate(expected):
+            key = _eq_key(row)
             if key is not _UNHASHABLE:
                 literal_columns[key].append(j)
-    dummy_cost = (len(indexed) + len(pairwise) + 1) * scale
+    pairs = min(na, ne)
+    box_scale = pairs * len(subfields) + 1 if grounded_hits is not None else 1
+    value_scale = (pairs + 1 if prefer_literal else 1) * box_scale
+    # Positive costs are required for sparse edges; a dummy earns no credit.
+    dummy_cost = (len(columns) + len(pairwise) + 1) * value_scale + box_scale
+    if dummy_cost * (pairs + 1) >= 2**53:
+        raise ValueError(f"{field_path}: exact assignment weights exceed float64 integer precision")
+
     indices = array("i")
     costs = array("d")
     indptr = array("i", [0])
+    dense_solver_costs = None
+    # Reuse the credit vector. The indexed builder touches and clears only
+    # positive edges; both builders emit columns in the same ascending order.
+    scores = np.zeros(ne, dtype=np.int64)
+    empty = np.empty(0, dtype=np.int32)
     for i, row in enumerate(actual):
-        hits: dict[int, int] = defaultdict(int)
-        for actual_ids, postings in indexed:
-            for j in postings.get(actual_ids[i], ()):
-                hits[j] += 1
+        touched = []
+        if indexed:
+            for left, by_value in postings:
+                js = by_value.get(left[i], empty)
+                scores[js] += value_scale
+                touched.append(js)
+        else:
+            for left, right in columns:
+                scores += (left[i] == right) * value_scale
         if len(pairwise) > 0:
-            mismatches = mismatch_cost_matrix(
+            mismatch = mismatch_cost_matrix(
                 [row],
                 expected,
                 subfields=pairwise,
                 fuzzy_field_thresholds=fuzzy_field_thresholds,
                 field_schemas=field_schemas,
             )[0]
-            for j in np.flatnonzero(mismatches < len(pairwise)):
-                hits[int(j)] += len(pairwise) - int(mismatches[j])
-        literal_matches = set(literal_columns.get(_eq_key(row), ())) if prefer_literal else set()
-        for j in literal_matches:
-            hits.setdefault(j, 0)
-        if len(indices) + len(hits) + n_actual - i > _MAX_SPARSE_EDGES:
-            raise ValueError(
-                f"{field_path}: exact assignment for {n_actual:,} predicted × {n_expected:,} expected residual rows "
-                f"exceeds the {_MAX_SPARSE_EDGES:,}-edge memory budget."
-            )
-        for j, credit in hits.items():
-            indices.append(j)
-            costs.append(dummy_cost - scale * credit - int(j in literal_matches))
-        indices.append(n_expected + i)
-        costs.append(dummy_cost)
-        indptr.append(len(indices))
+            js = np.flatnonzero(mismatch < len(pairwise))
+            scores[js] += (len(pairwise) - mismatch[js].astype(np.int64)) * value_scale
+            touched.append(js)
+        if prefer_literal:
+            js = np.asarray(literal_columns.get(_eq_key(row), ()), dtype=np.int32)
+            scores[js] += box_scale
+            touched.append(js)
+        if grounded_hits is not None:
+            ground = next(grounded_hits)
+            js = np.fromiter(ground, dtype=np.int32)
+            scores[js] += np.fromiter(ground.values(), dtype=np.int64)
+            touched.append(js)
+        if indexed:
+            js = np.unique(np.concatenate(touched)) if len(touched) > 0 else empty
+        else:
+            js = np.flatnonzero(scores)
+        weights = dummy_cost - scores[js]
+        scores[js] = 0
 
+        # Choose solver storage by graph density independently of the builder.
+        # Dense LAP fits some graphs whose packed sparse edges exceed budget.
+        if dense_solver_costs is None and len(indices) + len(js) + na - i > _MAX_SPARSE_EDGES:
+            if na * ne > _MAX_RESIDUAL_ASSIGNMENT_CELLS:
+                raise ValueError(
+                    f"{field_path}: exact assignment for {na:,} predicted × {ne:,} expected residual rows "
+                    f"exceeds the {_MAX_SPARSE_EDGES:,}-edge memory budget."
+                )
+            dense_solver_costs = np.full((na, ne), dummy_cost, dtype=np.float64)
+            ci, cv = np.frombuffer(indices, np.int32), np.frombuffer(costs, np.float64)
+            for r in range(i):
+                lo, hi = indptr[r], indptr[r + 1] - 1
+                dense_solver_costs[r, ci[lo:hi]] = cv[lo:hi]
+            del ci, cv, indices, costs, indptr
+        if dense_solver_costs is not None:
+            dense_solver_costs[i, js] = weights
+        else:
+            indices.frombytes(js.astype(np.int32, copy=False).tobytes())
+            costs.frombytes(weights.astype(np.float64).tobytes())
+            indices.append(ne + i)
+            costs.append(dummy_cost)
+            indptr.append(len(indices))
+
+    if dense_solver_costs is not None:
+        return linear_sum_assignment(dense_solver_costs)
     graph = csr_matrix(
         (np.frombuffer(costs, np.float64), np.frombuffer(indices, np.int32), np.frombuffer(indptr, np.int32)),
-        shape=(n_actual, n_expected + n_actual),
+        shape=(na, ne + na),
     )
     rows, cols = min_weight_full_bipartite_matching(graph)
-    real = cols < n_expected
-    paired_cols = cols[real]
-    spare_cols = np.ones(n_expected, dtype=bool)
-    spare_cols[paired_cols] = False
-    free_cols = np.flatnonzero(spare_cols)
+    real = cols < ne
+    used = cols[real]
+    spare = np.ones(ne, dtype=bool)
+    spare[used] = False
+    free_cols = np.flatnonzero(spare)
     free_rows = rows[~real]
     fill = min(len(free_rows), len(free_cols))
-    return np.concatenate((rows[real], free_rows[:fill])), np.concatenate((paired_cols, free_cols[:fill]))
+    return np.concatenate((rows[real], free_rows[:fill])), np.concatenate((used, free_cols[:fill]))
 
 
 def add_column_mismatches[K: CellKey](
