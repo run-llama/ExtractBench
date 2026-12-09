@@ -85,7 +85,7 @@ Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv
     <tr><td align="right">7</td><td>LlamaExtract Cost-Effective</td><td align="right">82.24</td><td align="right">82.59</td><td align="right">81.04</td><td align="right">83.57</td><td align="right">86.97</td><td align="right">86.71</td><td align="right">87.30</td><td align="right">88.53</td></tr>
     <tr><td align="right">8</td><td>Antigravity CLI (Gemini 4 Hydrogen)</td><td align="right">80.37</td><td align="right">81.97</td><td align="right">76.02</td><td align="right">81.38</td><td align="right">82.32</td><td align="right">84.22</td><td align="right">78.27</td><td align="right">79.65</td></tr>
     <tr><td align="right">9</td><td>Pi (Tencent Hy4)</td><td align="right">79.53</td><td align="right">79.67</td><td align="right">76.60</td><td align="right"><strong>92.19</strong></td><td align="right">76.67</td><td align="right">77.81</td><td align="right">72.67</td><td align="right">82.24</td></tr>
-    <tr><td align="right">10</td><td>Muse Code (Ember 1.1, max)</td><td align="right">79.28</td><td align="right">81.48</td><td align="right">72.37</td><td align="right">85.38</td><td align="right">86.24</td><td align="right">88.99</td><td align="right">79.28</td><td align="right">85.79</td></tr>
+    <tr><td align="right">10</td><td>Muse Code (Ember 1.1 Max)</td><td align="right">79.28</td><td align="right">81.48</td><td align="right">72.37</td><td align="right">85.38</td><td align="right">86.24</td><td align="right">88.99</td><td align="right">79.28</td><td align="right">85.79</td></tr>
   </tbody>
 </table>
 
