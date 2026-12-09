@@ -93,10 +93,10 @@ def test_pulse_trace_disk_failure_does_not_prevent_remote_cancellation(monkeypat
         raise OSError(errno.ENOSPC, "trace disk full")
 
     with pytest.raises(ProviderEventError) as caught, bind_provider_event_sink(record):
-        provider._cancel_remote_job("paid-job")
-    assert caught.value.debug_payload["provider_event_failure"]["payload"]["job_id"] == "paid-job"
+        provider._cancel_remote_job("parse-paid-job")
+    assert caught.value.debug_payload["provider_event_failure"]["payload"]["job_id"] == "parse-paid-job"
     delete.assert_called_once()
-    assert delete.call_args.args[0].endswith("/job/paid-job")
+    assert delete.call_args.args[0].endswith("/parse/parse-paid-job")
 
 
 @pytest.mark.parametrize("job_id", [None, "current-job"])
