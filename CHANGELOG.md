@@ -8,6 +8,8 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
+- Ordered string arrays (primitive arrays scored as one cell) treat straight and curly single and double quotes in their string elements as equivalent, like scalar strings. Order, cardinality and whitespace inside elements still count.
+
 - Value, page, and grounding metrics treat straight and curly single and double quotes as equivalent.
 
 - Extract quality metrics now report `@30m` and `@3h` windows; unsuffixed metrics alias `@30m`. Completed predictions after each deadline receive zero credit for that window. Confidence is pooled separately over the predictions returned within each window. Saved predictions are preserved. Cost and latency statistics include all recorded Extract attempts, independently of quality windows and success. Rescore saved outputs before comparing with older reports.

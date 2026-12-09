@@ -161,6 +161,38 @@ def cell_match[K: CellKey](
         )
     if isinstance(expected, str) and isinstance(actual, str):
         return normalize_ws(expected) == normalize_ws(actual)
+    if isinstance(expected, list) and isinstance(actual, list):
+        return len(expected) == len(actual) and all(
+            _ordered_element_match(e, a, field, fuzzy_field_thresholds=fuzzy_field_thresholds)
+            for e, a in zip(expected, actual, strict=True)
+        )
+    return same_json_value(expected, actual)
+
+
+def _fold_typographic_quotes(value: str) -> str:
+    """Fold curly single/double quotes to straight ones, leaving whitespace as is."""
+    if value.isascii():
+        return value
+    return value.translate(_TYPOGRAPHIC_QUOTES)
+
+
+def _ordered_element_match[K: CellKey](
+    expected: Any,
+    actual: Any,
+    field: K,
+    *,
+    fuzzy_field_thresholds: Mapping[K, float],
+) -> bool:
+    """Compare elements at the same position of two ordered arrays.
+
+    String elements get the scalar typographic-quote fold only (whitespace
+    inside array elements still counts, see ``_eq_key``). Nested arrays recurse
+    in order; anything else uses typed JSON equality.
+    """
+    if isinstance(expected, str) and isinstance(actual, str):
+        return _fold_typographic_quotes(expected) == _fold_typographic_quotes(actual)
+    if isinstance(expected, list) and isinstance(actual, list):
+        return cell_match(expected, actual, field, fuzzy_field_thresholds=fuzzy_field_thresholds)
     return same_json_value(expected, actual)
 
 
@@ -173,8 +205,10 @@ def _eq_key(value: Any) -> Any:
     JSON containers freeze to tagged tuples so intern keys stay plain hashable
     values (no FrozenDict) and JSON-dump after replacing tuples with lists:
     lists as ``("l", items...)`` in order, dicts as ``("d", sorted (key, value)
-    pairs)`` because ``dict ==`` is key-order independent. Nested strings stay
-    exact: ``["Moscow "]`` and ``["Moscow"]`` are different keys. The top-level
+    pairs)`` because ``dict ==`` is key-order independent. Nested strings keep
+    their whitespace: ``["Moscow "]`` and ``["Moscow"]`` are different keys.
+    String elements of arrays fold typographic quotes like string cells do
+    (``_ordered_element_key``). The top-level
     string branch of ``_cell_key`` still whitespace-folds. Anything that cannot
     freeze (mixed incomparable dict keys, a set, ...) stays ``_UNHASHABLE`` so
     that column falls back to pairwise compare.
@@ -206,6 +240,22 @@ def _eq_key(value: Any) -> Any:
     return ("v", value)
 
 
+def _ordered_element_key(value: Any) -> Any:
+    """Intern key for one element of an ordered array, mirroring ``_ordered_element_match``.
+
+    Strings are quote-folded and tagged ``"s"`` like the top-level string
+    branch of ``_cell_key``; nested arrays recurse; dicts and scalars stay exact.
+    """
+    if isinstance(value, str):
+        return ("s", _fold_typographic_quotes(value))
+    if isinstance(value, list):
+        parts = tuple(_ordered_element_key(item) for item in value)
+        if any(part is _UNHASHABLE for part in parts):
+            return _UNHASHABLE
+        return ("l", parts)
+    return _eq_key(value)
+
+
 def _cell_key(
     value: Any,
     field_schema: Any = None,
@@ -226,6 +276,8 @@ def _cell_key(
     """
     if isinstance(value, str):
         return ("s", normalize_ws(value))
+    if isinstance(value, list):
+        return _ordered_element_key(value)
     return _eq_key(value)
 
 

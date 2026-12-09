@@ -2431,6 +2431,31 @@ def test_numeric_minus_glyphs_preserve_value_and_page_credit_in_reordered_rows()
     assert _val(metrics, "extract_unified_page_f1") == 1.0
 
 
+def test_quote_equivalence_applies_inside_ordered_string_arrays() -> None:
+    schema = {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "headers": {"type": "array", "items": {"type": "string"}},
+        },
+    }
+    metrics = compute_unified_evidence_metrics(
+        {"title": "Owner\u2019s cost", "headers": ["\u201cOwner\u2019s cost\u201d", "Units"]},
+        {"title": "Owner's cost", "headers": ['"Owner\'s cost"', "Units"]},
+        [],
+        data_schema=schema,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+    reordered = compute_unified_evidence_metrics(
+        {"title": "Owner\u2019s cost", "headers": ["\u201cOwner\u2019s cost\u201d", "Units"]},
+        {"title": "Owner's cost", "headers": ["Units", '"Owner\'s cost"']},
+        [],
+        data_schema=schema,
+    )
+    assert _val(reordered, "extract_unified_value_f1") == 0.5
+
+
 def test_quote_equivalence_keeps_located_alternate_eligible_for_grounding() -> None:
     bbox = [0.1, 0.2, 0.3, 0.1]
     rules = [
