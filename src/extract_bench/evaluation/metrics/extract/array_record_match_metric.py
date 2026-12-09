@@ -115,15 +115,17 @@ def normalize_dates_deep(value: Any) -> Any:
     return value
 
 
+def _fold_typographic_quotes(value: str) -> str:
+    return value if value.isascii() else value.translate(_TYPOGRAPHIC_QUOTES)
+
+
 def normalize_ws(value: str) -> str:
     """Collapse whitespace and fold curly quotes and numeric minus glyphs.
 
     The whole-string numeric pattern confines sign normalization to numeric
     cells. This shared normalization also defines row-assignment intern keys.
     """
-    normalized = _WS_RE.sub(" ", value).strip()
-    if not normalized.isascii():
-        normalized = normalized.translate(_TYPOGRAPHIC_QUOTES)
+    normalized = _fold_typographic_quotes(_WS_RE.sub(" ", value).strip())
     if _NUMERIC_MINUS_RE.fullmatch(normalized) is not None:
         return "-" + normalized[1:]
     return normalized
@@ -152,47 +154,23 @@ def cell_match[K: CellKey](
 ) -> bool:
     threshold = fuzzy_field_thresholds.get(field)
     if threshold is not None and isinstance(expected, str) and isinstance(actual, str):
-        expected_norm = _normalize_text(expected)
-        actual_norm = _normalize_text(actual)
-        return expected_norm == actual_norm or (
-            len(expected_norm) > 0
-            and len(actual_norm) > 0
-            and fuzz.ratio(expected_norm, actual_norm) >= threshold * 100.0
-        )
+        return _fuzzy_string_match(_normalize_text(expected), _normalize_text(actual), threshold * 100.0)
+    return _exact_cell_match(expected, actual)
+
+
+def _fuzzy_string_match(expected: str, actual: str, cutoff: float) -> bool:
+    return expected == actual or (len(expected) > 0 and len(actual) > 0 and fuzz.ratio(expected, actual) >= cutoff)
+
+
+def _exact_cell_match(expected: Any, actual: Any, *, in_array: bool = False) -> bool:
+    """Compare scalar cells and ordered arrays with their respective string rules."""
     if isinstance(expected, str) and isinstance(actual, str):
-        return normalize_ws(expected) == normalize_ws(actual)
+        normalize = _fold_typographic_quotes if in_array else normalize_ws
+        return normalize(expected) == normalize(actual)
     if isinstance(expected, list) and isinstance(actual, list):
         return len(expected) == len(actual) and all(
-            _ordered_element_match(e, a, field, fuzzy_field_thresholds=fuzzy_field_thresholds)
-            for e, a in zip(expected, actual, strict=True)
+            _exact_cell_match(left, right, in_array=True) for left, right in zip(expected, actual, strict=True)
         )
-    return same_json_value(expected, actual)
-
-
-def _fold_typographic_quotes(value: str) -> str:
-    """Fold curly single/double quotes to straight ones, leaving whitespace as is."""
-    if value.isascii():
-        return value
-    return value.translate(_TYPOGRAPHIC_QUOTES)
-
-
-def _ordered_element_match[K: CellKey](
-    expected: Any,
-    actual: Any,
-    field: K,
-    *,
-    fuzzy_field_thresholds: Mapping[K, float],
-) -> bool:
-    """Compare elements at the same position of two ordered arrays.
-
-    String elements get the scalar typographic-quote fold only (whitespace
-    inside array elements still counts, see ``_eq_key``). Nested arrays recurse
-    in order; anything else uses typed JSON equality.
-    """
-    if isinstance(expected, str) and isinstance(actual, str):
-        return _fold_typographic_quotes(expected) == _fold_typographic_quotes(actual)
-    if isinstance(expected, list) and isinstance(actual, list):
-        return cell_match(expected, actual, field, fuzzy_field_thresholds=fuzzy_field_thresholds)
     return same_json_value(expected, actual)
 
 
@@ -205,13 +183,9 @@ def _eq_key(value: Any) -> Any:
     JSON containers freeze to tagged tuples so intern keys stay plain hashable
     values (no FrozenDict) and JSON-dump after replacing tuples with lists:
     lists as ``("l", items...)`` in order, dicts as ``("d", sorted (key, value)
-    pairs)`` because ``dict ==`` is key-order independent. Nested strings keep
-    their whitespace: ``["Moscow "]`` and ``["Moscow"]`` are different keys.
-    String elements of arrays fold typographic quotes like string cells do
-    (``_ordered_element_key``). The top-level
-    string branch of ``_cell_key`` still whitespace-folds. Anything that cannot
-    freeze (mixed incomparable dict keys, a set, ...) stays ``_UNHASHABLE`` so
-    that column falls back to pairwise compare.
+    pairs)`` because ``dict ==`` is key-order independent. Strings keep their
+    original characters. Values that cannot freeze, such as a set or a dict
+    with incomparable keys, return ``_UNHASHABLE`` for pairwise comparison.
     """
     if isinstance(value, bool):
         return ("b", value)
@@ -241,7 +215,7 @@ def _eq_key(value: Any) -> Any:
 
 
 def _ordered_element_key(value: Any) -> Any:
-    """Intern key for one element of an ordered array, mirroring ``_ordered_element_match``.
+    """Intern key for an ordered array element, mirroring ``_exact_cell_match``.
 
     Strings are quote-folded and tagged ``"s"`` like the top-level string
     branch of ``_cell_key``; nested arrays recurse; dicts and scalars stay exact.
@@ -262,14 +236,10 @@ def _cell_key(
 ) -> Any:
     """Hashable interning key that mirrors ``cell_match`` for non-fuzzy fields.
 
-    Two cells share a key iff ``cell_match`` returns True (strings compared
-    with ``normalize_ws``, everything else by ``same_json_value``). Strings are tagged
-    apart from non-strings so a normalized string can never collide with a
-    look-alike scalar, exactly as ``cell_match`` keeps its str/str branch
-    distinct from the ``==`` fallback. List and dict cells freeze to tagged
-    tuples of exact nested values so opaque JSON arrays and objects intern
-    the same way scalars already do. Returns ``_UNHASHABLE`` when a cell still
-    cannot be interned -> caller scores that column pairwise.
+    String cells fold whitespace and quote glyphs. Array elements fold quote
+    glyphs and keep their whitespace, and dictionaries use typed JSON equality.
+    Type tags distinguish strings from look-alike scalars. A cell that cannot
+    be interned returns ``_UNHASHABLE`` for pairwise comparison.
 
     ``field_schema`` matches ``cell_match``'s keyword; intern keys come from
     the value (normalized strings, tagged scalars, frozen JSON).
@@ -322,6 +292,35 @@ def intern_cell_values(
             ids[idx] = slot
         out.append(ids)
     return out[0], out[1]
+
+
+def assign_rows_prefer_literal(
+    costs: np.ndarray,
+    left_rows: Sequence[Any],
+    right_rows: Sequence[Any],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Break optimal-assignment ties by favoring literally identical rows."""
+    left_by_key: dict[Any, list[int]] = defaultdict(list)
+    for index, row in enumerate(left_rows):
+        key = _eq_key(row)
+        if key is not _UNHASHABLE:
+            left_by_key[key].append(index)
+    literal_pairs = [
+        (matches, index)
+        for index, row in enumerate(right_rows)
+        if (matches := left_by_key.get(_eq_key(row))) is not None
+    ]
+    if len(literal_pairs) == 0:
+        return linear_sum_assignment(costs)
+
+    # Every assignment pairs at most min(costs.shape) rows, so all literal
+    # bonuses combined are worth less than one step of the primary objective.
+    # SciPy consumes a contiguous float64 cost matrix.
+    weighted = costs.astype(np.float64)
+    weighted *= min(costs.shape) + 1
+    for matches, index in literal_pairs:
+        weighted[matches, index] -= 1
+    return linear_sum_assignment(weighted)
 
 
 def _row_match_key[K: CellKey](
@@ -431,20 +430,9 @@ def _add_fuzzy_column_mismatches[K: CellKey](
     expected_cells = _fuzzy_column_cells(expected_list, field)
     for i, (actual_norm, actual_value) in enumerate(actual_cells):
         cost[i] += [
-            (
-                not (
-                    expected_norm == actual_norm
-                    or (
-                        len(expected_norm) > 0
-                        and len(actual_norm) > 0
-                        and fuzz.ratio(expected_norm, actual_norm) >= cutoff
-                    )
-                )
-                if expected_norm is not None and actual_norm is not None
-                # Not two strings: ``cell_match`` skips both string branches
-                # and falls through to typed JSON equality.
-                else not same_json_value(expected_value, actual_value)
-            )
+            not _fuzzy_string_match(expected_norm, actual_norm, cutoff)
+            if expected_norm is not None and actual_norm is not None
+            else not _exact_cell_match(expected_value, actual_value)
             for expected_norm, expected_value in expected_cells
         ]
 

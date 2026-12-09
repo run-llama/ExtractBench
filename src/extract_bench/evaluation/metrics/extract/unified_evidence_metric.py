@@ -102,6 +102,7 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     array_item_properties,
     array_subfield_names,
     as_rows,
+    assign_rows_prefer_literal,
     cell_match,
     intern_cell_values,
     is_array_schema,
@@ -1382,37 +1383,27 @@ class Scorer:
             # Distinct alts / normalizers on *this* level's opaque cells expand the
             # zero-cost graph, so skip the exact-row peel. Nested object-arrays
             # detect configured match for themselves when they add their cost.
-            if self._gold_needs_configured_match(
+            use_alts = self._gold_needs_configured_match(
                 exp_rows=exp_rows, pairing_paths=pairing_paths, gt_field=gt_field, item_sch=item_sch
-            ):
+            )
+            prefer_literal = any(is_array_schema(schema) for schema in path_schemas.values())
+            if use_alts or len(object_array_names) > 0 or len(object_names) > 0 or has_pred_page:
+                # Nested scoring and grounding use the selected prediction index,
+                # so keep all candidate pairs available to the assignment.
                 cost = self._pairing_cost_matrix(
                     act_rows,
                     exp_rows,
                     item_sch=item_sch,
                     subfield_names=subfield_names,
                     gt_field=gt_field,
-                    use_alts=True,
+                    use_alts=use_alts,
                 )
-                row_ind, col_ind = linear_sum_assignment(cost)
-                match_for_exp = {int(i): int(j) for j, i in zip(row_ind, col_ind, strict=True)}
-            elif len(object_array_names) > 0 or len(object_names) > 0 or has_pred_page:
-                # Pairing-sensitive scoring: nested object arrays and in-row objects
-                # recurse on the matched predicted index, and per-cell grounding +
-                # page grading key off it too. Among equal-cost optima the exact-row peel could
-                # pick a different pairing than the full assignment and shift
-                # grounded / page / nested TP, so fall back to full assignment to
-                # preserve the exact tie-break. ``has_ev_page``/``has_pred_page``
-                # are the bbox supersets, so this branch also covers every
-                # bbox-grounded array.
-                cost = self._pairing_cost_matrix(
-                    act_rows,
-                    exp_rows,
-                    item_sch=item_sch,
-                    subfield_names=subfield_names,
-                    gt_field=gt_field,
-                    use_alts=False,
-                )
-                row_ind, col_ind = linear_sum_assignment(cost)
+                if prefer_literal:
+                    # List-valued cells can gain equivalent spellings through
+                    # quote folding. Keep literal rows preferred in cost ties.
+                    row_ind, col_ind = assign_rows_prefer_literal(cost, act_rows, exp_rows)
+                else:
+                    row_ind, col_ind = linear_sum_assignment(cost)
                 match_for_exp = {int(i): int(j) for j, i in zip(row_ind, col_ind, strict=True)}
             else:
                 # Match flat rows on their values, including schema defaults.
@@ -1451,7 +1442,10 @@ class Scorer:
                             fuzzy_field_thresholds=path_fuzzy,
                             field_schemas=path_schemas,
                         )
-                        row_ind, col_ind = linear_sum_assignment(cost)
+                        if prefer_literal:
+                            row_ind, col_ind = assign_rows_prefer_literal(cost, residual_actual, residual_expected)
+                        else:
+                            row_ind, col_ind = linear_sum_assignment(cost)
                         match_for_exp.update(
                             {
                                 int(assignment.unmatched_expected_indices[int(expected_idx)]): int(
