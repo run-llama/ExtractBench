@@ -70,7 +70,15 @@ class _PulseAnchorGroup:
 
 @register_provider("pulse_extract")
 class PulseExtractProvider(Provider):
-    """Provider for Pulse structured extraction via REST."""
+    """Provider for Pulse structured extraction via REST.
+
+    Extraction latency ends when the /extract result is received. The later
+    parse-result download resolves citation IDs to Pulse-provided page and box
+    coordinates for scoring; its duration is recorded separately as
+    citation_download_latency_in_ms. Native per-field confidence scores are
+    retained, including zero and fields without citation geometry. These
+    pipelines use standard confidence; agentic confidence is not enabled.
+    """
 
     CREDIT_RATE_USD = _CREDIT_RATE_USD
 
