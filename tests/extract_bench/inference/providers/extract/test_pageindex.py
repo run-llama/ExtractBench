@@ -122,7 +122,7 @@ def _request(tmp_path: Path) -> tuple[PipelineSpec, InferenceRequest]:
     return pipeline, request
 
 
-@pytest.mark.parametrize("tier", ["standard", "pro"])
+@pytest.mark.parametrize("tier", ["standard", "pro", "max"])
 def test_registered_pipeline(tier: str) -> None:
     pipeline = get_pipeline(f"pageindex_extract_{tier}")
     assert pipeline.provider_name == "pageindex"
@@ -132,7 +132,7 @@ def test_registered_pipeline(tier: str) -> None:
 def test_unknown_tier_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PAGEINDEX_API_KEY", "k")
     with pytest.raises(ProviderConfigError, match="tier must be one of"):
-        PageIndexExtractProvider("pageindex", {"tier": "max"})
+        PageIndexExtractProvider("pageindex", {"tier": "ultra"})
 
 
 def test_missing_key_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -> None:

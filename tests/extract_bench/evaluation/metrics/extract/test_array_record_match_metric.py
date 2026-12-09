@@ -713,6 +713,32 @@ def test_numeric_minus_glyphs_match_without_changing_ranges_or_identifiers(
     assert (_cell_key(expected) == _cell_key(actual)) is matches
 
 
+@pytest.mark.parametrize(
+    ("expected", "actual", "matches"),
+    [
+        ("‘North’", "'North'", True),
+        ("O’Neil", "O'Neil", True),
+        ("“North”", '"North"', True),
+        ("O’Neil", "ONeil", False),
+        ("6′", "6'", False),
+        ("7″", '7"', False),
+    ],
+)
+def test_quote_equivalence_agrees_with_array_pairing(
+    expected: str,
+    actual: str,
+    matches: bool,
+) -> None:
+    assert cell_match(expected, actual, "name", fuzzy_field_thresholds={}) is matches
+    cost = mismatch_cost_matrix(
+        [{"name": actual}],
+        [{"name": expected}],
+        subfields=["name"],
+        fuzzy_field_thresholds={},
+    )
+    assert cost.item() == int(not matches)
+
+
 @pytest.mark.parametrize("data", [{"amount": 10}, {"value": 10, "confidence": 0.2}])
 def test_non_wrapper_outputs_skip_schema_resolution(data: dict[str, float]) -> None:
     with patch.object(array_record_match_metric, "resolve_refs", side_effect=AssertionError("Unnecessary schema copy")):

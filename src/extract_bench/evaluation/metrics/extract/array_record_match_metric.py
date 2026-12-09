@@ -34,6 +34,7 @@ _MAX_RESIDUAL_ASSIGNMENT_CELLS = 100_000_000
 
 _PUNCT_RE = re.compile(r"[^\w\s]", re.U)
 _WS_RE = re.compile(r"\s+", re.U)
+_TYPOGRAPHIC_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 # Sign variants used in printed numeric cells. Match the whole number so ranges
 # and identifiers keep their punctuation, and preserve the remaining number text.
 _NUMERIC_MINUS_RE = re.compile(r"[–−﹣－](?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
@@ -115,12 +116,14 @@ def normalize_dates_deep(value: Any) -> Any:
 
 
 def normalize_ws(value: str) -> str:
-    """Normalize whitespace and the leading minus glyph of numeric strings.
+    """Collapse whitespace and fold curly quotes and numeric minus glyphs.
 
     The whole-string numeric pattern confines sign normalization to numeric
     cells. This shared normalization also defines row-assignment intern keys.
     """
     normalized = _WS_RE.sub(" ", value).strip()
+    if not normalized.isascii():
+        normalized = normalized.translate(_TYPOGRAPHIC_QUOTES)
     if _NUMERIC_MINUS_RE.fullmatch(normalized) is not None:
         return "-" + normalized[1:]
     return normalized
