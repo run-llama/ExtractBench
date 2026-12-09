@@ -18,7 +18,7 @@ import requests
 
 from extract_bench.inference.cost_contract import RAW_COST_COMPLETE
 from extract_bench.inference.events import emit_provider_event
-from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S
+from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -59,6 +59,7 @@ class _AttemptControl:
 
     deadline: float
     cancelled: threading.Event = field(default_factory=threading.Event)
+    inference_completed: bool = False
 
 
 @register_provider("pulse_extract")
@@ -68,7 +69,8 @@ class PulseExtractProvider(Provider):
     Extraction latency ends when the /extract result is received. The later
     parse-result download resolves citation IDs to Pulse-provided page and box
     coordinates for scoring; its duration is recorded separately as
-    citation_download_latency_in_ms. Native per-field confidence scores are
+    citation_download_latency_in_ms, under per-request timeouts after extraction
+    completes. Native per-field confidence scores are
     retained, including zero and fields without citation geometry. These
     pipelines use standard confidence; agentic confidence is not enabled.
     """
@@ -229,6 +231,8 @@ class PulseExtractProvider(Provider):
         *,
         stage_deadline: float | None = None,
     ) -> float:
+        if control.inference_completed:
+            return self._request_timeout
         deadline = control.deadline
         if stage_deadline is not None:
             deadline = min(deadline, stage_deadline)
@@ -242,6 +246,8 @@ class PulseExtractProvider(Provider):
         stage_deadline: float | None = None,
         job_id: str | None = None,
     ) -> None:
+        if control.inference_completed:
+            return
         if control.cancelled.is_set():
             if job_id is not None:
                 self._cancel_remote_job(job_id)
@@ -746,7 +752,9 @@ class PulseExtractProvider(Provider):
 
         started_at = datetime.now(UTC)
         started = time.monotonic()
+        budget = execution_budget()
         control = self._register_request(request.example_id)
+        control.deadline = min(control.deadline, budget.deadline)
         try:
             extract_raw = self._extract_file(
                 file_path,
@@ -766,7 +774,11 @@ class PulseExtractProvider(Provider):
                     example_id=request.example_id,
                     control=control,
                 )
-                # Values and citation references are ready; the parse read only resolves their geometry.
+                # The deadline covers Parse + Extract; geometry retrieval uses request timeouts.
+                with self._inflight_lock:
+                    self._ensure_active(control, context="schema completion")
+                    budget.complete_inference()
+                    control.inference_completed = True
                 completed_at = datetime.now(UTC)
                 inference_completed = time.monotonic()
             except ProviderError as exc:
@@ -863,6 +875,8 @@ class PulseExtractProvider(Provider):
             control = self._attempts.get(example_id)
             inflight = self._inflight_jobs.get(example_id)
             job_id = inflight[1] if inflight is not None else None
+            if control is not None and control.inference_completed:
+                return False
             if control is not None:
                 control.cancelled.set()
         if control is None and job_id is None:

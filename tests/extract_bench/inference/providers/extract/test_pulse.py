@@ -22,7 +22,8 @@ from extract_bench.inference.providers.extract.pulse import (
     _extract_v2_field_citations,
     _source_page,
 )
-from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
+from extract_bench.inference.runner import InferenceRunner
+from extract_bench.schemas.pipeline_io import EXECUTION_TIMEOUT_S, InferenceRequest, RawInferenceResult
 from extract_bench.schemas.product import ProductType
 
 _PROMPT = "Extract the document into the provided JSON schema. Use only information present in the document."
@@ -695,3 +696,53 @@ def test_lost_extract_submission_response_does_not_consume_parse_result(
             pipeline, _request(source, {"type": "object", "properties": {"title": {"type": "string"}}})
         )
     assert submitted == ["https://pulse.test/parse", "https://pulse.test/extract"]
+
+
+@pytest.mark.parametrize("extract_finished_at", [9.0, 11.0])
+def test_citation_download_cannot_timeout_a_timely_extraction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extract_finished_at: float,
+) -> None:
+    source = tmp_path / "invoice.pdf"
+    source.write_bytes(b"%PDF-1.4\n")
+    pipeline = get_pipeline("pulse_schema_non_effort")
+    provider = _provider({"run_timeout": 10, "request_timeout": 5})
+    clock = [100.0]
+    monkeypatch.setattr("extract_bench.inference.providers.extract.pulse.time.monotonic", lambda: clock[0])
+    monkeypatch.setattr(provider, "_extract_file", lambda *args, **kwargs: {"parse_id": "parse-1"})
+
+    def extract(**kwargs: Any) -> dict[str, Any]:
+        clock[0] = 100 + extract_finished_at
+        return {"extraction": {"raw": {"title": "Invoice"}, "enriched": {}}}
+
+    def get(url: str, **kwargs: Any) -> _FakeResponse:
+        assert url.endswith("/parse/parse-1/result")
+        assert kwargs["timeout"] == 5
+        clock[0] = 111.0
+        assert provider.cancel("invoice/doc-1") is False
+        return _FakeResponse({"elements": [], "usage": _usage(1, 1)})
+
+    monkeypatch.setattr(provider, "_apply_schema", extract)
+    monkeypatch.setattr("extract_bench.inference.providers.extract.pulse.requests.get", get)
+    if extract_finished_at > 10:
+        with pytest.raises(ProviderPermanentError, match="document deadline"):
+            provider.run_inference(pipeline, _request(source, {"type": "object"}))
+    else:
+        runner = InferenceRunner(
+            provider=provider,
+            pipeline=pipeline,
+            output_dir=tmp_path / "results",
+            per_file_timeout=10,
+            use_rich=False,
+        )
+        try:
+            raw = runner._run_provider_inference(_request(source, {"type": "object"}))
+            normalized, error = runner._normalize_and_save_result(raw, "invoice/doc-1")
+            assert error is None
+            assert EXECUTION_TIMEOUT_S not in raw.raw_output
+            assert raw.latency_in_ms == 9_000
+            assert raw.raw_output["citation_download_latency_in_ms"] == 2_000
+            assert normalized.output.extracted_data == {"title": "Invoice"}
+        finally:
+            runner.shutdown()

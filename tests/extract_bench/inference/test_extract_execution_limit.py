@@ -198,3 +198,132 @@ def test_closed_async_loop_does_not_skip_provider_cancellation(tmp_path: Path) -
         assert budget.cancelled.is_set()
     finally:
         runner.shutdown()
+
+
+@pytest.mark.parametrize("test_cases", [False, True])
+def test_outer_timeout_waits_for_retrieval_after_inference_completes(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    test_cases: bool,
+) -> None:
+    import asyncio
+    from typing import Any
+
+    from extract_bench.inference.limits import ExecutionBudget
+    from extract_bench.inference.runner import RunSummary
+    from extract_bench.test_cases.schema import ExtractTestCase
+
+    provider = Mock()
+    pipeline = PipelineSpec(pipeline_name="test", provider_name="test", product_type=ProductType.EXTRACT)
+    runner = InferenceRunner(provider=provider, pipeline=pipeline, output_dir=tmp_path, use_rich=False)
+    budget = ExecutionBudget()
+    budget.complete_inference()
+    runner._execution_budgets["doc"] = budget
+    future: Future[Any] = Future()
+    future.set_running_or_notify_cancel()
+    monkeypatch.setattr(runner, "_submit_attempt", lambda *args: future)
+    summary = RunSummary()
+    wait_for = asyncio.wait_for
+
+    timed_out = False
+
+    async def timeout_at_retrieval(awaitable: Any, timeout: float) -> Any:
+        nonlocal timed_out
+        if timed_out:
+            return await wait_for(awaitable, timeout=timeout)
+        timed_out = True
+        # The wrapper times out before the provider returns its completed prediction.
+        asyncio.get_running_loop().call_soon(future.set_result, (None, None, None))
+        return await wait_for(awaitable, timeout=0)
+
+    monkeypatch.setattr(asyncio, "wait_for", timeout_at_retrieval)
+
+    async def run() -> None:
+        if test_cases:
+            case = ExtractTestCase(
+                test_id="doc", group="", file_path=tmp_path / "doc.pdf", schema={}, expected_output={}
+            )
+            await runner._process_test_case_with_semaphore(asyncio.Semaphore(1), case, ProductType.EXTRACT, summary)
+        else:
+            await runner._process_with_semaphore(
+                asyncio.Semaphore(1),
+                tmp_path / "doc.pdf",
+                "doc",
+                ProductType.EXTRACT,
+                summary,
+            )
+
+    try:
+        asyncio.run(run())
+        assert summary.successful == 1
+        assert summary.failed == 0
+        assert not future.cancelled()
+        assert not budget.cancelled.is_set()
+        provider.cancel.assert_not_called()
+    finally:
+        runner.shutdown()
+
+
+def test_sync_outer_timeout_waits_for_completed_prediction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from extract_bench.inference.limits import ExecutionBudget
+    from extract_bench.test_cases.schema import ExtractTestCase
+
+    provider = Mock()
+    pipeline = PipelineSpec(pipeline_name="test", provider_name="test", product_type=ProductType.EXTRACT)
+    runner = InferenceRunner(provider=provider, pipeline=pipeline, output_dir=tmp_path, use_rich=False)
+    budget = ExecutionBudget()
+    budget.complete_inference()
+    runner._execution_budgets["doc"] = budget
+    future = Mock(spec=Future)
+    future.result.side_effect = [TimeoutError(), (None, None, None)]
+    executor = Mock()
+    executor.submit.return_value = future
+    monkeypatch.setattr("concurrent.futures.ThreadPoolExecutor", lambda **kwargs: executor)
+    case = ExtractTestCase(
+        test_id="doc",
+        group="",
+        file_path=tmp_path / "doc.pdf",
+        schema={},
+        expected_output={},
+    )
+    try:
+        summary = runner._run_test_cases_sync([case], ProductType.EXTRACT)
+        assert summary.successful == 1
+        assert summary.failed == 0
+        assert not budget.cancelled.is_set()
+        provider.cancel.assert_not_called()
+        future.cancel.assert_not_called()
+    finally:
+        runner.shutdown()
+
+
+def test_completion_winning_the_watchdog_race_does_not_cancel_prediction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from extract_bench.inference.limits import ExecutionBudget
+
+    provider = Mock()
+    pipeline = PipelineSpec(pipeline_name="test", provider_name="test", product_type=ProductType.EXTRACT)
+    runner = InferenceRunner(provider=provider, pipeline=pipeline, output_dir=tmp_path, use_rich=False)
+    budget = ExecutionBudget()
+    runner._execution_budgets["doc"] = budget
+    cancel = budget.cancel
+
+    def finish_before_cancel() -> bool:
+        budget.complete_inference()
+        return cancel()
+
+    monkeypatch.setattr(budget, "cancel", finish_before_cancel)
+    future: Future = Future()
+    try:
+        assert runner._signal_cancel_and_cancel_future("doc", future) is False
+        assert "doc" not in runner._cancelled_examples
+        assert not budget.cancelled.is_set()
+        assert not future.cancelled()
+        provider.cancel.assert_not_called()
+    finally:
+        runner.shutdown()

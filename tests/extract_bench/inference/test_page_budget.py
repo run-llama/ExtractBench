@@ -247,7 +247,7 @@ def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents, 
             return self.process(example_id)
 
         async def _cancel_inflight_and_drain_async(self, example_id, future, **kwargs):
-            await super()._cancel_inflight_and_drain_async(example_id, future, drain_timeout_seconds=0.001)
+            return await super()._cancel_inflight_and_drain_async(example_id, future, drain_timeout_seconds=0.001)
 
     runner = TimeoutRunner(
         provider=object(),
