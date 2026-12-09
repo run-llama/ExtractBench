@@ -274,6 +274,32 @@ def test_compute_metrics_accepts_a_harness_test_case_subclass() -> None:
     assert any(m.metric_name == "accuracy" for m in bundle.metrics)
 
 
+def test_structural_keys_partition_array_records_over_dense_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from extract_bench.evaluation.metrics.extract import array_record_match_metric
+
+    case = _test_case()
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}, "amount": {"type": "integer"}},
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"id": "A", "amount": 1}, {"id": "B", "amount": 2}]}
+    case.test_rules = [ExtractFieldTestRule(field_path="rows", structural="match_by:id", evidence=[])]
+    prediction = _inference_result({"rows": [{"id": "B", "amount": 3}, {"id": "A", "amount": 4}]})
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 3)
+
+    metrics = {m.metric_name: m.value for m in ExtractEvaluator().compute_metrics(prediction, case).metrics}
+    assert metrics["array_record_f1"] == 0.5
+    assert metrics["extract_unified_value_f1"] == 0.5
+
+
 def test_can_evaluate_accepts_a_harness_product_enum() -> None:
     # A harness declares ``product_type`` with its own enum, whose EXTRACT
     # member is a distinct object from this package's. Only the value matches,

@@ -437,8 +437,7 @@ class ExtractTestCase(BaseTestCase):
         default=None,
         alias="_identity_hints",
         description=(
-            "Evaluation-only identity fields by array path. Array-record F1 uses "
-            "top-level hints to partition assignments above its residual cell cap. "
+            "Evaluation-only overrides for structural match_by row keys, indexed by array path. "
             "Keep these annotations outside the schema sent to inference providers."
         ),
     )

@@ -153,6 +153,15 @@ class ExtractScoringInputs:
     normalization: ListPredictionNormalization
     native_expected_output: Any
 
+    @property
+    def row_matching_hints(self) -> dict[str, Any]:
+        """Auxiliary scorers use match_by keys, with per-array overrides from older sidecars."""
+        keys = {".".join(path): fields for path, fields in self.identity_keys_by_path.items()}
+        overrides = getattr(self.test_case, "identity_hints", None)
+        if overrides is not None:
+            keys.update(overrides)
+        return keys
+
     def compute_unified_metrics(
         self,
         value_cells: MutableSequence[ValueCell] | None,
@@ -377,7 +386,7 @@ class ExtractEvaluator(BaseEvaluator):
                     expected=expected_output,
                     actual=extracted_data,
                     data_schema=inputs.data_schema,
-                    identity_keys_by_field=top_level_identity_fields(getattr(test_case, "identity_hints", None)),
+                    identity_keys_by_field=top_level_identity_fields(inputs.row_matching_hints),
                 )
             )
 
