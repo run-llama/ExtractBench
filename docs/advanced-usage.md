@@ -31,11 +31,9 @@ Resuming archives the previous plan and event log under `_admission_history/`
 before creating the current session's files, including when cached documents
 are skipped. These describe client admission, not backend worker capacity.
 
-## Row identity hints
+## Array row matching
 
-An array-parent field rule can declare row keys, for example `"holdings": {"structural": "match_by:cusip,put_call", "evidence": []}`. Array-record metrics partition top-level arrays by these keys when more than 100 million candidate row pairs remain after exact matches. Each dense assignment has a 100 million-pair memory ceiling. Older sidecars can override the keys for an individual array with `_identity_hints`.
-
-Dataset JSONL stores `_identity_hints` as a JSON string. Downloaded sidecars and Harbor verifier references decode it into an object.
+An array-parent field rule can declare row keys, for example `"holdings": {"structural": "match_by:cusip,put_call", "evidence": []}`. Array-record metrics partition top-level arrays by these keys when more than 100 million candidate row pairs remain after exact matches. Each dense assignment has a 100 million-pair memory ceiling.
 
 ## Excluding diagnostic fields from evaluation
 

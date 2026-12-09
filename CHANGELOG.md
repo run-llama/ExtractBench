@@ -8,7 +8,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Evaluation
 
-- Array-record metrics use structural `match_by` keys above the existing 100 million residual row-pair limit. Explicit `_identity_hints` override the keys on their array.
+- Array-record metrics use structural `match_by` keys above the existing 100 million residual row-pair limit. The dataset export and scorer now use array-parent field rules as the sole source of row keys. Migrate any custom `_identity_hints` entries to `match_by` before rescoring.
 
 - Value, page, and grounding metrics treat straight and curly single and double quotes as equivalent in scalar strings and in string elements of primitive arrays. Array comparisons require matching element order, count, and whitespace within each element.
 

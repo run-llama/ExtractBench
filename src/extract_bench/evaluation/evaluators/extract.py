@@ -22,7 +22,6 @@ from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
 from extract_bench.evaluation.metrics.extract.field_exclusions import (
     project_evaluation_citations,
     project_evaluation_fields,
-    validate_matching_exclusions,
 )
 from extract_bench.evaluation.metrics.extract.json_subset_match_metric import (
     JsonSubsetMatchMetric,
@@ -42,7 +41,6 @@ from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult
 from extract_bench.schemas.product import ProductType
 from extract_bench.test_cases.extract_field_paths import parse_field_path
-from extract_bench.test_cases.identity_hints import top_level_identity_fields
 from extract_bench.test_cases.schema import ExtractFieldTestRule, ExtractTestCase, TestCase
 
 
@@ -153,15 +151,6 @@ class ExtractScoringInputs:
     normalization: ListPredictionNormalization
     native_expected_output: Any
 
-    @property
-    def row_matching_hints(self) -> dict[str, Any]:
-        """Auxiliary scorers use match_by keys, with per-array overrides from older sidecars."""
-        keys = {".".join(path): fields for path, fields in self.identity_keys_by_path.items()}
-        overrides = getattr(self.test_case, "identity_hints", None)
-        if overrides is not None:
-            keys.update(overrides)
-        return keys
-
     def compute_unified_metrics(
         self,
         value_cells: MutableSequence[ValueCell] | None,
@@ -185,7 +174,6 @@ def prepare_extract_scoring_inputs(
     field_citations: list[FieldCitation],
 ) -> ExtractScoringInputs:
     field_rules = test_case.get_extract_field_rules()
-    validate_matching_exclusions(field_rules, getattr(test_case, "identity_hints", None))
     normalization = normalize_list_prediction(
         extracted_data,
         field_rules,
@@ -386,7 +374,9 @@ class ExtractEvaluator(BaseEvaluator):
                     expected=expected_output,
                     actual=extracted_data,
                     data_schema=inputs.data_schema,
-                    identity_keys_by_field=top_level_identity_fields(inputs.row_matching_hints),
+                    identity_keys_by_field={
+                        path[0]: fields for path, fields in inputs.identity_keys_by_path.items() if len(path) == 1
+                    },
                 )
             )
 
