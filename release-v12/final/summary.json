@@ -1,0 +1,42 @@
+{
+  "scorer": "09a83a2f010123c9f4b34d89520a625f2c1b8308",
+  "baseline": "7f4b24a7fa6dfee084930579fb6d67b28d8a4ed5",
+  "predictions": "db061706e246b7fcdbc46cb6facabdfdbcf57eb0",
+  "references": "950b6131fad4e1dd3f5c931fb855d1c27cf0edf7",
+  "cache_reuse": {
+    "missing": 671,
+    "late": 94
+  },
+  "screen": {
+    "selective_replay": 10031,
+    "invariant_pair": 15284,
+    "outside_changed_schema": 928,
+    "verified_oklahoma_replay": 2
+  },
+  "changed_quality_pairs": 149,
+  "changed_quality_docs": 35,
+  "changed_quality_pipelines": 31,
+  "changed_cache_pairs": 159,
+  "changed_cache_docs": 36,
+  "changed_cache_pipelines": 31,
+  "changed_counts_by_metric": {
+    "grounded_f1": 129,
+    "confidence": 62,
+    "page_f1": 109
+  },
+  "changed_table_cells": {
+    "Word_Grounding_Long": 22,
+    "Word_Grounding": 20,
+    "Word_Grounding_Medium": 9,
+    "Page_Grounding_Medium": 7,
+    "Page_Grounding_Long": 15,
+    "Page_Grounding": 7,
+    "Word_Grounding_Short": 7,
+    "Page_Grounding_Short": 3,
+    "Confidence_AUGRC_Medium": 8,
+    "Confidence_AUGRC_Long": 9,
+    "Confidence_AUGRC": 11,
+    "Confidence_AUGRC_Short": 5
+  },
+  "csv_sha256": "72806704f0a9743b3356f94756ff0ed2e562ac70b982fcf5f101a65f4a04ae92"
+}
