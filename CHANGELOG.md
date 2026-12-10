@@ -4,10 +4,15 @@ Notable changes to `llama-extract-bench`. This project follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased](https://github.com/run-llama/ExtractBench/compare/v1.0.0...main)
+## [Unreleased](https://github.com/run-llama/ExtractBench/compare/v1.2.0...main)
+
+## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
+
+This release includes the scorer used for the ExtractBench v1.2 leaderboard. Auxiliary metrics are available with `--auxiliary-metrics`.
 
 ### Evaluation
 
+- Oversized flat arrays use exact sparse matching when the dense assignment exceeds the row-pair limit. [#229](https://github.com/run-llama/ExtractBench/pull/229)
 - Array-record metrics use structural `match_by` keys above the existing 100 million residual row-pair limit. The dataset export and scorer now use array-parent field rules as the sole source of row keys. Migrate any custom `_identity_hints` entries to `match_by` before rescoring.
 
 - Value, page, and grounding metrics treat straight and curly single and double quotes as equivalent in scalar strings and in string elements of primitive arrays. Array comparisons require matching element order, count, and whitespace within each element.
@@ -20,12 +25,11 @@ Notable changes to `llama-extract-bench`. This project follows
 
 - Value, page, and grounding metrics accept equivalent leading minus glyphs in numeric strings. Rescore cached predictions with the same scorer version when comparing results across this change.
 
-- Removed support for the legacy `repeated_structure` schema and dataset metadata, along with `_eval_row_identity` and the provider promotion toggle. Declare arrays under JSON Schema `properties` and use `_identity_hints` for array-record matching hints.
+- Removed support for the legacy `repeated_structure` schema and dataset metadata, along with `_eval_row_identity` and the provider promotion toggle. Declare arrays under JSON Schema `properties` and row keys in array-parent `match_by` rules.
 - Confidence scoring uses Value F1’s row assignments and field verdicts, including accepted alternative values. Confidence precision, recall, and signal coverage use Value F1 cells, including primitive arrays scored as a unit. Rescore cached predictions to compare confidence results across this change.
 - Grounding checks citations against the accepted value that matched and always uses envelope matching. Remove the `bbox_match_mode` argument from calls to `compute_unified_evidence_metrics`. [#148](https://github.com/run-llama/ExtractBench/pull/148)
 - Layout diagnostics use ParseBench's attribution scorer, including rotated box overlap and zero for missing reading-order indices. Import helpers from `parse_bench.evaluation.metrics.attribution`. [#130](https://github.com/run-llama/ExtractBench/pull/130)
 - Field confidence grading excludes object and array citations and pairs identical rows one-to-one. Rescore cached runs with container confidence before comparing. Published full confidence threshold counts. [#128](https://github.com/run-llama/ExtractBench/pull/128)
-- Array-record metrics accept `_identity_hints` for large row-matching problems. [#77](https://github.com/run-llama/ExtractBench/pull/77)
 - Fixed citation field paths for LlamaExtract and Reducto. [#105](https://github.com/run-llama/ExtractBench/pull/105)
 - Preserve unknown citation pages as `null` and read page numbers and dimensions from nested citation metadata. Requires ParseBench 1.0.7 or later. [#107](https://github.com/run-llama/ExtractBench/pull/107)
 
