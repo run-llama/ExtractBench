@@ -156,6 +156,7 @@ class ExtractScoringInputs:
         value_cells: MutableSequence[ValueCell] | None,
         *,
         grounding_diagnostics: list[GroundingDiagnostic] | None = None,
+        include_grounding_pr: bool = True,
     ) -> list[MetricValue]:
         return compute_unified_evidence_metrics(
             expected_output=self.expected_output,
@@ -165,6 +166,7 @@ class ExtractScoringInputs:
             data_schema=self.data_schema,
             value_cells=value_cells,
             grounding_diagnostics=grounding_diagnostics,
+            include_grounding_pr=include_grounding_pr,
         )
 
 
@@ -245,6 +247,7 @@ class ExtractEvaluator(BaseEvaluator):
         *,
         collect_grounding: bool = False,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ):
         """
         Initialize the extract evaluator.
@@ -254,9 +257,11 @@ class ExtractEvaluator(BaseEvaluator):
         :param normalize_dates: Normalize date strings before comparison
         :param collect_grounding: Include per-field grounding diagnostics for detailed reports.
         :param omniextractbench: Include Datalab field-matching diagnostics.
+        :param auxiliary_metrics: Include auxiliary extraction metrics.
         """
         self._collect_grounding = collect_grounding
         self._omniextractbench = omniextractbench
+        self._auxiliary_metrics = auxiliary_metrics
         if omniextractbench:
             datalab.load_scorer()
         self._accuracy_metric = JsonSubsetMatchMetric(
@@ -360,36 +365,39 @@ class ExtractEvaluator(BaseEvaluator):
                     )
                 )
 
-            # Calculate overall accuracy using the metric
-            accuracy_metric = self._accuracy_metric.compute(
-                expected=expected_output,
-                actual=extracted_data,
-                identity_keys_by_path=identity_keys_by_path,
-                data_schema=inputs.data_schema,
-            )
-            metrics.append(accuracy_metric)
-
-            metrics.extend(
-                self._array_record_metric.compute(
+            if self._auxiliary_metrics:
+                accuracy_metric = self._accuracy_metric.compute(
                     expected=expected_output,
                     actual=extracted_data,
+                    identity_keys_by_path=identity_keys_by_path,
                     data_schema=inputs.data_schema,
-                    identity_keys_by_field={
-                        path[0]: fields for path, fields in inputs.identity_keys_by_path.items() if len(path) == 1
-                    },
                 )
-            )
+                metrics.append(accuracy_metric)
+
+                metrics.extend(
+                    self._array_record_metric.compute(
+                        expected=expected_output,
+                        actual=extracted_data,
+                        data_schema=inputs.data_schema,
+                        identity_keys_by_field={
+                            path[0]: fields for path, fields in inputs.identity_keys_by_path.items() if len(path) == 1
+                        },
+                    )
+                )
 
             grounding_diagnostics = [] if self._collect_grounding else None
-            unified = inputs.compute_unified_metrics(scored_cells, grounding_diagnostics=grounding_diagnostics)
+            unified = inputs.compute_unified_metrics(
+                scored_cells,
+                grounding_diagnostics=grounding_diagnostics,
+                include_grounding_pr=self._auxiliary_metrics,
+            )
             metrics.extend(unified)
             if len(unified) == 0:
                 grounding_diagnostics = None
             if value_cells is not None:
                 value_cells.extend(scored_cells)
 
-            # Calculate field-level accuracy if both are dicts
-            if isinstance(expected_output, dict) and isinstance(extracted_data, dict):
+            if self._auxiliary_metrics and isinstance(expected_output, dict) and isinstance(extracted_data, dict):
                 schema_props = inputs.data_schema.get("properties") if isinstance(inputs.data_schema, dict) else None
                 for key in expected_output.keys():
                     expected_value = expected_output.get(key)
@@ -421,6 +429,7 @@ class ExtractEvaluator(BaseEvaluator):
                 field_citations=inputs.field_citations,
                 data_schema=inputs.data_schema,
                 value_cells=scored_cells,
+                include_scoped_metrics=self._auxiliary_metrics,
             )
         )
 

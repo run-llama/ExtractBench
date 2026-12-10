@@ -568,7 +568,23 @@ def compute_confidence_scoped_metrics(
     precision_coverage_target: float = 0.8,
     coverage_precision_target: float = 0.95,
     expected_output: Any | None = None,
+    include_scoped_metrics: bool = True,
 ) -> list[MetricValue]:
+    signal_coverage_metric = _confidence_signal_coverage_metric(
+        extracted_data,
+        field_citations,
+        value_cells,
+        expected_output,
+        data_schema,
+    )
+    if not include_scoped_metrics:
+        # Coverage and pooled AUGRC use the same carrier in both modes.
+        if signal_coverage_metric.metadata["emitted_leaf_count"] > 0 or any(
+            cell.gt_path is not None for cell in value_cells
+        ):
+            return [signal_coverage_metric]
+        return []
+
     rows = build_confidence_field_rows(
         extracted_data=extracted_data,
         expected_output=expected_output,
@@ -583,13 +599,6 @@ def compute_confidence_scoped_metrics(
         precision_coverage_target=precision_coverage_target,
         coverage_precision_target=coverage_precision_target,
         value_cells=value_cells,
-    )
-    signal_coverage_metric = _confidence_signal_coverage_metric(
-        extracted_data,
-        field_citations,
-        value_cells,
-        expected_output,
-        data_schema,
     )
     if (
         not rows

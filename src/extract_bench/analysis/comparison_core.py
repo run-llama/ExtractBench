@@ -17,7 +17,7 @@ from extract_bench.analysis.grounding_annotations import (
 
 # Metric mapping for different product types
 COMPARISON_METRIC_MAP: dict[str, str] = {
-    "extract": "accuracy",
+    "extract": "extract_unified_value_f1",
     "parse": "normalized_text_score",
     "layout_detection": "mAP@[.50:.95]",
 }

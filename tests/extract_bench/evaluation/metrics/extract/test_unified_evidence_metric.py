@@ -1350,7 +1350,10 @@ def test_extract_evaluator_emits_unified_metrics() -> None:
         completed_at=datetime.now(),
         latency_in_ms=1,
     )
-    metrics = {m.metric_name: m.value for m in ExtractEvaluator().evaluate(inference_result, test_case).metrics}
+    metrics = {
+        m.metric_name: m.value
+        for m in ExtractEvaluator(auxiliary_metrics=True).evaluate(inference_result, test_case).metrics
+    }
     assert metrics["extract_unified_value_f1"] == metrics["array_record_f1"] == 1.0
     assert metrics["extract_unified_grounded_recall"] == 1.0  # citations match the evidence boxes
 

@@ -40,7 +40,7 @@ class PipelineComparison:
 
     # Metric mapping for different product types
     METRIC_MAP: dict[str, str] = {
-        "extract": "accuracy",
+        "extract": "extract_unified_value_f1",
         "parse": "rule_pass_rate",
         "layout_detection": "mAP@[.50:.95]",
     }

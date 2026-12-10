@@ -135,6 +135,7 @@ class BenchCLI:
         dataset: str = "extractbench",
         harness_version: str | None = None,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ) -> int:
         """Run end-to-end benchmark: inference -> evaluation -> report.
 
@@ -152,6 +153,7 @@ class BenchCLI:
             tags: Tags for this run
             open_report: Open HTML report in browser (default: True)
             omniextractbench: Include Datalab field-matching diagnostics.
+            auxiliary_metrics: Include auxiliary extraction metrics.
             skip_inference: Skip inference, only re-evaluate (default: False)
             harness_version: Exact coding-agent CLI version, saved in pipeline configuration.
             dataset: "extractbench" (default) or "pro"; Pro uses ./data-pro and ./output-pro
@@ -181,6 +183,7 @@ class BenchCLI:
             dataset=dataset,
             harness_version=harness_version,
             omniextractbench=omniextractbench,
+            auxiliary_metrics=auxiliary_metrics,
         )
 
     def download(
