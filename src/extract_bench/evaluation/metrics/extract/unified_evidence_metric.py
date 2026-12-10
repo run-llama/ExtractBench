@@ -7,7 +7,10 @@ Design
 ------
 The value scorer extends ``array_record``'s keyless Hungarian row assignment.
 Record arrays with a ``structural: "ordered"`` parent rule use sequence alignment.
-Both assignments score the same value leaves.
+Both assignments score the same value leaves. For flat arrays on the
+dense/indexed matching path, ties on value and literal-row credit are broken
+by the number of value-correct cells with qualifying box evidence. Both
+candidate builders use the same ordered edges and assignment for all metrics.
 
 1. **OR-acceptable values.** A ground-truth cell passes if the prediction
    matches its ``expected_output`` value *or any* alternate value declared in
@@ -26,9 +29,9 @@ Both assignments score the same value leaves.
    not an implicit ``null``. ``lookup`` fills values; it does not pick the
    scorer. The same lookup is used at the root, inside nested objects, on
    object columns of array rows after Hungarian pairing, on opaque array
-   cells, and when reading nested leaves for pairing cost. A missing key is
-   equal only to another missing key, unless ``default`` is present (then
-   missing also equals that default). Explicit ``0`` is never equal to
+   cells, and when reading nested leaves for pairing cost. A key absent on
+   both sides earns no value credit. A schema default supplies the value
+   for an omitted key. Explicit ``0`` is never equal to
    explicit ``null``. Row-pairing cost uses those same children (and nested
    object-arrays) so Hungarian maximizes the cells F1 actually scores.
    Scalar lists stay opaque.
@@ -85,6 +88,8 @@ from __future__ import annotations
 
 import math
 import re
+from bisect import bisect_left, bisect_right
+from collections import defaultdict
 from collections.abc import Iterable, Iterator, Mapping, MutableSequence, Sequence
 from copy import copy
 from dataclasses import dataclass, field
@@ -102,6 +107,7 @@ from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     array_item_properties,
     array_subfield_names,
     as_rows,
+    assign_flat_rows,
     assign_rows_prefer_literal,
     cell_match,
     intern_cell_values,
@@ -410,8 +416,6 @@ class _Counts:
     p_claims: int = 0  # predicted page claims on cells aligned to a page-bearing GT cell (page precision denom)
     expected_rows: int = 0
     predicted_rows: int = 0
-    grounded_incomplete: bool = False  # a giant array skipped grounding -> emit no grounded metric
-    value_incomplete: bool = False  # a giant flat array skipped the residual value matrix -> value is a lower bound
 
 
 def path_leaf(path: str) -> str:
@@ -485,8 +489,7 @@ type PairingPath = tuple[str, ...]
 class _Absent:
     """Sentinel for a key that is missing and has no schema ``default``.
 
-    Distinct from JSON ``null`` so pairing can treat missing==missing and
-    missing!=null. A singleton so interned cost matrices hash it stably.
+    Distinguishes an omitted cell from an explicitly extracted JSON ``null``.
     """
 
     __slots__ = ()
@@ -1028,14 +1031,20 @@ class Scorer:
                 page_correct = True
         return False, page_correct
 
+    def _locations_for_value(self, gt_path: str, actual: Any, field: str) -> tuple[ValueEvidence, ...]:
+        groups = self._ev_targets.get(gt_path, ())
+        if len(groups) <= 1:
+            return tuple(groups)
+        return matching_value_evidence(
+            groups, actual, field, fuzzy=self._fuzzy, normalizers=self._normalizers.get(gt_path)
+        )
+
     def _score_cell(
         self, gt_path: str, pred_path: str, canonical: Any, actual: Any, field: str, c: _Counts, ground: bool = True
     ) -> bool:
         """Score one aligned cell (value + page + grounding). Caller owns the denominators.
 
-        ``ground=False`` scores value only: giant arrays skip grounding-family
-        counters (g_expected/g_claims and p_expected/p_claims), and this keeps
-        g_correct/p_correct on the same skipped set.
+        ``ground=False`` collects value outcomes without incrementing grounding counters.
         """
         matched = self._value_match(gt_path, canonical, actual, field)
         locations = self._ev_targets.get(gt_path, ())
@@ -1045,13 +1054,7 @@ class Scorer:
             and len(locations) > 1
             and (ground or self._value_cells is not None or self._diagnostics is not None)
         ):
-            eligible_evidence = matching_value_evidence(
-                locations,
-                actual,
-                field,
-                fuzzy=self._fuzzy,
-                normalizers=self._normalizers.get(gt_path),
-            )
+            eligible_evidence = self._locations_for_value(gt_path, actual, field)
             locations = eligible_evidence
         if self._value_cells is not None:
             self._value_cells.append(ValueCell(gt_path, pred_path, matched, eligible_evidence))
@@ -1315,6 +1318,114 @@ class Scorer:
         expected_indices, predicted_indices = linear_sum_assignment(weights, maximize=True)
         return {int(i): int(j) for i, j in zip(expected_indices, predicted_indices, strict=True)}
 
+    def _flat_alternate_hits(
+        self,
+        actual: Sequence[Mapping[PairingPath, Any]],
+        expected: Sequence[Mapping[PairingPath, Any]],
+        paths: Sequence[PairingPath],
+        gt_field: str,
+    ) -> Iterator[Mapping[int, int]]:
+        """Yield only value hits that the ordinary column comparison did not award."""
+        indexed = []
+        pairwise = []
+        for path in paths:
+            field = path[-1]
+            owners = []
+            values = []
+            for j, row in enumerate(expected):
+                canonical = row[path]
+                if canonical is ABSENT:
+                    continue
+                gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
+                alternatives = self._alt.get(gt, ())
+                if len(self._normalizers.get(gt, ())) > 0 or (
+                    field in self._fuzzy and any(not same_json_value(v, canonical) for v in alternatives)
+                ):
+                    pairwise.append((j, path, gt, canonical, field))
+                    continue
+                for value in alternatives:
+                    if not cell_match(canonical, value, field, fuzzy_field_thresholds=self._fuzzy):
+                        owners.append(j)
+                        values.append(value)
+            if len(values) > 0:
+                # Exact JSON cells have transitive equivalence classes. Index
+                # only noncanonical classes and count each gold cell once.
+                ids = intern_cell_values([row[path] for row in actual], values)
+                if ids is None:
+                    for j in sorted(set(owners)):
+                        gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
+                        pairwise.append((j, path, gt, expected[j][path], field))
+                else:
+                    left, right = ids
+                    by_value: dict[int, set[int]] = defaultdict(set)
+                    for j, value_id in zip(owners, right, strict=True):
+                        by_value[value_id].add(j)
+                    indexed.append((left, by_value))
+
+        for i, row in enumerate(actual):
+            hits: dict[int, int] = defaultdict(int)
+            for left, by_value in indexed:
+                for j in by_value.get(left[i], ()):
+                    hits[j] += 1
+            for j, path, gt, canonical, field in pairwise:
+                value = row[path]
+                if value is not ABSENT and not cell_match(canonical, value, field, fuzzy_field_thresholds=self._fuzzy):
+                    if self._value_match(gt, canonical, value, field):
+                        hits[j] += 1
+            yield hits
+
+    def _flat_grounded_hits(
+        self,
+        actual: Sequence[Mapping[PairingPath, Any]],
+        expected: Sequence[Mapping[PairingPath, Any]],
+        paths: Sequence[PairingPath],
+        pred_field: str,
+        gt_field: str,
+    ) -> Iterator[Mapping[int, int]]:
+        """Yield each predicted row's grounded-cell counts by eligible gold row.
+
+        Page and vertical span restrict the candidate search. The verdict uses
+        the same value, evidence alternatives, IoU and envelope tests as scoring.
+        """
+        spans: dict[tuple[PairingPath, int], list[tuple[float, int]]] = defaultdict(list)
+        heights: dict[tuple[PairingPath, int], float] = defaultdict(float)
+        for j, row in enumerate(expected):
+            for path in paths:
+                if row[path] is ABSENT:
+                    continue
+                gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
+                for group in self._ev_targets.get(gt, ()):
+                    for page, (_, top, _, height), _ in group.targets:
+                        key = (path, page)
+                        spans[key].append((top, j))
+                        heights[key] = max(heights[key], height)
+        for entries in spans.values():
+            entries.sort()
+        for i, row in enumerate(actual):
+            hits: dict[int, int] = defaultdict(int)
+            for path in paths:
+                value = row[path]
+                if value is ABSENT:
+                    continue
+                pred = f"{pred_field}[{i}].{_gt_rel_path(path)}"
+                candidates: set[int] = set()
+                for page, (_, top, _, height) in self._pred_boxes.get(pred, ()):
+                    key = (path, page)
+                    entries = spans.get(key, ())
+                    lo, hi = 0, len(entries)
+                    if self._iou > 0:
+                        lo = bisect_left(entries, (top - heights.get(key, 0.0), -1))
+                        hi = bisect_right(entries, (top + height, len(expected)))
+                    candidates.update(j for _, j in entries[lo:hi])
+                for j in candidates:
+                    gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
+                    field = path_leaf(gt)
+                    if self._value_match(gt, expected[j][path], value, field):
+                        locations = self._locations_for_value(gt, value, field)
+                        if self._match_grounding(pred, locations)[0]:
+                            hits[j] += 1
+            yield hits
+
     def _score_array(
         self,
         gt_field: str,
@@ -1349,24 +1460,6 @@ class Scorer:
         # ``_score_pair`` below (omit with no ``default`` is not a cell).
         c.expected_rows += len(exp_rows)
         c.predicted_rows += len(act_rows)
-        # Oversized flat arrays use the value scorer's exact-row pairing for
-        # citations too. Duplicate values inherit that pairing's tie-break.
-        giant = (
-            not uses_ordered_paths
-            and len(exp_rows) > 0
-            and len(act_rows) > 0
-            and len(cell_names) > 0
-            and len(object_array_names) == 0
-            and len(object_names) == 0
-            and len(exp_rows) * len(act_rows) > _GROUNDED_MAX_CELLS
-        )
-        score_ground = ground
-        has_ev_page = any(f"{gt_field}[{i}].{s}" in self._ev_pages for i in range(len(exp_rows)) for s in cell_names)
-        has_pred_page = (
-            has_ev_page
-            and not giant
-            and any(f"{pred_field}[{j}].{s}" in self._pred_pages for j in range(len(act_rows)) for s in cell_names)
-        )
         # Object-array subfields are counted by the recursion below, per matched
         # pair (and as one-sided misses for unmatched rows).
         match_for_exp: dict[int, int] = {}
@@ -1387,7 +1480,7 @@ class Scorer:
                 exp_rows=exp_rows, pairing_paths=pairing_paths, gt_field=gt_field, item_sch=item_sch
             )
             prefer_literal = any(is_array_schema(schema) for schema in path_schemas.values())
-            if use_alts or len(object_array_names) > 0 or len(object_names) > 0 or has_pred_page:
+            if len(object_array_names) > 0 or len(object_names) > 0:
                 # Nested scoring and grounding use the selected prediction index,
                 # so keep all candidate pairs available to the assignment.
                 cost = self._pairing_cost_matrix(
@@ -1409,51 +1502,55 @@ class Scorer:
                 # Match flat rows on their values, including schema defaults.
                 flat_act = list(_flatten_pairing_rows(act_rows, paths=pairing_paths, item_sch=item_sch))
                 flat_exp = list(_flatten_pairing_rows(exp_rows, paths=pairing_paths, item_sch=item_sch))
-                assignment = peel_exact_row_matches(
-                    flat_act,
-                    flat_exp,
-                    subfields=pairing_paths,
-                    fuzzy_field_thresholds=path_fuzzy,
-                    field_schemas=path_schemas,
+                has_boxes = (
+                    len(self._pred_boxes) > 0
+                    and len(self._ev_boxes) > 0
+                    and any(
+                        f"{pred_field}[{i}].{k}" in self._pred_boxes for i in range(len(flat_act)) for k in cell_names
+                    )
+                    and any(f"{gt_field}[{i}].{k}" in self._ev_boxes for i in range(len(flat_exp)) for k in cell_names)
                 )
-                match_for_exp = {int(i): int(j) for j, i in assignment.pairs}
-                if len(assignment.unmatched_actual_indices) > 0 and len(assignment.unmatched_expected_indices) > 0:
-                    residual_actual = [flat_act[idx] for idx in assignment.unmatched_actual_indices]
-                    residual_expected = [flat_exp[idx] for idx in assignment.unmatched_expected_indices]
-                    # Memory ceiling on the residual assignment matrix (parallel to
-                    # the _GROUNDED_MAX_CELLS grounding guard above). After the
-                    # exact-row peel, a flat array whose prediction diverges leaves
-                    # a residual ~= the full array; the dense int16 cost matrix plus
-                    # scipy's internal float64 copy is tens of GB at ~50k+ rows and
-                    # OOMs the eval runner (a 77,400-row array needs ~67 GB). Over
-                    # the cell budget, skip the residual assignment: those rows stay
-                    # unmatched (scored as value misses below) and the value score is
-                    # flagged ``value_incomplete`` -- a lower bound, not a crash.
-                    if len(residual_actual) * len(residual_expected) > _GROUNDED_MAX_CELLS:
-                        c.value_incomplete = True
-                        if ground and has_ev_page:
-                            c.grounded_incomplete = True
-                            score_ground = False
-                    else:
-                        cost = mismatch_cost_matrix(
-                            residual_actual,
-                            residual_expected,
-                            subfields=pairing_paths,
-                            fuzzy_field_thresholds=path_fuzzy,
-                            field_schemas=path_schemas,
-                        )
-                        if prefer_literal:
-                            row_ind, col_ind = assign_rows_prefer_literal(cost, residual_actual, residual_expected)
-                        else:
-                            row_ind, col_ind = linear_sum_assignment(cost)
-                        match_for_exp.update(
-                            {
-                                int(assignment.unmatched_expected_indices[int(expected_idx)]): int(
-                                    assignment.unmatched_actual_indices[int(actual_idx)]
-                                )
-                                for actual_idx, expected_idx in zip(row_ind, col_ind, strict=True)
-                            }
-                        )
+                hits = (
+                    self._flat_grounded_hits(flat_act, flat_exp, pairing_paths, pred_field, gt_field)
+                    if has_boxes
+                    else None
+                )
+                alternates = (
+                    self._flat_alternate_hits(flat_act, flat_exp, pairing_paths, gt_field) if use_alts else None
+                )
+                if has_boxes or prefer_literal or use_alts:
+                    # Alternatives can change the primary optimum. Grounding and literal
+                    # row identity can distinguish otherwise tied assignments.
+                    act_indices: Sequence[int] = range(len(flat_act))
+                    exp_indices: Sequence[int] = range(len(flat_exp))
+                else:
+                    assignment = peel_exact_row_matches(
+                        flat_act,
+                        flat_exp,
+                        subfields=pairing_paths,
+                        fuzzy_field_thresholds=path_fuzzy,
+                        field_schemas=path_schemas,
+                    )
+                    match_for_exp = {i: j for j, i in assignment.pairs}
+                    act_indices = assignment.unmatched_actual_indices
+                    exp_indices = assignment.unmatched_expected_indices
+                if len(act_indices) > 0 and len(exp_indices) > 0:
+                    row_ind, col_ind = assign_flat_rows(
+                        [flat_act[j] for j in act_indices],
+                        [flat_exp[i] for i in exp_indices],
+                        subfields=pairing_paths,
+                        fuzzy_field_thresholds=path_fuzzy,
+                        field_schemas=path_schemas,
+                        prefer_literal=prefer_literal,
+                        field_path=gt_field,
+                        absent=ABSENT,
+                        alternate_hits=alternates,
+                        grounded_hits=hits,
+                        indexed=len(act_indices) * len(exp_indices) > _GROUNDED_MAX_CELLS,
+                    )
+                    match_for_exp.update(
+                        (exp_indices[i], act_indices[j]) for j, i in zip(row_ind, col_ind, strict=True)
+                    )
         matched_act = set(match_for_exp.values())
         for i, erow in enumerate(exp_rows):
             ed = erow if isinstance(erow, Mapping) else {}
@@ -1473,7 +1570,7 @@ class Scorer:
                         child_av,
                         child_schema,
                         c,
-                        ground=score_ground,
+                        ground=ground,
                     )
             else:
                 self._count_unmatched_nested(
@@ -1483,7 +1580,7 @@ class Scorer:
                     subfield_names,
                     c,
                     expected=True,
-                    ground=score_ground,
+                    ground=ground,
                 )
         for j, arow in enumerate(act_rows):
             if j in matched_act:
@@ -1496,7 +1593,7 @@ class Scorer:
                 subfield_names,
                 c,
                 expected=False,
-                ground=score_ground,
+                ground=ground,
             )
 
     def _score_scalar_cell(
@@ -1960,24 +2057,16 @@ def compute_unified_evidence_metrics(
         "expected_rows": c.expected_rows,
         "predicted_rows": c.predicted_rows,
         "bbox_iou_threshold": bbox_iou_threshold,
-        "grounded_incomplete": c.grounded_incomplete,
-        "value_incomplete": c.value_incomplete,
+        "grounded_incomplete": False,
+        "value_incomplete": False,
     }
     metrics = [
         MetricValue(metric_name="extract_unified_value_precision", value=vp, metadata={**meta, "tp": c.v_correct}),
         MetricValue(metric_name="extract_unified_value_recall", value=vr, metadata={**meta, "tp": c.v_correct}),
         MetricValue(metric_name="extract_unified_value_f1", value=vf1, metadata=meta),
     ]
-    # Page grounding is the coarse counterpart of the bbox grounding below:
-    # value + correct-page, no IoU. It is emitted under the SAME
-    # bbox-bearing-only guard shape as grounded (``c.p_expected`` counts GT cells
-    # whose evidence carries a page; ``grounded_incomplete`` withholds it when a
-    # giant array skipped pairing-sensitive scoring), and it sits between value
-    # and grounded so the three F1s nest: value_f1 >= page_f1 >= grounded_f1.
-    # (Page is a per-cell superset of bbox -- box match implies page match and
-    # page evidence/claims are supersets of bbox evidence/claims -- so a
-    # document that emits a grounded metric always emits a page metric too.)
-    if c.p_expected > 0 and not c.grounded_incomplete:
+    # Page evidence alone suffices for page credit. Box grounding also requires IoU.
+    if c.p_expected > 0:
         pp, pr, pf1 = _prf(c.p_correct, c.p_claims, c.p_expected)
         if include_grounding_pr:
             metrics.extend(
@@ -2005,11 +2094,7 @@ def compute_unified_evidence_metrics(
     # A document whose GT *does* carry boxes but whose prediction emits none on
     # those cells still scores 0.0 here (``g_claims``/``g_correct == 0``): that
     # is a real grounding miss and the 0.0 is kept.
-    # ``grounded_incomplete`` means at least one giant array's grounding was
-    # skipped to bound eval memory, so any grounded score would be partial and
-    # misleading. Withhold all grounded metrics for the document instead (the
-    # value metrics above are unaffected -- they are exact).
-    if c.g_expected > 0 and not c.grounded_incomplete:
+    if c.g_expected > 0:
         gp, gr, gf1 = _prf(c.g_correct, c.g_claims, c.g_expected)
         if include_grounding_pr:
             metrics.extend(

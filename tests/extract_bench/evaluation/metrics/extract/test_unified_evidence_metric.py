@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from extract_bench.evaluation.metrics.extract import unified_evidence_metric
+from extract_bench.evaluation.metrics.extract import array_record_match_metric, unified_evidence_metric
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
 )
@@ -2027,10 +2027,8 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
     assert _val(full, "extract_unified_grounded_f1") is not None
 
     monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
-    calls = _spy_on_peel(monkeypatch)
     bounded = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
 
-    assert len(calls) == 1
     assert {metric.metric_name: metric.value for metric in bounded} == {
         metric.metric_name: metric.value for metric in full
     }
@@ -2038,11 +2036,82 @@ def test_large_array_grades_citations_when_residual_assignment_fits(monkeypatch:
 
     # A second changed row leaves four candidate pairs, above the one-pair budget.
     actual["holdings"][3]["coupon"] = 998.0
-    partial = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
-    assert partial[0].metadata["value_incomplete"] is True
-    assert partial[0].metadata["grounded_incomplete"] is True
-    assert _val(partial, "extract_unified_page_f1") is None
-    assert _val(partial, "extract_unified_grounded_f1") is None
+    sparse = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
+    monkeypatch.undo()
+    dense = compute_unified_evidence_metrics(expected, actual, rules, cits, _schema())
+    assert {m.metric_name: (m.value, m.metadata) for m in sparse} == {
+        m.metric_name: (m.value, m.metadata) for m in dense
+    }
+
+
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_assignment_backends_choose_the_same_cited_rows_in_value_ties(monkeypatch: Any, duplicate: bool) -> None:
+    rows = [{"security": "A", "coupon": 1, "note": "X"}] * 2
+    actual = rows if duplicate else [dict(rows[0], coupon=2, note="Y"), dict(rows[1], coupon=3)]
+    expected = {"holdings": rows}
+    # Both boxes overlap on page 1. Only the crossed pairing clears IoU 0.5.
+    boxes = [[0.0, 0.0, 10.0, 10.0], [8.0, 0.0, 10.0, 10.0]]
+    rules = [_rule(f"holdings[{i}].security", "A", page=1, bbox=box) for i, box in enumerate(boxes)]
+    citations = [
+        {"field_path": f"holdings[{i}].security", "page": 1, "bbox": box} for i, box in enumerate(reversed(boxes))
+    ]
+    outputs = []
+    for budget in (1, 100_000_000):
+        monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", budget)
+        cells = []
+        metrics = compute_unified_evidence_metrics(
+            expected, {"holdings": actual}, rules, citations, _schema(), value_cells=cells
+        )
+        assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+        assert _val(metrics, "extract_unified_page_f1") == 1.0
+        assert _val(metrics, "extract_unified_value_f1") == (1.0 if duplicate else 0.5)
+        outputs.append((metrics, cells))
+    assert outputs[0] == outputs[1]
+
+
+def test_sparse_assignment_preserves_global_optimum_or_reports_budget_exhaustion(monkeypatch: Any) -> None:
+    # Taking the first two-cell match strands the second prediction. Crossing
+    # the pairs earns three cells total. The extra prediction earns no credit.
+    expected = {
+        "holdings": [
+            {"security": "A", "coupon": 1, "note": "x"},
+            {"security": "B", "coupon": 2, "note": "y"},
+        ]
+    }
+    actual = {
+        "holdings": [
+            {"security": "A", "coupon": 1, "note": "y"},
+            {"security": "A", "coupon": 3, "note": "x"},
+            {"security": "C", "coupon": 4, "note": "z"},
+        ]
+    }
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
+    metrics = compute_unified_evidence_metrics(expected, actual, [], [], _schema())
+    assert _val(metrics, "extract_unified_value_f1") == pytest.approx(2 * 3 / (6 + 9))
+    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 3)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 1)
+    with pytest.raises(ValueError, match="holdings.*3 predicted × 2 expected.*edge memory budget"):
+        compute_unified_evidence_metrics(expected, actual, [], [], _schema())
+
+
+def test_larger_sparse_budget_preserves_page_score_when_dense_assignment_fits(monkeypatch: Any) -> None:
+    # Two real edges plus two dummy edges. Dense and sparse LAP resolve this
+    # value tie differently, so Page F1 detects a change to the dense crossover.
+    def rows(codes: tuple[int, int], note: str) -> dict[str, Any]:
+        return {"holdings": [{"security": "A", "coupon": code, "note": note} for code in codes]}
+
+    gold = rows((1, 1), "gold")
+    pred = rows((2, 1), "pred")
+    rules = [_rule(f"holdings[{i}].security", "A", page=i + 1) for i in range(2)]
+    citations = [{"field_path": rule.field_path, "page": i + 1} for i, rule in enumerate(rules)]
+    monkeypatch.setattr(array_record_match_metric, "_DENSE_SOLVER_CROSSOVER_EDGES", 3)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 4)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 4)
+    metrics = compute_unified_evidence_metrics(gold, pred, rules, citations, _schema())
+    assert _val(metrics, "extract_unified_page_f1") == 1.0
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 3)
+    metrics = compute_unified_evidence_metrics(gold, pred, rules, citations, _schema())
+    assert _val(metrics, "extract_unified_value_f1") == 0.5
 
 
 def test_giant_threshold_does_not_touch_nested_or_below_threshold(monkeypatch: Any) -> None:
@@ -2539,4 +2608,54 @@ def test_quote_equivalence_keeps_located_alternate_eligible_for_grounding() -> N
     )
     assert _val(metrics, "extract_unified_value_f1") == 1.0
     assert _val(metrics, "extract_unified_page_f1") == 1.0
+    assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+
+
+@pytest.mark.parametrize("dense_limit", [1, 100_000_000])
+def test_citation_cannot_trade_two_value_hits_for_one_grounded_hit(
+    monkeypatch: pytest.MonkeyPatch, dense_limit: int
+) -> None:
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", dense_limit)
+    gold = {"holdings": [{"note": "A"}, {"security": "A", "coupon": 1}]}
+    pred = {"holdings": [{"security": "B", "coupon": 2, "note": "A"}, {"coupon": 1, "note": "A"}]}
+    bbox = [0.1, 0.2, 0.3, 0.1]
+    rules = [_rule("holdings[0].note", "A", page=1, bbox=bbox)]
+    citation = {"field_path": "holdings[1].note", "page": 1, "bbox": bbox}
+    for citations in ([], [citation]):
+        metrics = compute_unified_evidence_metrics(gold, pred, rules, citations, _schema())
+        assert _val(metrics, "extract_unified_value_f1") == 0.5
+        assert _val(metrics, "extract_unified_grounded_f1") == 0.0
+
+
+@pytest.mark.parametrize("dense_limit", [1, 100_000_000])
+def test_unused_acceptable_value_preserves_grounded_duplicate_alignment(
+    monkeypatch: pytest.MonkeyPatch, dense_limit: int
+) -> None:
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", dense_limit)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", dense_limit)
+    doc = {"rows": [{"id": "A", "value": "B"}, {"id": "A", "value": "B"}, {"id": "C", "value": "B"}]}
+    bbox = [0.1, 0.2, 0.3, 0.1]
+    rules = [_rule(f"rows[{i}].id", "A", page=i + 1, bbox=bbox) for i in range(2)]
+    citations = [{"field_path": f"rows[{i}].id", "page": 2 - i, "bbox": bbox} for i in range(2)]
+    for value_rule in ([], [_rule("rows[0].value", "B", "unused")]):
+        metrics = compute_unified_evidence_metrics(doc, doc, rules + value_rule, citations, _FLAT_PEEL_SCHEMA)
+        assert _val(metrics, "extract_unified_value_f1") == 1.0
+        assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+
+
+def test_one_citation_on_a_perfect_reordered_table_stays_scorable_over_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Seven rows sharing one value already yield 49 edges for a 32-edge budget.
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 32)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 32)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 32)
+    rows = [{"id": str(i), "value": "open" if i < 7 else "closed"} for i in range(8)]
+    box = [0.1, 0.2, 0.3, 0.1]
+    metrics = compute_unified_evidence_metrics(
+        {"rows": rows},
+        {"rows": rows[::-1]},
+        [_rule("rows[0].id", "0", page=1, bbox=box)],
+        [{"field_path": "rows[7].id", "page": 1, "bbox": box}],
+        _FLAT_PEEL_SCHEMA,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
     assert _val(metrics, "extract_unified_grounded_f1") == 1.0
