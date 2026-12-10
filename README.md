@@ -244,7 +244,7 @@ uv run extract-bench run <pipeline_name> --max_concurrent 10
 uv run extract-bench run <pipeline_name> --test
 ```
 
-For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and row identity hints in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
+For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and structural row keys in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
 
 To include [Datalab’s OmniExtractBench scorer](https://github.com/datalab-to/omni_extract_bench/blob/main/docs/METRIC_SPEC.md) in a new run, add the `omniextractbench` extra alongside your provider and pass `--omniextractbench`.
 

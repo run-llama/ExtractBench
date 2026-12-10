@@ -46,7 +46,7 @@ class HarnessProductType(Enum):
 class HarnessExtractTestCase(ExtractTestCase):
     """A harness test case carrying fields this package knows nothing about."""
 
-    identity_hints: dict[str, Any] | None = None
+    source_label: str | None = None
 
 
 class HarnessInferenceResult(InferenceResult):
@@ -267,11 +267,37 @@ def test_rules_only_document_is_not_counted_as_a_missing_prediction(
 
 
 def test_compute_metrics_accepts_a_harness_test_case_subclass() -> None:
-    test_case = _test_case(HarnessExtractTestCase, identity_hints={"owners": ["name"]})
+    test_case = _test_case(HarnessExtractTestCase, source_label="fixture")
 
     bundle = ExtractEvaluator().compute_metrics(_inference_result({"po_number": "PO-1"}), test_case)
 
     assert any(m.metric_name == "accuracy" for m in bundle.metrics)
+
+
+def test_structural_keys_partition_array_records_over_dense_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from extract_bench.evaluation.metrics.extract import array_record_match_metric
+
+    case = _test_case()
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}, "amount": {"type": "integer"}},
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"id": "A", "amount": 1}, {"id": "B", "amount": 2}]}
+    case.test_rules = [ExtractFieldTestRule(field_path="rows", structural="match_by:id", evidence=[])]
+    prediction = _inference_result({"rows": [{"id": "B", "amount": 3}, {"id": "A", "amount": 4}]})
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 3)
+
+    metrics = {m.metric_name: m.value for m in ExtractEvaluator().compute_metrics(prediction, case).metrics}
+    assert metrics["array_record_f1"] == 0.5
+    assert metrics["extract_unified_value_f1"] == 0.5
 
 
 def test_can_evaluate_accepts_a_harness_product_enum() -> None:
@@ -496,18 +522,9 @@ def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_
     assert "confidence" in case.data_schema["properties"]["rows"]["items"]["properties"]
 
 
-@pytest.mark.parametrize(
-    ("identity_keys", "hints"),
-    [
-        ("confidence", None),
-        ("record_id,confidence", None),
-        ("record_id", {"rows": "confidence"}),
-        ("record_id", {"rows": ["record_id", "confidence"]}),
-        ("record_id", {"rows": {"fields": ["confidence"]}}),
-    ],
-)
-def test_excluded_matching_keys_are_rejected(identity_keys: str, hints: dict[str, Any] | None) -> None:
-    case = _test_case(HarnessExtractTestCase, identity_hints=hints)
+@pytest.mark.parametrize("identity_keys", ["confidence", "record_id,confidence"])
+def test_excluded_matching_keys_are_rejected(identity_keys: str) -> None:
+    case = _test_case()
     case.data_schema = {
         "type": "object",
         "properties": {
@@ -534,7 +551,7 @@ def test_excluded_matching_keys_are_rejected(identity_keys: str, hints: dict[str
 
 
 def test_nonexcluded_match_by_keys_are_preserved() -> None:
-    case = _test_case(HarnessExtractTestCase, identity_hints={"rows": ["record_id"]})
+    case = _test_case()
     case.data_schema = {
         "type": "object",
         "properties": {
@@ -559,7 +576,6 @@ def test_nonexcluded_match_by_keys_are_preserved() -> None:
         _inference_result({"rows": [{"record_id": "b", "confidence": 1}, {"record_id": "a", "confidence": 0}]}), case
     )
     assert bundle.inputs.identity_keys_by_path == {("rows",): ["record_id"]}
-    assert case.identity_hints == {"rows": ["record_id"]}
     assert next(m.value for m in bundle.metrics if m.metric_name == "accuracy") == 1
 
 

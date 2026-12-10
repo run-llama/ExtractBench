@@ -7,7 +7,6 @@ from typing import Any
 from extract_bench.test_cases.schema import ExtractFieldBbox, ExtractFieldTestRule, FieldEvidence
 
 _FIELD_RULES = "field_rules"
-IDENTITY_HINTS_KEY = "_identity_hints"
 _DATASET_COLUMNS = frozenset(
     {
         "id",
@@ -17,7 +16,6 @@ _DATASET_COLUMNS = frozenset(
         "expected_output",
         _FIELD_RULES,
         "tags",
-        IDENTITY_HINTS_KEY,
     }
 )
 _RULE_LIST_ITEMS = {
