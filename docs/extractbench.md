@@ -6,7 +6,7 @@ Details specific to the original ExtractBench benchmark. Installation, download,
 - **Paper:** [arXiv 2607.29677](https://arxiv.org/abs/2607.29677)
 - **Launch post:** [Introducing ExtractBench](https://www.llamaindex.ai/blog/introducing-extractbench)
 - **Leaderboard:** [README](../README.md#extractbench-leaderboard), full table in [leaderboard.csv](../leaderboard.csv)
-- **Leaderboard annotations:** [ExtractBench v1.2](https://huggingface.co/datasets/llamaindex/ExtractBench/tree/950b6131fad4e1dd3f5c931fb855d1c27cf0edf7), scored with [ExtractBench #222](https://github.com/run-llama/ExtractBench/pull/222).
+- **Leaderboard annotations:** [ExtractBench v1.2](https://huggingface.co/datasets/llamaindex/ExtractBench/tree/950b6131fad4e1dd3f5c931fb855d1c27cf0edf7), scored with [scorer revision 09a83a2](https://github.com/run-llama/ExtractBench/commit/09a83a2f010123c9f4b34d89520a625f2c1b8308).
 
 The v1.2 leaderboard uses 26,339 [saved predictions](https://huggingface.co/datasets/llamaindex/ExtractBench-results/tree/db061706e246b7fcdbc46cb6facabdfdbcf57eb0) across 73 submissions. Each of the 671 missing predictions receives zero credit. The KYNEX GPT-5.5 and GPT-6.1 Sol archives omit per-document timing. For these two submissions, the leaderboard assumes all 370 predictions finished within 30 minutes.
 
