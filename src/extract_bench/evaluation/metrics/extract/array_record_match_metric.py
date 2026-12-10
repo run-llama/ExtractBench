@@ -481,8 +481,8 @@ _MAX_SPARSE_EDGES = 100_000_000
 
 
 def assign_flat_rows[K: CellKey](
-    actual: Sequence[Any],
-    expected: Sequence[Any],
+    actual: Sequence[Mapping[K, Any]],
+    expected: Sequence[Mapping[K, Any]],
     *,
     subfields: Sequence[K],
     fuzzy_field_thresholds: Mapping[K, float],
@@ -490,6 +490,8 @@ def assign_flat_rows[K: CellKey](
     prefer_literal: bool,
     field_path: str,
     indexed: bool,
+    absent: object,
+    alternate_hits: Iterator[Mapping[int, int]] | None = None,
     grounded_hits: Iterator[Mapping[int, int]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Use one canonical assignment for dense and indexed candidate generation.
@@ -503,11 +505,18 @@ def assign_flat_rows[K: CellKey](
     columns = []
     postings = []
     pairwise = []
+    # Missing values earn no cell credit. Keep the original rows for the
+    # literal-row tie-break and give predicted omissions a separate column ID.
+    predicted_absent = object()
     for field in subfields:
         column = (
             None
             if field in fuzzy_field_thresholds
-            else _intern_field(actual, expected, field, field_schemas.get(field))
+            else intern_cell_values(
+                [predicted_absent if row[field] is absent else row[field] for row in actual],
+                [row[field] for row in expected],
+                field_schemas.get(field),
+            )
         )
         if column is None:
             pairwise.append(field)
@@ -556,16 +565,22 @@ def assign_flat_rows[K: CellKey](
         else:
             for left, right in columns:
                 scores += (left[i] == right) * value_scale
-        if len(pairwise) > 0:
+        present = [field for field in pairwise if row[field] is not absent]
+        if len(present) > 0:
             mismatch = mismatch_cost_matrix(
                 [row],
                 expected,
-                subfields=pairwise,
+                subfields=present,
                 fuzzy_field_thresholds=fuzzy_field_thresholds,
                 field_schemas=field_schemas,
             )[0]
-            js = np.flatnonzero(mismatch < len(pairwise))
-            scores[js] += (len(pairwise) - mismatch[js].astype(np.int64)) * value_scale
+            js = np.flatnonzero(mismatch < len(present))
+            scores[js] += (len(present) - mismatch[js].astype(np.int64)) * value_scale
+            touched.append(js)
+        if alternate_hits is not None:
+            extra = next(alternate_hits)
+            js = np.fromiter(extra, dtype=np.int32)
+            scores[js] += np.fromiter(extra.values(), dtype=np.int64) * value_scale
             touched.append(js)
         if prefer_literal:
             js = np.asarray(literal_columns.get(_eq_key(row), ()), dtype=np.int32)

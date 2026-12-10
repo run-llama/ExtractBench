@@ -2606,3 +2606,34 @@ def test_quote_equivalence_keeps_located_alternate_eligible_for_grounding() -> N
     assert _val(metrics, "extract_unified_value_f1") == 1.0
     assert _val(metrics, "extract_unified_page_f1") == 1.0
     assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+
+
+@pytest.mark.parametrize("dense_limit", [1, 100_000_000])
+def test_citation_cannot_trade_two_value_hits_for_one_grounded_hit(
+    monkeypatch: pytest.MonkeyPatch, dense_limit: int
+) -> None:
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", dense_limit)
+    gold = {"holdings": [{"note": "A"}, {"security": "A", "coupon": 1}]}
+    pred = {"holdings": [{"security": "B", "coupon": 2, "note": "A"}, {"coupon": 1, "note": "A"}]}
+    bbox = [0.1, 0.2, 0.3, 0.1]
+    rules = [_rule("holdings[0].note", "A", page=1, bbox=bbox)]
+    citation = {"field_path": "holdings[1].note", "page": 1, "bbox": bbox}
+    for citations in ([], [citation]):
+        metrics = compute_unified_evidence_metrics(gold, pred, rules, citations, _schema())
+        assert _val(metrics, "extract_unified_value_f1") == 0.5
+        assert _val(metrics, "extract_unified_grounded_f1") == 0.0
+
+
+@pytest.mark.parametrize("dense_limit", [1, 100_000_000])
+def test_unused_acceptable_value_preserves_grounded_duplicate_alignment(
+    monkeypatch: pytest.MonkeyPatch, dense_limit: int
+) -> None:
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", dense_limit)
+    doc = {"rows": [{"id": "A", "value": "B"}, {"id": "A", "value": "B"}]}
+    bbox = [0.1, 0.2, 0.3, 0.1]
+    rules = [_rule(f"rows[{i}].id", "A", page=i + 1, bbox=bbox) for i in range(2)]
+    citations = [{"field_path": f"rows[{i}].id", "page": 2 - i, "bbox": bbox} for i in range(2)]
+    for value_rule in ([], [_rule("rows[0].value", "B", "unused")]):
+        metrics = compute_unified_evidence_metrics(doc, doc, rules + value_rule, citations, _FLAT_PEEL_SCHEMA)
+        assert _val(metrics, "extract_unified_value_f1") == 1.0
+        assert _val(metrics, "extract_unified_grounded_f1") == 1.0

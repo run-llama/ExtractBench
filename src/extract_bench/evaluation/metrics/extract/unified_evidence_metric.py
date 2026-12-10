@@ -29,9 +29,9 @@ candidate builders use the same ordered edges and assignment for all metrics.
    not an implicit ``null``. ``lookup`` fills values; it does not pick the
    scorer. The same lookup is used at the root, inside nested objects, on
    object columns of array rows after Hungarian pairing, on opaque array
-   cells, and when reading nested leaves for pairing cost. A missing key is
-   equal only to another missing key, unless ``default`` is present (then
-   missing also equals that default). Explicit ``0`` is never equal to
+   cells, and when reading nested leaves for pairing cost. A key absent on
+   both sides earns no value credit. A schema default supplies the value
+   for an omitted key. Explicit ``0`` is never equal to
    explicit ``null``. Row-pairing cost uses those same children (and nested
    object-arrays) so Hungarian maximizes the cells F1 actually scores.
    Scalar lists stay opaque.
@@ -489,8 +489,7 @@ type PairingPath = tuple[str, ...]
 class _Absent:
     """Sentinel for a key that is missing and has no schema ``default``.
 
-    Distinct from JSON ``null`` so pairing can treat missing==missing and
-    missing!=null. A singleton so interned cost matrices hash it stably.
+    Distinguishes an omitted cell from an explicitly extracted JSON ``null``.
     """
 
     __slots__ = ()
@@ -1319,6 +1318,62 @@ class Scorer:
         expected_indices, predicted_indices = linear_sum_assignment(weights, maximize=True)
         return {int(i): int(j) for i, j in zip(expected_indices, predicted_indices, strict=True)}
 
+    def _flat_alternate_hits(
+        self,
+        actual: Sequence[Mapping[PairingPath, Any]],
+        expected: Sequence[Mapping[PairingPath, Any]],
+        paths: Sequence[PairingPath],
+        gt_field: str,
+    ) -> Iterator[Mapping[int, int]]:
+        """Yield only value hits that the ordinary column comparison did not award."""
+        indexed = []
+        pairwise = []
+        for path in paths:
+            field = path[-1]
+            owners = []
+            values = []
+            for j, row in enumerate(expected):
+                canonical = row[path]
+                if canonical is ABSENT:
+                    continue
+                gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
+                alternatives = self._alt.get(gt, ())
+                if len(self._normalizers.get(gt, ())) > 0 or (
+                    field in self._fuzzy and any(not same_json_value(v, canonical) for v in alternatives)
+                ):
+                    pairwise.append((j, path, gt, canonical, field))
+                    continue
+                for value in alternatives:
+                    if not cell_match(canonical, value, field, fuzzy_field_thresholds=self._fuzzy):
+                        owners.append(j)
+                        values.append(value)
+            if len(values) > 0:
+                # Exact JSON cells have transitive equivalence classes. Index
+                # only noncanonical classes and count each gold cell once.
+                ids = intern_cell_values([row[path] for row in actual], values)
+                if ids is None:
+                    for j in sorted(set(owners)):
+                        gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
+                        pairwise.append((j, path, gt, expected[j][path], field))
+                else:
+                    left, right = ids
+                    by_value: dict[int, set[int]] = defaultdict(set)
+                    for j, value_id in zip(owners, right, strict=True):
+                        by_value[value_id].add(j)
+                    indexed.append((left, by_value))
+
+        for i, row in enumerate(actual):
+            hits: dict[int, int] = defaultdict(int)
+            for left, by_value in indexed:
+                for j in by_value.get(left[i], ()):
+                    hits[j] += 1
+            for j, path, gt, canonical, field in pairwise:
+                value = row[path]
+                if value is not ABSENT and not cell_match(canonical, value, field, fuzzy_field_thresholds=self._fuzzy):
+                    if self._value_match(gt, canonical, value, field):
+                        hits[j] += 1
+            yield hits
+
     def _flat_grounded_hits(
         self,
         actual: Sequence[Mapping[PairingPath, Any]],
@@ -1425,7 +1480,7 @@ class Scorer:
                 exp_rows=exp_rows, pairing_paths=pairing_paths, gt_field=gt_field, item_sch=item_sch
             )
             prefer_literal = any(is_array_schema(schema) for schema in path_schemas.values())
-            if use_alts or len(object_array_names) > 0 or len(object_names) > 0:
+            if len(object_array_names) > 0 or len(object_names) > 0:
                 # Nested scoring and grounding use the selected prediction index,
                 # so keep all candidate pairs available to the assignment.
                 cost = self._pairing_cost_matrix(
@@ -1460,8 +1515,12 @@ class Scorer:
                     if has_boxes
                     else None
                 )
-                if has_boxes or prefer_literal:
-                    # Even exact-value duplicates can differ on a secondary objective.
+                alternates = (
+                    self._flat_alternate_hits(flat_act, flat_exp, pairing_paths, gt_field) if use_alts else None
+                )
+                if has_boxes or prefer_literal or use_alts:
+                    # Alternatives can change the primary optimum. Grounding and literal
+                    # row identity can distinguish otherwise tied assignments.
                     act_indices: Sequence[int] = range(len(flat_act))
                     exp_indices: Sequence[int] = range(len(flat_exp))
                 else:
@@ -1484,6 +1543,8 @@ class Scorer:
                         field_schemas=path_schemas,
                         prefer_literal=prefer_literal,
                         field_path=gt_field,
+                        absent=ABSENT,
+                        alternate_hits=alternates,
                         grounded_hits=hits,
                         indexed=len(act_indices) * len(exp_indices) > _GROUNDED_MAX_CELLS,
                     )
