@@ -6,6 +6,7 @@ Details specific to the original ExtractBench benchmark. Installation, download,
 - **Paper:** [arXiv 2607.29677](https://arxiv.org/abs/2607.29677)
 - **Launch post:** [Introducing ExtractBench](https://www.llamaindex.ai/blog/introducing-extractbench)
 - **Leaderboard:** [README](../README.md#extractbench-leaderboard), full table in [leaderboard.csv](../leaderboard.csv)
+- **Leaderboard annotations:** [ExtractBench v1.2](https://huggingface.co/datasets/llamaindex/ExtractBench/tree/d56cdd69b8baa247d18b6db592309cdb7e3dadfd), scored with [scorer revision 09a83a2](https://github.com/run-llama/ExtractBench/commit/09a83a2f010123c9f4b34d89520a625f2c1b8308).
 
 ## Overview
 
@@ -50,7 +51,13 @@ All documents come from public records: SEC and regulatory filings, government p
 
 ## Ground truth
 
-Ground truth uses a method matched to each source: adjudicated agreement across independent extraction systems for real documents, values fixed before rendering for synthetic long lists, and human-verified values and boxes for forms. Each field's ground truth is an *evidence list* — the expected value plus any alternate acceptable readings, each with its source location — and scoring accepts a match against any listed reading.
+Ground truth uses a method matched to each source: adjudicated agreement across independent extraction systems for real documents, values fixed before rendering for synthetic long lists, and human-verified values and boxes for forms. A field can have alternate accepted readings and one or more annotated source locations. Value F1 accepts the reference value or an accepted alternative. Grounding checks the location associated with the matched reading or shared across readings.
+
+### Grounding coverage
+
+All 370 v1.2 documents have at least one field with a source box and page (252 Short, 98 Medium, 20 Long). Coverage within a document varies. For example, a field annotated with just a page contributes to page-level grounding F1 only. Omitting all citations on an eligible document earns zero grounding credit.
+
+All 73 submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall. On Oklahoma, the default scorer completes the large owner array using exact sparse matching. Parseur v3 Vision scored 67.84% Value F1 and 0% on both grounding metrics because the submission supplied no citations.
 
 ## Leaderboard pipelines
 
