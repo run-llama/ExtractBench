@@ -35,6 +35,10 @@ are skipped. These describe client admission, not backend worker capacity.
 
 An array-parent field rule can declare row keys, for example `"holdings": {"structural": "match_by:cusip,put_call", "evidence": []}`. Array-record metrics partition top-level arrays by these keys when more than 100 million candidate row pairs remain after exact matches. Each dense assignment has a 100 million-pair memory ceiling.
 
+Unified Value F1 aligns unordered rows by their values. Eligible flat arrays
+can use exact sparse matching without a row key. Page and box grounding use
+the same row pairs as Value F1.
+
 ## Excluding diagnostic fields from evaluation
 
 Set `exclude_from_metrics: true` to keep a field in extraction outputs while
