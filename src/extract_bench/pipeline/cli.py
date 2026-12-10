@@ -80,6 +80,7 @@ class PipelineCLI:
         dataset: str = "extractbench",
         harness_version: str | None = None,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ) -> int:
         """
         Run the full benchmark pipeline: inference -> evaluation -> report -> open browser.
@@ -100,6 +101,7 @@ class PipelineCLI:
             tags: Tags for this run - comma-separated string or list
             open_report: Open the HTML report in browser when done (default: True)
             omniextractbench: Include Datalab field-matching diagnostics.
+            auxiliary_metrics: Include auxiliary extraction metrics.
             skip_inference: Skip inference step, only run evaluation and report (default: False)
             dataset: "extractbench" (default) or "pro"; Pro uses ./data-pro and ./output-pro
             test: Download and run on the small test dataset (6 documents: 3 short, 2 medium, 1 long)
@@ -133,6 +135,7 @@ class PipelineCLI:
             if file is not None:
                 return self._run_single_file(
                     omniextractbench=omniextractbench,
+                    auxiliary_metrics=auxiliary_metrics,
                     pipeline=pipeline,
                     file_path=Path(file),
                     shuffle_seed=shuffle_seed,
@@ -216,6 +219,7 @@ class PipelineCLI:
                 # Single-group mode: unchanged behavior
                 return self._run_evaluation_and_report(
                     omniextractbench=omniextractbench,
+                    auxiliary_metrics=auxiliary_metrics,
                     pipeline_output_dir=pipeline_output_dir,
                     input_path=input_path,
                     verbose=verbose,
@@ -227,6 +231,7 @@ class PipelineCLI:
                 # Multi-group mode: per-category evaluation + aggregation dashboard
                 return self._run_multi_group_evaluation(
                     omniextractbench=omniextractbench,
+                    auxiliary_metrics=auxiliary_metrics,
                     pipeline_output_dir=pipeline_output_dir,
                     input_path=input_path,
                     pipeline_name=pipeline,
@@ -255,6 +260,7 @@ class PipelineCLI:
         open_report: bool = True,
         report_dir: Path | None = None,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ) -> int:
         """Run evaluation and generate report for a single group or all results.
 
@@ -278,6 +284,7 @@ class PipelineCLI:
         evaluation_cli = EvaluationCLI()
         exit_code = evaluation_cli.run(
             omniextractbench=omniextractbench,
+            auxiliary_metrics=auxiliary_metrics,
             pipeline_name=pipeline_output_dir.name,
             output_dir=pipeline_output_dir,
             test_cases_dir=input_path,
@@ -336,6 +343,7 @@ class PipelineCLI:
         force: bool,
         open_report: bool = True,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ) -> int:
         """Run per-category evaluation and generate aggregation dashboard.
 
@@ -349,6 +357,7 @@ class PipelineCLI:
             print("No category groups found, running single evaluation")
             return self._run_evaluation_and_report(
                 omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
                 pipeline_output_dir=pipeline_output_dir,
                 input_path=input_path,
                 verbose=verbose,
@@ -361,6 +370,7 @@ class PipelineCLI:
             print(f"Single group found: {groups[0]}")
             return self._run_evaluation_and_report(
                 omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
                 pipeline_output_dir=pipeline_output_dir,
                 input_path=input_path,
                 verbose=verbose,
@@ -386,6 +396,7 @@ class PipelineCLI:
             evaluation_cli = EvaluationCLI()
             exit_code = evaluation_cli.run(
                 omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
                 pipeline_name=pipeline_name,
                 output_dir=pipeline_output_dir,
                 test_cases_dir=input_path,
@@ -473,6 +484,7 @@ class PipelineCLI:
         max_concurrent_pages: int | None = None,
         harness_version: str | None = None,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ) -> int:
         """Run pipeline on a single file by creating a temporary directory structure."""
         import shutil
@@ -561,6 +573,7 @@ class PipelineCLI:
             evaluation_cli = EvaluationCLI()
             exit_code = evaluation_cli.run(
                 omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
                 pipeline_name=pipeline,
                 output_dir=pipeline_output_dir,
                 test_cases_dir=temp_path,

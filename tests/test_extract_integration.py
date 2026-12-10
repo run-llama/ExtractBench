@@ -283,6 +283,7 @@ def test_verified_only_excludes_uncited_unverified_field_from_grounded_recall(
         False,
         "extract",
         verified_only=verified_only,
+        auxiliary_metrics=True,
     )
     evaluated = EvaluationResult.model_validate(worker_result)
     by_name = {metric.metric_name: metric for metric in evaluated.metrics}

@@ -329,6 +329,7 @@ def _evaluate_single_worker(
     verified_only: bool = False,
     collect_grounding: bool = False,
     omniextractbench: bool = False,
+    auxiliary_metrics: bool = False,
 ) -> dict[str, Any]:
     """
     Worker function for parallel evaluation using ProcessPoolExecutor.
@@ -388,7 +389,11 @@ def _evaluate_single_worker(
             str,
             ExtractEvaluator | ParseEvaluator | LayoutDetectionEvaluator,
         ] = {
-            "extract": ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
+            "extract": ExtractEvaluator(
+                collect_grounding=collect_grounding,
+                omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
+            ),
             "parse": ParseEvaluator(
                 enable_teds=enable_teds,
                 enable_rule_based=not skip_rules,
@@ -542,6 +547,7 @@ class EvaluationRunner:
         verified_only: bool = False,
         collect_grounding: bool = False,
         omniextractbench: bool = False,
+        auxiliary_metrics: bool = False,
     ):
         """
         Initialize the evaluation runner.
@@ -555,6 +561,7 @@ class EvaluationRunner:
         :param verified_only: Discard test rules explicitly marked verified=false
         :param collect_grounding: Save unified per-field verdicts for the detailed HTML report.
         :param omniextractbench: Include Datalab field-matching diagnostics.
+        :param auxiliary_metrics: Include auxiliary extraction metrics.
         """
         self.output_dir = Path(output_dir)
         self.test_cases_dir = Path(test_cases_dir) if test_cases_dir else None
@@ -565,6 +572,7 @@ class EvaluationRunner:
         self.verified_only = verified_only
         self.collect_grounding = collect_grounding
         self.omniextractbench = omniextractbench
+        self.auxiliary_metrics = auxiliary_metrics
 
         # Register default evaluators
         self._evaluators: dict[str, Any] = {}
@@ -585,7 +593,11 @@ class EvaluationRunner:
         )
         self.register_evaluator(
             "extract",
-            ExtractEvaluator(collect_grounding=collect_grounding, omniextractbench=omniextractbench),
+            ExtractEvaluator(
+                collect_grounding=collect_grounding,
+                omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
+            ),
         )
 
     def register_evaluator(self, product_type: str, evaluator: Any) -> None:
@@ -1263,6 +1275,7 @@ class EvaluationRunner:
                             self.verified_only,
                             self.collect_grounding,
                             self.omniextractbench,
+                            self.auxiliary_metrics,
                         )
                     )
 

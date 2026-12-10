@@ -1863,6 +1863,7 @@ def compute_unified_evidence_metrics(
     graded_cells: list[GradedCell] | None = None,
     grounding_diagnostics: list[GroundingDiagnostic] | None = None,
     value_cells: MutableSequence[ValueCell] | None = None,
+    include_grounding_pr: bool = True,
 ) -> list[MetricValue]:
     """Value + grounded precision/recall/F1 with per-array row alignment.
 
@@ -1978,11 +1979,18 @@ def compute_unified_evidence_metrics(
     # document that emits a grounded metric always emits a page metric too.)
     if c.p_expected > 0 and not c.grounded_incomplete:
         pp, pr, pf1 = _prf(c.p_correct, c.p_claims, c.p_expected)
-        metrics += [
-            MetricValue(metric_name="extract_unified_page_precision", value=pp, metadata={**meta, "tp": c.p_correct}),
-            MetricValue(metric_name="extract_unified_page_recall", value=pr, metadata={**meta, "tp": c.p_correct}),
-            MetricValue(metric_name="extract_unified_page_f1", value=pf1, metadata=meta),
-        ]
+        if include_grounding_pr:
+            metrics.extend(
+                [
+                    MetricValue(
+                        metric_name="extract_unified_page_precision", value=pp, metadata={**meta, "tp": c.p_correct}
+                    ),
+                    MetricValue(
+                        metric_name="extract_unified_page_recall", value=pr, metadata={**meta, "tp": c.p_correct}
+                    ),
+                ]
+            )
+        metrics.append(MetricValue(metric_name="extract_unified_page_f1", value=pf1, metadata=meta))
     # Grounding is only defined where the ground truth carries bounding boxes.
     # A document whose GT has NO evidence bbox (``c.g_expected == 0``) cannot be
     # scored for grounding at all, so we emit NO ``*_grounded_*`` metric for it
@@ -2003,11 +2011,16 @@ def compute_unified_evidence_metrics(
     # value metrics above are unaffected -- they are exact).
     if c.g_expected > 0 and not c.grounded_incomplete:
         gp, gr, gf1 = _prf(c.g_correct, c.g_claims, c.g_expected)
-        metrics += [
-            MetricValue(
-                metric_name="extract_unified_grounded_precision", value=gp, metadata={**meta, "tp": c.g_correct}
-            ),
-            MetricValue(metric_name="extract_unified_grounded_recall", value=gr, metadata={**meta, "tp": c.g_correct}),
-            MetricValue(metric_name="extract_unified_grounded_f1", value=gf1, metadata=meta),
-        ]
+        if include_grounding_pr:
+            metrics.extend(
+                [
+                    MetricValue(
+                        metric_name="extract_unified_grounded_precision", value=gp, metadata={**meta, "tp": c.g_correct}
+                    ),
+                    MetricValue(
+                        metric_name="extract_unified_grounded_recall", value=gr, metadata={**meta, "tp": c.g_correct}
+                    ),
+                ]
+            )
+        metrics.append(MetricValue(metric_name="extract_unified_grounded_f1", value=gf1, metadata=meta))
     return metrics

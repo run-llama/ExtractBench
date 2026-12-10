@@ -361,7 +361,7 @@ def test_extract_evaluator_emits_array_record_metrics() -> None:
         latency_in_ms=1,
     )
 
-    result = ExtractEvaluator().evaluate(inference_result, test_case)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(inference_result, test_case)
     metrics = {metric.metric_name: metric.value for metric in result.metrics}
 
     # Both metrics are order-invariant: reversed-but-correct rows score 1.0.
