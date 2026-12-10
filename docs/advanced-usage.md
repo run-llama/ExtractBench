@@ -31,11 +31,9 @@ Resuming archives the previous plan and event log under `_admission_history/`
 before creating the current session's files, including when cached documents
 are skipped. These describe client admission, not backend worker capacity.
 
-## Row identity hints
+## Array row matching
 
-For `.test.json` annotations, `_identity_hints` can declare row identity beside `data_schema`, for example `"_identity_hints": {"holdings": ["cusip"]}`. Array-record metrics use these hints to partition top-level arrays only when the residual assignment exceeds 100 million cells after exact-row matching. Each bucket keeps the same cap; smaller assignments remain keyless. Hints are evaluation-only and are not added to the schema sent to providers.
-
-Dataset JSONL stores `_identity_hints` as a JSON string. Downloaded sidecars and Harbor verifier references decode it into an object.
+An array-parent field rule can declare row keys, for example `"holdings": {"structural": "match_by:cusip,put_call", "evidence": []}`. Array-record metrics partition top-level arrays by these keys when more than 100 million candidate row pairs remain after exact matches. Each dense assignment has a 100 million-pair memory ceiling.
 
 ## Excluding diagnostic fields from evaluation
 
@@ -53,6 +51,5 @@ excluding it from matching and scoring:
 }
 ```
 
-`[]` applies to every record. Excluded fields cannot be used by `match_by` or
-identity hints. `source_policy: open_ended` alone does not exclude a field.
+`[]` applies to every record. Excluded fields cannot be used as `match_by` keys. `source_policy: open_ended` alone does not exclude a field.
 Rescore saved outputs after changing exclusions.

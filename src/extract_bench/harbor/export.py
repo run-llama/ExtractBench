@@ -222,8 +222,6 @@ The oracle copies the reference output; it checks packaging and grading, not ext
         solution = task / "solution"
         for directory in (env, tests, solution):
             directory.mkdir(parents=True, exist_ok=True)
-        # Reuse HF reconstruction so field rules and row-identity metadata
-        # reach the same loader as an ordinary `extract-bench download`.
         reference = _write_sidecar(row, tests, snapshot, force=True)
         source_pdf = reference.with_name(reference.name.removesuffix(".test.json") + ".pdf")
         shutil.move(str(source_pdf), env / "document.pdf")

@@ -134,7 +134,7 @@ def test_evaluator_emits_confidence_scoped_metrics_from_field_citations() -> Non
         ],
     )
 
-    result = ExtractEvaluator().evaluate(ir, tc)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
 
     assert "confidence_scoped_auc" in metrics
@@ -155,7 +155,7 @@ def test_evaluator_derives_confidence_rows_from_expected_output_without_rules() 
         ],
     )
 
-    result = ExtractEvaluator().evaluate(ir, tc)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
 
     assert "confidence_scoped_auc" in metrics
@@ -211,7 +211,7 @@ def test_confidence_scoped_metrics_follow_value_f1_for_reordered_array_rows() ->
         ],
     )
 
-    result = ExtractEvaluator().evaluate(ir, tc)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
 
     assert metrics["confidence_scoped_auc"].metadata["total_fields"] == 4
@@ -230,7 +230,7 @@ def test_confidence_scoped_metrics_follow_value_f1_for_reordered_array_rows() ->
 def test_top_level_field_accuracy_diagnostics_remain() -> None:
     tc = _make_test_case(expected_output={"po_number": "PO-1"})
     ir = _make_inference_result({"po_number": "PO-1"})
-    result = ExtractEvaluator().evaluate(ir, tc)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(ir, tc)
     metrics = _metrics_by_name(result.metrics)
     diagnostics = _diagnostic_metrics_by_name(result)
     assert "field_accuracy_po_number" not in metrics
@@ -366,14 +366,16 @@ def test_accuracy_uses_match_by_identity_keys_for_row_pairing() -> None:
             }
         ],
     )
-    reversed_result = ExtractEvaluator().evaluate(
+    reversed_result = ExtractEvaluator(auxiliary_metrics=True).evaluate(
         _make_inference_result({"line_items": list(reversed(rows))}), test_case
     )
     accuracy = _metrics_by_name(reversed_result.metrics)["accuracy"]
     assert accuracy.value == 1.0
     assert accuracy.metadata["identity_paired_paths"] == ["line_items"]
 
-    dropped_result = ExtractEvaluator().evaluate(_make_inference_result({"line_items": rows[1:]}), test_case)
+    dropped_result = ExtractEvaluator(auxiliary_metrics=True).evaluate(
+        _make_inference_result({"line_items": rows[1:]}), test_case
+    )
     assert abs(_metrics_by_name(dropped_result.metrics)["accuracy"].value - 2 / 3) < 1e-9
 
 
@@ -383,12 +385,16 @@ def test_accuracy_without_match_by_falls_back_to_assignment_pairing() -> None:
         {"description": "BRAVO", "amount": 200},
     ]
     test_case = _make_test_case(expected_output={"line_items": rows})
-    result = ExtractEvaluator().evaluate(_make_inference_result({"line_items": list(reversed(rows))}), test_case)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(
+        _make_inference_result({"line_items": list(reversed(rows))}), test_case
+    )
     assert _metrics_by_name(result.metrics)["accuracy"].value == 1.0
 
     wrong_rows = [
         {"description": "CHARLIE", "amount": 700},
         {"description": "DELTA", "amount": 800},
     ]
-    result = ExtractEvaluator().evaluate(_make_inference_result({"line_items": wrong_rows}), test_case)
+    result = ExtractEvaluator(auxiliary_metrics=True).evaluate(
+        _make_inference_result({"line_items": wrong_rows}), test_case
+    )
     assert _metrics_by_name(result.metrics)["accuracy"].value < 1.0

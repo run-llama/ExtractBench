@@ -46,7 +46,7 @@ class HarnessProductType(Enum):
 class HarnessExtractTestCase(ExtractTestCase):
     """A harness test case carrying fields this package knows nothing about."""
 
-    identity_hints: dict[str, Any] | None = None
+    source_label: str | None = None
 
 
 class HarnessInferenceResult(InferenceResult):
@@ -144,6 +144,20 @@ def test_report_uses_the_assigned_row_and_only_the_accepted_answers_location() -
     detailed = _evaluate_single_worker(*args, collect_grounding=True)
     assert "grounding_diagnostics" not in plain
     assert plain["metrics"] == detailed["metrics"]
+    auxiliary = _evaluate_single_worker(*args, auxiliary_metrics=True)
+    default_metrics = {metric["metric_name"]: metric for metric in plain["metrics"]}
+    all_metrics = {metric["metric_name"]: metric for metric in auxiliary["metrics"]}
+    assert all_metrics | default_metrics == all_metrics
+    assert not plain["diagnostic_metrics"]
+    assert {metric["metric_name"] for metric in auxiliary["diagnostic_metrics"]} >= {"field_accuracy_items"}
+    for name in (
+        "accuracy",
+        "array_record_f1",
+        "confidence_scoped_auc",
+        "extract_unified_page_precision",
+        "extract_unified_grounded_recall",
+    ):
+        assert name in all_metrics and name not in default_metrics
     summary = EvaluationSummary.model_validate(
         {
             "total_examples": 1,
@@ -267,11 +281,40 @@ def test_rules_only_document_is_not_counted_as_a_missing_prediction(
 
 
 def test_compute_metrics_accepts_a_harness_test_case_subclass() -> None:
-    test_case = _test_case(HarnessExtractTestCase, identity_hints={"owners": ["name"]})
+    test_case = _test_case(HarnessExtractTestCase, source_label="fixture")
 
     bundle = ExtractEvaluator().compute_metrics(_inference_result({"po_number": "PO-1"}), test_case)
 
-    assert any(m.metric_name == "accuracy" for m in bundle.metrics)
+    assert any(m.metric_name == "extract_unified_value_f1" for m in bundle.metrics)
+
+
+def test_structural_keys_partition_array_records_over_dense_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from extract_bench.evaluation.metrics.extract import array_record_match_metric
+
+    case = _test_case()
+    case.data_schema = {
+        "type": "object",
+        "properties": {
+            "rows": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string"}, "amount": {"type": "integer"}},
+                },
+            }
+        },
+    }
+    case.expected_output = {"rows": [{"id": "A", "amount": 1}, {"id": "B", "amount": 2}]}
+    case.test_rules = [ExtractFieldTestRule(field_path="rows", structural="match_by:id", evidence=[])]
+    prediction = _inference_result({"rows": [{"id": "B", "amount": 3}, {"id": "A", "amount": 4}]})
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 3)
+
+    metrics = {
+        m.metric_name: m.value
+        for m in ExtractEvaluator(auxiliary_metrics=True).compute_metrics(prediction, case).metrics
+    }
+    assert metrics["array_record_f1"] == 0.5
+    assert metrics["extract_unified_value_f1"] == 0.5
 
 
 def test_can_evaluate_accepts_a_harness_product_enum() -> None:
@@ -283,7 +326,8 @@ def test_can_evaluate_accepts_a_harness_product_enum() -> None:
 
     assert ExtractEvaluator().can_evaluate(inference_result, _test_case()) is True
     assert any(
-        m.metric_name == "accuracy" for m in ExtractEvaluator().compute_metrics(inference_result, _test_case()).metrics
+        m.metric_name == "extract_unified_value_f1"
+        for m in ExtractEvaluator().compute_metrics(inference_result, _test_case()).metrics
     )
 
 
@@ -322,7 +366,7 @@ def test_structural_guard_accepts_a_foreign_test_case() -> None:
     assert is_extract_test_case(test_case)
 
     bundle = ExtractEvaluator().compute_metrics(_inference_result({"po_number": "PO-1"}), test_case)  # type: ignore[arg-type]
-    assert {m.metric_name for m in bundle.metrics} >= {"accuracy"}
+    assert {m.metric_name for m in bundle.metrics} >= {"extract_unified_value_f1"}
 
 
 def test_structural_guard_rejects_a_non_extract_case() -> None:
@@ -370,7 +414,10 @@ def test_confidence_and_viewer_use_value_f1_after_layout_normalization(tmp_path:
     inference.output.field_citations = [FieldCitation(field_path=claim_path, page=1, confidence=0.9)]
     result_json.write_text(inference.model_dump_json(), encoding="utf-8")
 
-    metrics = {metric.metric_name: metric for metric in ExtractEvaluator().compute_metrics(inference, case).metrics}
+    metrics = {
+        metric.metric_name: metric
+        for metric in ExtractEvaluator(auxiliary_metrics=True).compute_metrics(inference, case).metrics
+    }
     assert metrics["extract_unified_value_f1"].value == 1.0
     carrier = metrics["confidence_scoped_auc"]
     assert carrier.metadata["correct_fields"] == 1
@@ -488,7 +535,7 @@ def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_
     case.expected_output = {"rows": [{"amount": 42, "confidence": 1}]}
     case.test_rules = [ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[])]
     inference = _inference_result({"rows": [{"amount": 42, "confidence": 0.25}]})
-    bundle = ExtractEvaluator().compute_metrics(inference, case)
+    bundle = ExtractEvaluator(auxiliary_metrics=True).compute_metrics(inference, case)
     metrics = {m.metric_name: m.value for m in bundle.metrics}
     assert metrics["accuracy"] == metrics["array_record_f1"] == metrics["extract_unified_value_f1"] == 1
     assert case.expected_output["rows"][0]["confidence"] == 1
@@ -496,18 +543,9 @@ def test_evaluator_excludes_diagnostics_from_all_value_metrics_without_changing_
     assert "confidence" in case.data_schema["properties"]["rows"]["items"]["properties"]
 
 
-@pytest.mark.parametrize(
-    ("identity_keys", "hints"),
-    [
-        ("confidence", None),
-        ("record_id,confidence", None),
-        ("record_id", {"rows": "confidence"}),
-        ("record_id", {"rows": ["record_id", "confidence"]}),
-        ("record_id", {"rows": {"fields": ["confidence"]}}),
-    ],
-)
-def test_excluded_matching_keys_are_rejected(identity_keys: str, hints: dict[str, Any] | None) -> None:
-    case = _test_case(HarnessExtractTestCase, identity_hints=hints)
+@pytest.mark.parametrize("identity_keys", ["confidence", "record_id,confidence"])
+def test_excluded_matching_keys_are_rejected(identity_keys: str) -> None:
+    case = _test_case()
     case.data_schema = {
         "type": "object",
         "properties": {
@@ -534,7 +572,7 @@ def test_excluded_matching_keys_are_rejected(identity_keys: str, hints: dict[str
 
 
 def test_nonexcluded_match_by_keys_are_preserved() -> None:
-    case = _test_case(HarnessExtractTestCase, identity_hints={"rows": ["record_id"]})
+    case = _test_case()
     case.data_schema = {
         "type": "object",
         "properties": {
@@ -555,11 +593,10 @@ def test_nonexcluded_match_by_keys_are_preserved() -> None:
         ExtractFieldTestRule(field_path="rows", structural="match_by:record_id", evidence=[]),
         ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
     ]
-    bundle = ExtractEvaluator().compute_metrics(
+    bundle = ExtractEvaluator(auxiliary_metrics=True).compute_metrics(
         _inference_result({"rows": [{"record_id": "b", "confidence": 1}, {"record_id": "a", "confidence": 0}]}), case
     )
     assert bundle.inputs.identity_keys_by_path == {("rows",): ["record_id"]}
-    assert case.identity_hints == {"rows": ["record_id"]}
     assert next(m.value for m in bundle.metrics if m.metric_name == "accuracy") == 1
 
 
@@ -585,7 +622,9 @@ def test_excluded_diagnostics_preserve_literal_value_in_metrics_calibration_and_
     inference = _inference_result({"value": predicted} if wrapped else predicted)
     assert isinstance(inference.output, ExtractOutput)
     inference.output.field_citations = [FieldCitation(field_path=citation_path, page=1, confidence=0.9)]
-    metrics = {m.metric_name: m for m in ExtractEvaluator().compute_metrics(inference, case).metrics}
+    metrics = {
+        m.metric_name: m for m in ExtractEvaluator(auxiliary_metrics=True).compute_metrics(inference, case).metrics
+    }
     assert metrics["extract_unified_value_f1"].value == expected_score
     if expected_score == 1:
         assert metrics["accuracy"].value == 1

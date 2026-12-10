@@ -376,7 +376,6 @@ def load_test_case(
             expected_output=expected_output,
             test_rules=test_rules,
             **({"_schema_version": test_config["_schema_version"]} if "_schema_version" in test_config else {}),
-            _identity_hints=test_config.get("_identity_hints"),
         )
 
         # Only explicitly supplied legacy values can be checked for drift. Structural

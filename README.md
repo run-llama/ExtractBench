@@ -246,7 +246,14 @@ uv run extract-bench run <pipeline_name> --max_concurrent 10
 uv run extract-bench run <pipeline_name> --test
 ```
 
-For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and row identity hints in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
+For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and structural row keys in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
+
+Use `--auxiliary-metrics` to compute JSON subset accuracy, array-record metrics, field accuracy, page and box grounding precision and recall, and additional confidence diagnostics. These metrics are off by default. The default evaluation computes the metrics used for public leaderboard scoring, including Value precision, recall, and F1, Page and Grounded F1, and the inputs for confidence coverage and AUGRC.
+
+```bash
+uv run extract-bench run <pipeline_name> --auxiliary-metrics
+uv run extract-bench evaluation run output/<pipeline_name> --test_cases_dir data --auxiliary-metrics
+```
 
 To include [Datalab’s OmniExtractBench scorer](https://github.com/datalab-to/omni_extract_bench/blob/main/docs/METRIC_SPEC.md) in a new run, add the `omniextractbench` extra alongside your provider and pass `--omniextractbench`.
 

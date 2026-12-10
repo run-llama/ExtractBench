@@ -214,10 +214,7 @@ def project_evaluation_citations(
     return projected
 
 
-def validate_matching_exclusions(
-    rules: Sequence[ExtractFieldTestRule],
-    identity_hints: Mapping[str, Any] | None = None,
-) -> None:
+def validate_matching_exclusions(rules: Sequence[ExtractFieldTestRule]) -> None:
     """Reject matching declarations that reference excluded fields.
 
     Array indexes and [] steps are normalized for comparisons with hint paths.
@@ -247,8 +244,3 @@ def validate_matching_exclusions(
         array_path = _INDEX.sub("", rule.field_path).replace("[]", "")
         for key in parse_match_by_keys(rule.structural.split(":", 1)[1]):
             check_key(f"{array_path}.{key}", f"match_by at {rule.field_path!r}")
-    for array_path, spec in ({} if identity_hints is None else identity_hints).items():
-        fields = spec["fields"] if isinstance(spec, Mapping) else spec
-        fields = [fields] if isinstance(fields, str) else fields
-        for key in fields:
-            check_key(f"{array_path}.{key}", f"_identity_hints at {array_path!r}")
