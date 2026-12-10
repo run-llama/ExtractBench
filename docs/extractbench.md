@@ -6,7 +6,7 @@ Details specific to the original ExtractBench benchmark. Installation, download,
 - **Paper:** [arXiv 2607.29677](https://arxiv.org/abs/2607.29677)
 - **Launch post:** [Introducing ExtractBench](https://www.llamaindex.ai/blog/introducing-extractbench)
 - **Leaderboard:** [README](../README.md#extractbench-leaderboard), full table in [leaderboard.csv](../leaderboard.csv)
-- **Leaderboard annotations:** [ExtractBench v1.2](https://huggingface.co/datasets/llamaindex/ExtractBench/tree/950b6131fad4e1dd3f5c931fb855d1c27cf0edf7), scored with [scorer revision 09a83a2](https://github.com/run-llama/ExtractBench/commit/09a83a2f010123c9f4b34d89520a625f2c1b8308).
+- **Leaderboard annotations:** [ExtractBench v1.2](https://huggingface.co/datasets/llamaindex/ExtractBench/tree/d56cdd69b8baa247d18b6db592309cdb7e3dadfd), scored with [scorer revision 09a83a2](https://github.com/run-llama/ExtractBench/commit/09a83a2f010123c9f4b34d89520a625f2c1b8308).
 
 ## Overview
 
