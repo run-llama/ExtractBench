@@ -503,7 +503,6 @@ def assign_flat_rows[K: CellKey](
     """
     na, ne = len(actual), len(expected)
     columns = []
-    postings = []
     pairwise = []
     # Missing values earn no cell credit. Keep the original rows for the
     # literal-row tie-break and give predicted omissions a separate column ID.
@@ -525,7 +524,27 @@ def assign_flat_rows[K: CellKey](
         if np.all(left == left[0]) and np.all(right == left[0]):
             continue
         columns.append((left, right))
-        if indexed:
+
+    dense_fits = na * ne <= _MAX_RESIDUAL_ASSIGNMENT_CELLS
+    if not dense_fits and na == ne and len(columns) > 0 and len(pairwise) == 0 and alternate_hits is None:
+        # Sorting the exact cell IDs lines up complete row keys. A bijection of
+        # distinct keys earns every cell; any other pairing loses a value hit.
+        # This proves the optimum before building edges for common values.
+        left_keys, right_keys = zip(*columns, strict=True)
+        act_order, exp_order = np.lexsort(left_keys), np.lexsort(right_keys)
+        distinct = np.zeros(na - 1, dtype=bool)
+        for left, right in columns:
+            ordered = left[act_order]
+            if not np.array_equal(ordered, right[exp_order]):
+                break
+            distinct |= ordered[1:] != ordered[:-1]
+        else:
+            if distinct.all():
+                return act_order, exp_order
+
+    postings = []
+    if indexed:
+        for left, right in columns:
             by_value: dict[int, list[int]] = defaultdict(list)
             for j, val in enumerate(right.tolist()):
                 by_value[val].append(j)
@@ -548,7 +567,6 @@ def assign_flat_rows[K: CellKey](
     indices = array("i")
     costs = array("d")
     indptr = array("i", [0])
-    dense_fits = na * ne <= _MAX_RESIDUAL_ASSIGNMENT_CELLS
     edge_limit = _DENSE_SOLVER_CROSSOVER_EDGES if dense_fits else _MAX_SPARSE_EDGES
     dense_solver_costs = None
     # Reuse the credit vector. The indexed builder touches and clears only
