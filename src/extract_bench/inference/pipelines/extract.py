@@ -560,6 +560,9 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={
                 "api_version": "2026-02-09",
                 "baseProcessor": "extraction_operator",
+                "baseVersion": "0.2.0",
+                "usd_per_credit": 0.01,
+                "parseConfig": {"engine": "parse_performance", "engineVersion": "2.5.0"},
                 "advancedOptions": {"citationsEnabled": True, "citationMode": "word"},
             },
         )
