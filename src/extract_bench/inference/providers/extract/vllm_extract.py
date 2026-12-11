@@ -193,34 +193,23 @@ def prune_excess_depth(value: Any, max_depth: int = 100) -> tuple[Any, int]:
 def parse_model_json(
     content: str,
     finish_reason: str | None,
-    allow_partial: bool,
     evidence: dict[str, Any],
 ) -> dict[str, Any]:
-    """Retain the raw completion and record eligibility for strict scoring."""
-    reason = "output token limit" if finish_reason == "length" else None
-    if reason is not None and not allow_partial:
-        raise ProviderPermanentError(reason, debug_payload=evidence)
+    """Recover values from one completion without issuing another request."""
+    repaired = False
     try:
         data = json.loads(content)
     except json.JSONDecodeError as exc:
-        reason = reason or "invalid JSON"
-        if not allow_partial:
-            raise ProviderPermanentError(reason, debug_payload=evidence) from exc
+        repaired = True
         data = salvage_truncated_json(content)
         if data is None:
             raise ProviderPermanentError("No recoverable JSON", debug_payload=evidence) from exc
     data, deep_pruned = prune_excess_depth(data)
-    if deep_pruned > 0:
-        reason = reason or "excessive JSON nesting"
-        if not allow_partial:
-            raise ProviderPermanentError(reason, debug_payload=evidence)
-
     return {
         **evidence,
         "data": data,
-        "partial_credit": allow_partial,
-        "strict_failure": reason,
-        "truncated": reason is not None,
+        "json_repaired": repaired,
+        "truncated": repaired or deep_pruned > 0 or finish_reason == "length",
     }
 
 
@@ -272,7 +261,7 @@ class VLLMExtractProvider(Provider):
         # vLLM tolerates any bearer when --api-key is unset; use a dummy fallback.
         self._api_key: str = os.environ.get(api_key_env, "") or "dummy"
 
-        self._partial_credit = self.base_config.get("partial_credit", False)
+        self._subset_retries = self.base_config.get("subset_retries", False)
         self._dpi: int = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
@@ -473,7 +462,7 @@ class VLLMExtractProvider(Provider):
         content = _THINK_RE.sub("", original, count=1)
         usage = self._extract_usage(response)
         evidence = {"content": original, "finish_reason": finish_reason, "usage": usage}
-        parsed = parse_model_json(content, finish_reason, self._partial_credit, evidence)
+        parsed = parse_model_json(content, finish_reason, evidence)
         return {
             **parsed,
             "model": self._model,
@@ -574,7 +563,7 @@ class VLLMExtractProvider(Provider):
         return out
 
     def _call_api_fitting_context(self, schema: dict[str, Any], page_images: list[str]) -> dict[str, Any]:
-        if not self._partial_credit:
+        if not self._subset_retries:
             return self._fit_output(schema, page_images, False)
         pages, cur_schema = page_images, schema
         dropped = scale_rounds = prune_rounds = 0
@@ -587,7 +576,7 @@ class VLLMExtractProvider(Provider):
                     result = self._fit_output(cur_schema, pages, compact)
                 if first_error is not None:
                     result.update(
-                        strict_failure=first_error,
+                        full_input_error=first_error,
                         pages_truncated=dropped,
                         pages_sent=len(pages),
                         schema_pruned_rounds=prune_rounds,

@@ -83,17 +83,17 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
-### Strict and partial extraction credit
+### Comparing subset retries
 
-The self-hosted vLLM and NuExtract3 pipelines and the Kimi adapter use the full input by default. An input rejection, length stop, or invalid JSON records a strict failure. Run inference once and evaluate each view separately.
+vLLM, NuExtract3 and Kimi score recoverable values from the original response, including a response that stopped at its token limit. JSON repair runs locally. The default request uses the full document and schema.
+
+To measure the effect of retrying rejected inputs, opt in on a self-hosted vLLM or NuExtract3 pipeline. Both views use the same response whenever the full input produced one. Only the `with_retries` view can gain credit from a request with fewer pages, lower-resolution images or a reduced schema.
 
 ```bash
-extract-bench inference run "$pipeline" --input_dir "$cases" --output_dir comparison --partial_credit
-extract-bench evaluation run --output_dir "comparison/strict/$pipeline" --test_cases_dir "$cases" --pipeline_name "$pipeline"
-extract-bench evaluation run --output_dir "comparison/partial/$pipeline" --test_cases_dir "$cases" --pipeline_name "$pipeline"
+extract-bench inference run "$pipeline" --input_dir "$cases" --output_dir comparison --subset_retries
+extract-bench evaluation run --output_dir "comparison/full_input/$pipeline" --test_cases_dir "$cases" --pipeline_name "$pipeline"
+extract-bench evaluation run --output_dir "comparison/with_retries/$pipeline" --test_cases_dir "$cases" --pipeline_name "$pipeline"
 ```
-
-Both views share completed predictions. A length stop or malformed response can earn partial credit from its recoverable values, even when the prefix already parses. On the self-hosted pipelines, only an input rejection triggers a smaller request. The strict view records failures. Partial-result metadata records input reductions and the provider’s finish reason.
 
 ## Parse Pipelines
 

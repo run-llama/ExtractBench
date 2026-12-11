@@ -104,11 +104,9 @@ def test_unrepresentable_schema_fails_permanently(schema: dict[str, object], mes
     ],
     ids=["truncated-array", "fenced-json", "refusal"],
 )
-@pytest.mark.parametrize("partial_credit", [False, True])
 def test_normalize_scores_the_recoverable_json(
     content: str,
     expected: dict[str, object] | None,
-    partial_credit: bool,
 ) -> None:
     from extract_bench.inference.providers.base import ProviderPermanentError
 
@@ -128,13 +126,13 @@ def test_normalize_scores_the_recoverable_json(
         pipeline=pipeline,
         pipeline_name=pipeline.pipeline_name,
         product_type=ProductType.EXTRACT,
-        raw_output={"content": content, "partial_credit": partial_credit},
+        raw_output={"content": content},
         started_at=now,
         completed_at=now,
         latency_in_ms=0,
     )
 
-    if not partial_credit or expected is None:
+    if expected is None:
         with pytest.raises(ProviderPermanentError):
             provider.normalize(raw)
         return

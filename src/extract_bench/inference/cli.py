@@ -36,25 +36,25 @@ def _read_failures(directory: Path) -> dict[str, dict[str, Any]]:
     return {entry["example_id"]: entry for entry in json.loads(path.read_text(encoding="utf-8"))}
 
 
-def _write_credit_views(
-    partial_dir: Path,
-    strict_dir: Path,
+def _write_retry_views(
+    retry_dir: Path,
+    full_dir: Path,
     ids: Sequence[str],
     failures: Sequence[dict[str, Any]],
-    partial_errors: dict[str, dict[str, Any]],
+    retry_errors: dict[str, dict[str, Any]],
 ) -> None:
     """Publish scorer inputs for this batch, preserving previously run groups on resume."""
-    strict_dir.mkdir(parents=True, exist_ok=True)
-    strict_errors = _read_failures(strict_dir)
+    full_dir.mkdir(parents=True, exist_ok=True)
+    full_errors = _read_failures(full_dir)
     current = {e["example_id"]: e for e in failures}
     for example_id in ids:
-        src = partial_dir / f"{example_id}.result.json"
-        dest = strict_dir / src.relative_to(partial_dir)
+        src = retry_dir / f"{example_id}.result.json"
+        dest = full_dir / src.relative_to(retry_dir)
         error = current.get(example_id)
-        partial_errors.pop(example_id, None)
-        strict_errors.pop(example_id, None)
+        retry_errors.pop(example_id, None)
+        full_errors.pop(example_id, None)
         if error is not None:
-            partial_errors[example_id] = strict_errors[example_id] = error
+            retry_errors[example_id] = full_errors[example_id] = error
             if "prediction retained" not in error.get("error", "") or not src.exists():
                 # A forced retry may have replaced a previous success with a failure.
                 src.unlink(missing_ok=True)
@@ -62,7 +62,7 @@ def _write_credit_views(
                 continue
 
         result = json.loads(src.read_text(encoding="utf-8"))
-        reason = result["raw_output"]["strict_failure"]
+        reason = result["raw_output"].get("full_input_error")
         if reason is None:
             dest.parent.mkdir(parents=True, exist_ok=True)
             tmp = dest.with_suffix(".tmp")
@@ -70,13 +70,13 @@ def _write_credit_views(
             tmp.replace(dest)
         else:
             dest.unlink(missing_ok=True)
-            strict_errors[example_id] = {
+            full_errors[example_id] = {
                 "example_id": example_id,
                 "error": reason,
                 "error_type": "ProviderPermanentError",
             }
 
-    for directory, errors in ((partial_dir, partial_errors), (strict_dir, strict_errors)):
+    for directory, errors in ((retry_dir, retry_errors), (full_dir, full_errors)):
         ledger = directory / "_errors.json"
         tmp = ledger.with_suffix(".tmp")
         tmp.write_text(json.dumps(list(errors.values()), indent=2), encoding="utf-8")
@@ -219,7 +219,7 @@ class InferenceCLI:
         shuffle_seed: int | None = None,
         max_concurrent_pages: int | None = None,
         harness_version: str | None = None,
-        partial_credit: bool = False,
+        subset_retries: bool = False,
     ) -> int:
         """
         Run inference on a directory, auto-detecting structure and requirements.
@@ -235,7 +235,7 @@ class InferenceCLI:
             pipeline_name_override: Pipeline name override (default: uses pipeline name)
             max_concurrent: Maximum concurrent inference requests (default: 20)
             max_concurrent_pages: Source PDF page budget; oversized documents run alone.
-            partial_credit: Save strict and partial evaluation inputs from one run (vLLM, NuExtract3, and Kimi).
+            subset_retries: Compare full-input results with opt-in input backoff (vLLM and NuExtract3).
             save_raw: Save raw inference results (default: True)
             save_normalized: Save normalized inference results (default: True)
             force: Force regeneration even if results already exist (default: False)
@@ -275,7 +275,7 @@ class InferenceCLI:
             force_exit_on_completion=force_exit_on_completion,
             shuffle_seed=shuffle_seed,
             harness_version=harness_version,
-            partial_credit=partial_credit,
+            subset_retries=subset_retries,
         )
 
     def _run_test_cases(
@@ -298,7 +298,7 @@ class InferenceCLI:
         shuffle_seed: int | None = None,
         max_concurrent_pages: int | None = None,
         harness_version: str | None = None,
-        partial_credit: bool = False,
+        subset_retries: bool = False,
     ) -> int:
         """Internal method to run inference on test cases."""
         try:
@@ -309,13 +309,13 @@ class InferenceCLI:
                 print(f"Error: {e}", file=sys.stderr)
                 return 1
 
-            if partial_credit:
-                if pipeline_spec.provider_name not in {"vllm_extract", "nuextract3_extract", "kimi_extract"}:
-                    raise ValueError("Partial-credit comparison supports vLLM, NuExtract3, and Kimi extraction.")
+            if subset_retries:
+                if pipeline_spec.provider_name not in {"vllm_extract", "nuextract3_extract"}:
+                    raise ValueError("Subset retries are available for vLLM and NuExtract3 extraction.")
                 if not save_normalized:
-                    raise ValueError("Partial-credit comparison requires normalized predictions for evaluation.")
+                    raise ValueError("Comparing subset retries requires normalized predictions for evaluation.")
                 pipeline_spec = pipeline_spec.model_copy(
-                    update={"config": {**pipeline_spec.config, "partial_credit": True}}
+                    update={"config": {**pipeline_spec.config, "subset_retries": True}}
                 )
 
             if harness_version is not None:
@@ -340,7 +340,9 @@ class InferenceCLI:
                 pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
 
             # Append pipeline_name to output_dir
-            actual_output_dir = (output_dir / "partial" if partial_credit else output_dir) / pipeline_spec.pipeline_name
+            actual_output_dir = (
+                output_dir / "with_retries" if subset_retries else output_dir
+            ) / pipeline_spec.pipeline_name
 
             product_type_enum = pipeline_spec.product_type
             if not isinstance(product_type_enum, ProductType):
@@ -488,7 +490,7 @@ class InferenceCLI:
                 + "\n"
             )
 
-            prior_errors = _read_failures(actual_output_dir) if partial_credit else {}
+            prior_errors = _read_failures(actual_output_dir) if subset_retries else {}
 
             # Run inference on test cases
             # When max_concurrent is 1, use sync method directly to avoid async overhead
@@ -502,16 +504,16 @@ class InferenceCLI:
             # (Python threads can't be interrupted). Without this, the atexit handler
             # waits forever for those zombie threads to finish.
             runner.shutdown()
-            if partial_credit:
-                strict_dir = output_dir / "strict" / pipeline_spec.pipeline_name
-                _write_credit_views(
+            if subset_retries:
+                full_dir = output_dir / "full_input" / pipeline_spec.pipeline_name
+                _write_retry_views(
                     actual_output_dir,
-                    strict_dir,
+                    full_dir,
                     [case.test_id for case in test_cases],
                     summary.errors,
                     prior_errors,
                 )
-                print(f"Strict evaluation inputs: {strict_dir}")
+                print(f"Full-input evaluation inputs: {full_dir}")
 
             # Print summary
             print("\n" + "=" * 60)

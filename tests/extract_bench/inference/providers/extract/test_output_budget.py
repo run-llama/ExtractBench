@@ -158,34 +158,25 @@ def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_
 
 @pytest.mark.parametrize("content", ['{"name":"A"}', '{"name":"A",'])
 @pytest.mark.parametrize("adapter", ["vllm", "kimi"])
-def test_length_stop_scores_recoverable_values_only_in_partial_mode(content: str, adapter: str) -> None:
-    from extract_bench.inference.providers.base import ProviderPermanentError
+def test_length_stop_credits_original_response_without_a_retry(content: str, adapter: str) -> None:
+    if adapter == "vllm":
+        provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test"})
+        generate = provider._call_api_fitting_context
+    else:
+        from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
 
-    for partial in (False, True):
-        if adapter == "vllm":
-            provider = VLLMExtractProvider(
-                "vllm_extract", {"server_url": "http://unused", "model": "test", "partial_credit": partial}
-            )
-            generate = provider._call_api_fitting_context
-        else:
-            from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
-
-            provider = KimiExtractProvider("kimi_extract", {"api_key": "test", "partial_credit": partial})
-            generate = provider._call_api
-        response = completion()
-        response.choices[0].finish_reason = "length"
-        response.choices[0].message.content = content
-        api = Mock(return_value=response)
-        provider._client.chat.completions.create = api
-        if partial:
-            raw = generate({}, ["a"])
-            assert raw["data"] == {"name": "A"}
-            assert raw["strict_failure"] == "output token limit"
-            assert raw["content"] == content
-        else:
-            with pytest.raises(ProviderPermanentError, match="output token limit"):
-                generate({}, ["a"])
-        assert api.call_count == 1
+        provider = KimiExtractProvider("kimi_extract", {"api_key": "test"})
+        generate = provider._call_api
+    response = completion()
+    response.choices[0].finish_reason = "length"
+    response.choices[0].message.content = content
+    api = Mock(return_value=response)
+    provider._client.chat.completions.create = api
+    raw = generate({}, ["a"])
+    assert raw["data"] == {"name": "A"}
+    assert raw["finish_reason"] == "length"
+    assert raw["content"] == content
+    assert api.call_count == 1
 
 
 def test_paired_cli_reuses_complete_predictions_and_separates_partial_credit(
@@ -237,7 +228,7 @@ def test_paired_cli_reuses_complete_predictions_and_separates_partial_credit(
             pipeline,
             input_dir=cases,
             output_dir=out,
-            partial_credit=True,
+            subset_retries=True,
             max_concurrent=1,
             no_rich=True,
             force_exit_on_completion=False,
@@ -245,20 +236,20 @@ def test_paired_cli_reuses_complete_predictions_and_separates_partial_credit(
         == 0
     )
     assert counts == {"complete": 1, "cut": 1, "oversize": 2, "unavailable": 1}
-    strict, partial = (out / view / pipeline for view in ("strict", "partial"))
-    assert {p.name for p in strict.rglob("*.result.json")} == {"complete.result.json"}
-    assert {p.name for p in partial.rglob("*.result.json")} == {
+    full, retries = (out / view / pipeline for view in ("full_input", "with_retries"))
+    assert {p.name for p in full.rglob("*.result.json")} == {"complete.result.json", "cut.result.json"}
+    assert {p.name for p in retries.rglob("*.result.json")} == {
         "complete.result.json",
         "cut.result.json",
         "oversize.result.json",
     }
     assert (
-        next(strict.rglob("complete.result.json")).read_bytes()
-        == next(partial.rglob("complete.result.json")).read_bytes()
+        next(full.rglob("complete.result.json")).read_bytes()
+        == next(retries.rglob("complete.result.json")).read_bytes()
     )
-    assert {Path(e["example_id"]).name for e in json.loads((strict / "_errors.json").read_text())} == {
+    assert {Path(e["example_id"]).name for e in json.loads((full / "_errors.json").read_text())} == {
         "oversize",
-        "cut",
         "unavailable",
     }
-    assert json.loads(next(partial.rglob("cut.result.json")).read_text())["output"]["extracted_data"] == {"name": "A"}
+    assert next(full.rglob("cut.result.json")).read_bytes() == next(retries.rglob("cut.result.json")).read_bytes()
+    assert json.loads(next(retries.rglob("cut.result.json")).read_text())["output"]["extracted_data"] == {"name": "A"}

@@ -537,7 +537,7 @@ class NuExtract3ExtractProvider(Provider):
 
         self._model = self.base_config.get("model", DEFAULT_SERVED_MODEL_NAME)
         self._timeout = int(self.base_config.get("timeout", EXTRACT_HARD_TIMEOUT_S))
-        self._partial_credit = self.base_config.get("partial_credit", False)
+        self._subset_retries = self.base_config.get("subset_retries", False)
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
@@ -669,13 +669,13 @@ class NuExtract3ExtractProvider(Provider):
                 with budget.activate():
                     out = asyncio.run(budget.run_async(self._extract_async(pages, template, instructions)))
                 if first_error is not None:
-                    out["strict_failure"] = first_error
+                    out["full_input_error"] = first_error
                 if dropped > 0:
                     out["pages_truncated"] = dropped
                     out["pages_sent"] = len(pages)
                 return out
             except ProviderPermanentError as e:
-                if not self._partial_credit:
+                if not self._subset_retries:
                     raise
                 msg = str(e)
                 if first_error is None:
@@ -715,7 +715,7 @@ class NuExtract3ExtractProvider(Provider):
         try:
             images_b64 = self._render_images_b64(file_path)
             raw_output = self._extract_with_recovery(images_b64, template, instructions)
-            raw_output["partial_credit"] = self._partial_credit
+            raw_output["subset_retries"] = self._subset_retries
 
             completed_at = datetime.now()
             latency_ms = int((completed_at - started_at).total_seconds() * 1000)
@@ -778,25 +778,9 @@ class NuExtract3ExtractProvider(Provider):
 
         content = raw_result.raw_output.get("content", "")
         raw = raw_result.raw_output
-        allow_partial = raw.get("partial_credit", self._partial_credit)
-        reason = raw.get("strict_failure")
-        if raw.get("finish_reason") == "length":
-            reason = reason or "output token limit"
-        try:
-            extracted_data = json.loads(_THINK_RE.sub("", content).strip())
-            if not isinstance(extracted_data, dict):
-                raise ValueError("Expected a JSON object")
-        except (TypeError, ValueError):
-            reason = reason or "invalid JSON object"
-            if not allow_partial:
-                raise ProviderPermanentError(reason, debug_payload=raw) from None
-            repaired = self._parse_extraction(content)
-            if repaired is None:
-                raise ProviderPermanentError("No recoverable JSON", debug_payload=raw) from None
-            extracted_data = repaired
-        if reason is not None and not allow_partial:
-            raise ProviderPermanentError(reason, debug_payload=raw)
-        raw["strict_failure"] = reason
+        extracted_data = self._parse_extraction(content)
+        if extracted_data is None:
+            raise ProviderPermanentError("No recoverable JSON", debug_payload=raw)
 
         output = ExtractOutput(
             task_type="extract",

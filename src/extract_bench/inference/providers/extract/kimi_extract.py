@@ -211,7 +211,6 @@ class KimiExtractProvider(Provider):
             parsed = parse_model_json(
                 content,
                 finish_reason,
-                self.base_config.get("partial_credit", False),
                 {"content": content, "finish_reason": finish_reason, USAGE: usage},
             )
             return {
