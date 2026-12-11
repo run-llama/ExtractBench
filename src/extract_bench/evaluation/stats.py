@@ -3,7 +3,7 @@
 import json
 import math
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -161,3 +161,20 @@ def build_operational_stats(inference_result: InferenceResult) -> list[RunStat]:
             stats.append(RunStat(name=key, value=float(value), unit=unit))
 
     return stats
+
+
+def build_failure_stats(
+    raw: Mapping[str, Any],
+    *,
+    stats: Sequence[RunStat] = (),
+) -> list[RunStat]:
+    """Use saved operational stats first, then append recorded failure timing.
+
+    Reconciled local billing or a retained response can be newer than the error
+    snapshot. Preserve those stats without replacing them with the older bill.
+    """
+    result = list(stats) if len(stats) > 0 else build_cost_stats(raw)
+    latency_ms = raw.get("latency_ms")
+    if latency_ms is not None and all(stat.name != "latency_ms" for stat in result):
+        result.append(RunStat(name="latency_ms", value=latency_ms, unit="ms"))
+    return result
