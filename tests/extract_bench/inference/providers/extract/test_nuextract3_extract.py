@@ -97,14 +97,20 @@ def test_unrepresentable_schema_fails_permanently(schema: dict[str, object], mes
     [
         (
             '{"total":3,"items":[{"sku":"A"},{"sku":"B"},{"sku":"unfinish',
-            {"total": 3, "items": [{"sku": "A"}, {"sku": "B"}]},
+            {"total": 3, "items": [{"sku": "A"}, {"sku": "B"}, {"sku": "unfinish"}]},
         ),
         ('<think>Inspect the document.</think>\n```json\n{"total":3}\n```', {"total": 3}),
-        ("I cannot extract this document.", {}),
+        ('{"amount":42,"tax":1', {"amount": 42}),
+        ("I cannot extract this document.", None),
     ],
-    ids=["truncated-array", "fenced-json", "refusal"],
+    ids=["truncated-array", "fenced-json", "complete-number", "refusal"],
 )
-def test_normalize_scores_the_recoverable_json(content: str, expected: dict[str, object]) -> None:
+def test_normalize_scores_the_recoverable_json(
+    content: str,
+    expected: dict[str, object] | None,
+) -> None:
+    from extract_bench.inference.providers.base import ProviderPermanentError
+
     provider = NuExtract3ExtractProvider("nuextract3_extract", {"server_url": "http://unused"})
     pipeline = PipelineSpec(
         pipeline_name="nuextract3_extract",
@@ -127,6 +133,10 @@ def test_normalize_scores_the_recoverable_json(content: str, expected: dict[str,
         latency_in_ms=0,
     )
 
+    if expected is None:
+        with pytest.raises(ProviderPermanentError):
+            provider.normalize(raw)
+        return
     result = provider.normalize(raw)
 
     assert result.output.extracted_data == expected

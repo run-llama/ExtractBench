@@ -34,6 +34,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.response_json import salvage_truncated_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.extract_output import ExtractOutput
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -103,76 +104,6 @@ _REGION_COUNTRIES = {
     "RU",
     "PL",
 }
-
-
-def _repair_truncated_json_object(text: str) -> dict[str, Any] | None:
-    """Best-effort recovery of a truncated / trailing-garbage JSON object.
-
-    Large extractions (e.g. a 13F with hundreds of holdings) can exceed the
-    output-token budget and get cut mid-array, and models occasionally append
-    junk after a valid object. We recover the top-level fields plus every
-    complete array element before the cut by truncating at successive value/
-    container boundaries (latest first), closing any still-open brackets, and
-    returning the first prefix that parses to an object. Returns ``None`` if
-    nothing parseable can be salvaged.
-    """
-    start = text.find("{")
-    if start < 0:
-        return None
-    s = text[start:]
-
-    # Collect candidate cut points: the index just after every completed string
-    # or closed container — i.e. positions we can truncate at and then re-close.
-    boundaries: list[int] = []
-    in_str = False
-    esc = False
-    for i, ch in enumerate(s):
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-                boundaries.append(i + 1)
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch in "}]":
-            boundaries.append(i + 1)
-
-    # Try the latest boundaries first; the valid cut is usually within a handful
-    # of the truncation point. Cap attempts so a pathological output stays cheap.
-    for cut in list(reversed(boundaries))[:300]:
-        prefix = s[:cut]
-        stack: list[str] = []
-        p_in_str = False
-        p_esc = False
-        for ch in prefix:
-            if p_in_str:
-                if p_esc:
-                    p_esc = False
-                elif ch == "\\":
-                    p_esc = True
-                elif ch == '"':
-                    p_in_str = False
-                continue
-            if ch == '"':
-                p_in_str = True
-            elif ch == "{":
-                stack.append("}")
-            elif ch == "[":
-                stack.append("]")
-            elif ch in "}]" and stack:
-                stack.pop()
-        candidate = re.sub(r"[,\s]+$", "", prefix) + "".join(reversed(stack))
-        try:
-            parsed = json.loads(candidate)
-        except Exception:
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
 
 
 def _json_schema_to_nuextract_template_and_instructions(schema: Any) -> tuple[Any, str]:
@@ -510,10 +441,8 @@ class NuExtract3ExtractProvider(Provider):
         - timeout (int, default=10800): per-request timeout in seconds (large
           extractions generate a lot of tokens and can run for many minutes).
         - dpi (int, default=150): DPI for PDF-to-image rendering.
-        - max_pages (int | None, default=None): optional page cap; uncapped by
-          default — server rejections are recovered by dropping trailing pages.
-        - max_tokens (int, default=100000): max output tokens — large enough for
-          a long holdings array (server context is 262144).
+        - max_pages (int | None, default=None): optional page cap. The default sends all pages.
+        - max_tokens (int, optional): caller-specified output ceiling. Omit to use the server budget.
         - temperature (float, default=0.2): sampling temperature (non-thinking).
         - enable_thinking (bool, default=False): NuExtract reasoning mode.
         - api_key_env (str, default="VLLM_API_KEY"): env var for the API key.
@@ -542,7 +471,8 @@ class NuExtract3ExtractProvider(Provider):
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        self._max_tokens = int(self.base_config.get("max_tokens", 100000))
+        max_tokens = self.base_config.get("max_tokens")
+        self._max_tokens = int(max_tokens) if max_tokens is not None else None
         self._temperature = float(self.base_config.get("temperature", 0.2))
         self._enable_thinking = bool(self.base_config.get("enable_thinking", False))
 
@@ -601,7 +531,6 @@ class NuExtract3ExtractProvider(Provider):
             "model": self._model,
             "messages": [{"role": "user", "content": content}],
             "temperature": self._temperature,
-            "max_tokens": self._max_tokens,
             "stream": False,
             # NuExtract selects structured-extraction by passing a template
             # (vLLM OpenAI extension — top-level request field).
@@ -611,6 +540,9 @@ class NuExtract3ExtractProvider(Provider):
                 "enable_thinking": self._enable_thinking,
             },
         }
+
+        if self._max_tokens is not None:
+            payload["max_tokens"] = self._max_tokens
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self._api_key:
@@ -625,7 +557,7 @@ class NuExtract3ExtractProvider(Provider):
             ) as resp:
                 if resp.status != 200:
                     error_text = await resp.text()
-                    if resp.status in (408, 429, 502, 503, 504):
+                    if resp.status in (408, 429) or 500 <= resp.status < 600:
                         raise ProviderTransientError(f"HTTP {resp.status}: {error_text[:2000]}")
                     raise ProviderPermanentError(f"HTTP {resp.status}: {error_text[:2000]}")
 
@@ -640,6 +572,7 @@ class NuExtract3ExtractProvider(Provider):
 
         return {
             "content": str(raw_content),
+            "finish_reason": result["choices"][0].get("finish_reason"),
             "template": template,
             "instructions": instructions,
             "_config": {
@@ -653,35 +586,38 @@ class NuExtract3ExtractProvider(Provider):
     _CONTEXT_ERROR_MARKERS = ("maximum context length", "maximum model length", "context window")
 
     def _extract_with_recovery(
-        self, images_b64: list[str], template: dict[str, Any], instructions: str
+        self,
+        images_b64: list[str],
+        template: dict[str, Any],
+        instructions: str,
     ) -> dict[str, Any]:
-        """Drop trailing pages on image-cap / context 400s instead of failing."""
+        """Retry an oversized input with fewer pages, sharing the original deadline."""
         pages = images_b64
-        dropped = 0
+        first_error = None
         budget = execution_budget()
-        while True:
-            budget.remaining()
-            try:
-                with budget.activate():
+        with budget.activate():
+            while True:
+                budget.remaining()
+                try:
                     out = asyncio.run(budget.run_async(self._extract_async(pages, template, instructions)))
-                if dropped:
-                    out["pages_truncated"] = dropped
-                    out["pages_sent"] = len(pages)
-                return out
-            except ProviderPermanentError as e:
-                msg = str(e)
-                cap_match = self._IMAGE_CAP_RE.search(msg)
-                if cap_match and 0 < int(cap_match.group(1)) < len(pages):
-                    keep = int(cap_match.group(1))
-                    dropped += len(pages) - keep
-                    pages = pages[:keep]
-                    continue
-                if any(marker in msg.lower() for marker in self._CONTEXT_ERROR_MARKERS) and len(pages) > 1:
-                    keep = max(1, (len(pages) * 3) // 4)
-                    dropped += len(pages) - keep
-                    pages = pages[:keep]
-                    continue
-                raise
+                    break
+                except ProviderPermanentError as exc:
+                    message = str(exc)
+                    cap = self._IMAGE_CAP_RE.search(message)
+                    if cap is not None and 0 < int(cap.group(1)) < len(pages):
+                        pages = pages[: int(cap.group(1))]
+                    elif len(pages) > 1 and any(marker in message.lower() for marker in self._CONTEXT_ERROR_MARKERS):
+                        pages = pages[: len(pages) * 3 // 4]
+                    else:
+                        raise
+                    if first_error is None:
+                        first_error = message
+
+        if first_error is not None:
+            out.update(
+                full_input_error=first_error, pages_truncated=len(images_b64) - len(pages), pages_sent=len(pages)
+            )
+        return out
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
@@ -732,13 +668,11 @@ class NuExtract3ExtractProvider(Provider):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _parse_extraction(content: str) -> dict[str, Any]:
+    def _parse_extraction(content: str) -> dict[str, Any] | None:
         """Parse the model's JSON extraction, never raising.
 
         Tries a strict parse (raw + de-fenced), then best-effort salvage of a
-        truncated/garbage object. Returns ``{}`` if nothing usable is found, so
-        a single pathological document (truncated huge array, repetition loop)
-        is scored on whatever it produced rather than hard-failing the whole run.
+        truncated/garbage object. Returns ``None`` if nothing usable is found.
         """
         text = _THINK_RE.sub("", content).strip()
         candidates = [text]
@@ -754,12 +688,17 @@ class NuExtract3ExtractProvider(Provider):
             if isinstance(parsed, dict):
                 return parsed
 
-        # Salvage: recover top-level fields + complete array elements before a cut.
         for cand in candidates:
-            repaired = _repair_truncated_json_object(cand)
-            if repaired is not None:
-                return repaired
-        return {}
+            start = cand.find("{")
+            if start < 0:
+                continue
+            try:
+                parsed, _ = json.JSONDecoder().raw_decode(cand[start:])
+            except json.JSONDecodeError:
+                parsed = salvage_truncated_json(cand[start:])
+            if isinstance(parsed, dict):
+                return parsed
+        return None
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         if raw_result.product_type != ProductType.EXTRACT:
@@ -768,7 +707,10 @@ class NuExtract3ExtractProvider(Provider):
             )
 
         content = raw_result.raw_output.get("content", "")
-        extracted_data = self._parse_extraction(content) if content else {}
+        raw = raw_result.raw_output
+        extracted_data = self._parse_extraction(content)
+        if extracted_data is None:
+            raise ProviderPermanentError("No recoverable JSON", debug_payload=raw)
 
         output = ExtractOutput(
             task_type="extract",

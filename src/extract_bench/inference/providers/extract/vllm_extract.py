@@ -14,9 +14,6 @@ prompt so the model sees the field names/descriptions.
 
 from __future__ import annotations
 
-import base64
-import io
-import json
 import os
 import re
 from datetime import datetime
@@ -35,159 +32,24 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
-    IMAGE_EXTENSIONS,
     add_additional_properties_false,
     normalize_extract_result,
     page_count,
 )
+from extract_bench.inference.providers.extract.input_fitting import (
+    fit_input,
+    is_size_error,
+    is_transient,
+    prompt_schema,
+    render_pages,
+)
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
 
-
-def _scan_json_structure(s: str) -> tuple[bool, list[str]]:
-    """Return (inside_string, stack_of_expected_closers) for a JSON prefix."""
-    in_str, stack, _ = _scan_json_structure_detail(s)
-    return in_str, stack
-
-
-def _scan_json_structure_detail(s: str) -> tuple[bool, list[str], int]:
-    """As ``_scan_json_structure``, plus where the trailing open string began.
-
-    The third element is the index of the opening quote of the string still
-    unterminated at the end of ``s`` (-1 when the prefix does not end inside a
-    string). Cutting there discards the half-written value in one step, instead
-    of trimming back one comma at a time through a string that may contain
-    thousands of them.
-    """
-    stack: list[str] = []
-    in_str = False
-    esc = False
-    str_start = -1
-    for i, ch in enumerate(s):
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-                str_start = -1
-            continue
-        if ch == '"':
-            in_str = True
-            str_start = i
-        elif ch == "{":
-            stack.append("}")
-        elif ch == "[":
-            stack.append("]")
-        elif ch in "}]":
-            if stack:
-                stack.pop()
-    return in_str, stack, str_start
-
-
-# Thinking-model guard for servers without a reasoning parser (\Z: cut mid-think).
 _THINK_RE = re.compile(r"^\s*<think>.*?(?:</think>\s*|\Z)", re.DOTALL)
-
-
-def salvage_truncated_json(text: str, max_trims: int = 512) -> Any | None:
-    """Best-effort parse of possibly-truncated JSON.
-
-    A vision model that hits ``max_tokens`` returns syntactically incomplete
-    JSON (``finish_reason == "length"``). Rather than drop the whole document,
-    close the still-open structures — and, if the tail is a half-written
-    element, trim back to the last complete one — so the fields that did finish
-    still score. Returns ``None`` only when nothing parseable can be recovered.
-    """
-    s = text.strip()
-    if not s:
-        return None
-    # Strip a leading ```json fence and trailing ``` if present.
-    if s.startswith("```"):
-        nl = s.find("\n")
-        s = s[nl + 1 :] if nl != -1 else s[3:]
-        s = s.strip()
-        if s.endswith("```"):
-            s = s[:-3].strip()
-    try:
-        return json.loads(s)
-    except json.JSONDecodeError:
-        pass
-    cur = s
-    for _ in range(max_trims):
-        cur = cur.rstrip()
-        if not cur:
-            return None
-        in_str, _ = _scan_json_structure(cur)
-        c = cur + ('"' if in_str else "")
-        c = c.rstrip()
-        if not in_str:
-            # A trailing number may be cut mid-literal; drop it rather than keep a wrong value.
-            c = re.sub(r"[-+.eE\d]*\d[-+.eE\d]*$", "", c).rstrip()
-        # Drop a trailing comma or a dangling ``"key":`` (value never arrived).
-        if c.endswith(","):
-            c = c[:-1].rstrip()
-        if c.endswith(":"):
-            pos = max(c.rfind(","), c.rfind("{"))
-            c = c[: pos + 1] if pos != -1 and c[pos] == "{" else (c[:pos] if pos != -1 else c)
-            c = c.rstrip()
-        # If dropping the dangling key emptied the last element (now a bare
-        # opener) and it was a later array/object element (preceded by a comma),
-        # drop that element rather than emit a phantom {} / [].
-        if c.endswith("{") or c.endswith("["):
-            head = c[:-1].rstrip()
-            if head.endswith(","):
-                c = head[:-1].rstrip()
-        # Recompute the closer stack from the ADJUSTED string so it always matches.
-        _, stack = _scan_json_structure(c)
-        try:
-            return json.loads(c + "".join(reversed(stack)))
-        except json.JSONDecodeError:
-            body = cur.rstrip().rstrip(",")
-            # If the tail is a half-written string, drop it whole. Nibbling back
-            # comma by comma through a long truncated string burns the trim
-            # budget and gives up on output that is otherwise recoverable.
-            in_str_now, _, str_start = _scan_json_structure_detail(body)
-            if in_str_now and str_start > 0:
-                cur = body[:str_start]
-                continue
-            comma = body.rfind(",")
-            opener = max(body.rfind("{"), body.rfind("["))
-            if comma > opener:
-                cur = body[:comma]
-            elif opener != -1:
-                cur = body[: opener + 1]
-            else:
-                return None
-    return None
-
-
-def prune_excess_depth(value: Any, max_depth: int = 100) -> tuple[Any, int]:
-    """Replace containers nested deeper than ``max_depth`` with ``None``.
-
-    A degenerate decode (e.g. a bracket loop) can produce parseable JSON nested
-    hundreds of levels deep; pydantic-core's serializer then fails the whole
-    document with "Circular reference detected (depth exceeded)" at persist
-    time. Real extract schemas are at most a dozen levels deep, so pruning far
-    below the serializer's guard loses nothing genuine. Returns the pruned
-    value and the number of pruned subtrees.
-    """
-    pruned = 0
-
-    def rec(v: Any, d: int) -> Any:
-        nonlocal pruned
-        if isinstance(v, (dict, list)) and d >= max_depth:
-            pruned += 1
-            return None
-        if isinstance(v, dict):
-            return {k: rec(x, d + 1) for k, x in v.items()}
-        if isinstance(v, list):
-            return [rec(x, d + 1) for x in v]
-        return v
-
-    return rec(value, 0), pruned
 
 
 @register_provider("vllm_extract")
@@ -200,7 +62,7 @@ class VLLMExtractProvider(Provider):
         - api_key_env (str, default "VLLM_API_KEY"): env var for the bearer key.
         - dpi (int, default 150): rasterization DPI for PDF pages.
         - max_pages (int | None, default None): cap on pages sent (None = all).
-        - max_tokens (int, default 32768): output-token ceiling.
+        - max_tokens (int, optional): output-token ceiling. Omit to use the server budget.
         - temperature (float, default 0.0): sampling temperature.
         - structured_output (bool, default True): use response_format json_schema
           guided decoding; when False fall back to json_object mode.
@@ -241,7 +103,8 @@ class VLLMExtractProvider(Provider):
         self._dpi: int = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        self._max_tokens: int = int(self.base_config.get("max_tokens", 32768))
+        max_tokens = self.base_config.get("max_tokens")
+        self._max_tokens: int | None = int(max_tokens) if max_tokens is not None else None
         self._temperature: float = float(self.base_config.get("temperature", 0.0))
         self._structured_output: bool = bool(self.base_config.get("structured_output", True))
         self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
@@ -274,46 +137,13 @@ class VLLMExtractProvider(Provider):
             return add_additional_properties_false(schema)
         return schema
 
-    def _render_page_images(self, source_path: Path) -> list[str]:
-        """Return a list of base64-encoded PNGs, one per (capped) page."""
-        ext = source_path.suffix.lower()
-        if ext in IMAGE_EXTENSIONS:
-            return [base64.b64encode(source_path.read_bytes()).decode("utf-8")]
-        if ext != ".pdf":
-            raise ProviderPermanentError(
-                f"vllm_extract supports PDFs and {set(IMAGE_EXTENSIONS)}, got {source_path.suffix}"
-            )
-        try:
-            from pdf2image import convert_from_path
-        except ImportError as e:
-            raise ProviderPermanentError("pdf2image is required for vllm_extract.") from e
-
-        try:
-            images = convert_from_path(str(source_path), dpi=self._dpi)
-        except Exception as e:
-            raise ProviderPermanentError(f"Error converting PDF to images: {e}") from e
-        if not images:
-            raise ProviderPermanentError(f"No pages found in PDF: {source_path}")
-        if self._max_pages is not None:
-            images = images[: self._max_pages]
-
-        out: list[str] = []
-        for img in images:
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
-        return out
-
     def _build_user_content(
         self, page_images: list[str], schema: dict[str, Any], compact_schema: bool = False
     ) -> list[dict[str, Any]]:
         content: list[dict[str, Any]] = [
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}} for b64 in page_images
         ]
-        # Compact separators only in the context-recovery path: identical schema,
-        # ~30% fewer tokens. The default stays pretty-printed so the prompt
-        # matches the other one-shot pipelines byte for byte.
-        schema_text = json.dumps(schema, separators=(",", ":")) if compact_schema else json.dumps(schema, indent=2)
+        schema_text = prompt_schema(schema, compact_schema)
         text = (
             "Extract every field from the attached document page image(s) according to the JSON schema below.\n\n"
             "JSON schema:\n"
@@ -323,74 +153,6 @@ class VLLMExtractProvider(Provider):
         )
         content.append({"type": "text", "text": text})
         return content
-
-    @staticmethod
-    def _collect_refs(node: Any, out: set[str]) -> None:
-        """Collect every ``#/$defs/<name>`` (or ``definitions``) target in a subtree."""
-        if isinstance(node, dict):
-            ref = node.get("$ref")
-            if isinstance(ref, str) and ref.startswith("#/"):
-                out.add(ref.rsplit("/", 1)[-1])
-            for v in node.values():
-                VLLMExtractProvider._collect_refs(v, out)
-        elif isinstance(node, list):
-            for v in node:
-                VLLMExtractProvider._collect_refs(v, out)
-
-    @classmethod
-    def _gc_defs(cls, schema: dict[str, Any]) -> dict[str, Any]:
-        """Drop ``$defs``/``definitions`` entries nothing reachable references.
-
-        Extract schemas keep one shared definitions block, so pruning properties
-        alone barely shrinks the payload — the definitions they pointed at stay
-        behind. Resolve which are still reachable (transitively) and drop the rest.
-        """
-        out = dict(schema)
-        for key in ("$defs", "definitions"):
-            defs = out.get(key)
-            if not isinstance(defs, dict) or not defs:
-                continue
-            body = {k: v for k, v in out.items() if k not in ("$defs", "definitions")}
-            reachable: set[str] = set()
-            cls._collect_refs(body, reachable)
-            frontier = list(reachable)
-            while frontier:
-                name = frontier.pop()
-                target = defs.get(name)
-                if target is None:
-                    continue
-                found: set[str] = set()
-                cls._collect_refs(target, found)
-                for f in found - reachable:
-                    reachable.add(f)
-                    frontier.append(f)
-            out[key] = {k: v for k, v in defs.items() if k in reachable}
-        return out
-
-    @staticmethod
-    def _prune_schema(schema: dict[str, Any]) -> dict[str, Any] | None:
-        """Drop the trailing half of the schema's top-level properties.
-
-        Some ground-truth schemas (full-coverage tax forms) serialize to more
-        tokens than the whole context window, so the request can never fit no
-        matter how the images are handled. Asking for fewer fields is the same
-        bargain we already make with pages and output tokens: a partial
-        extraction scores what it found instead of failing the document.
-        Returns None when there is nothing left to prune.
-        """
-        props = schema.get("properties")
-        if not isinstance(props, dict) or len(props) <= 1:
-            return None
-        keys = list(props)
-        keep = keys[: max(1, len(keys) // 2)]
-        pruned = dict(schema)
-        pruned["properties"] = {k: props[k] for k in keep}
-        required = schema.get("required")
-        if isinstance(required, list):
-            pruned["required"] = [r for r in required if r in keep]
-        # Dropping properties orphans the definitions they referenced; without
-        # this the payload barely shrinks.
-        return VLLMExtractProvider._gc_defs(pruned)
 
     def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
         if not self._structured_output:
@@ -408,9 +170,9 @@ class VLLMExtractProvider(Provider):
         self,
         schema: dict[str, Any],
         page_images: list[str],
-        max_tokens: int | None = None,
-        compact_schema: bool = False,
-    ) -> dict[str, Any]:
+        max_tokens: int | None,
+        compact_schema: bool,
+    ) -> Any:
         # Build the request as a dict[str, Any] and splat it in: the OpenAI SDK's
         # typed create() overloads reject our list/dict message+response_format
         # shapes under strict mypy, and passing **kwargs sidesteps that (same
@@ -418,56 +180,35 @@ class VLLMExtractProvider(Provider):
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": self._temperature,
-            "max_tokens": max_tokens if max_tokens is not None else self._max_tokens,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {"role": "user", "content": self._build_user_content(page_images, schema, compact_schema)},
             ],
             "response_format": self._response_format(schema),
         }
-        response = self._client.chat.completions.create(
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
+        return self._client.chat.completions.create(
             **kwargs,
             timeout=min(self._timeout_s, execution_budget().remaining()),
         )
 
+    def _parse_response(self, response: Any, max_tokens: int | None) -> dict[str, Any]:
         choice = response.choices[0]
         finish_reason = getattr(choice, "finish_reason", None)
-        content = getattr(choice.message, "content", "") or ""
-        content = _THINK_RE.sub("", content, count=1)
-
-        truncated = False
-        try:
-            data = json.loads(content)
-        except json.JSONDecodeError as e:
-            # A model that hits max_tokens (finish_reason == "length") returns
-            # syntactically incomplete JSON. Salvage the completed fields — a
-            # truncated extraction earns partial credit, which beats failing the
-            # whole document. (Some models also emit stray prose around the JSON;
-            # the salvage tolerates a trailing fence/half-element.)
-            data = salvage_truncated_json(content)
-            if data is None:
-                raise ProviderPermanentError(
-                    f"vLLM model returned unparseable output (finish_reason={finish_reason}, chars={len(content)}): {e}"
-                ) from e
-            truncated = True
-        if finish_reason == "length":
-            truncated = True
-        data, deep_pruned = prune_excess_depth(data)
-        if deep_pruned:
-            truncated = True
-
+        original = getattr(choice.message, "content", "") or ""
+        content = _THINK_RE.sub("", original, count=1)
+        usage = self._extract_usage(response)
         return {
-            "data": data,
-            "truncated": truncated,
-            "finish_reason": finish_reason,
+            **parse_model_json(content, finish_reason, original=original, usage=usage),
             "model": self._model,
-            "usage": self._extract_usage(response),
+            "usage": usage,
             "_config": {
                 "provider": "vllm_extract",
                 "server_url": self._server_url,
                 "dpi": self._dpi,
                 "max_pages": self._max_pages,
-                "max_tokens": self._max_tokens,
+                "max_tokens": max_tokens,
                 "temperature": self._temperature,
                 "structured_output": self._structured_output,
                 "additional_properties_false": self._additional_properties_false,
@@ -492,170 +233,40 @@ class VLLMExtractProvider(Provider):
             "total_tokens": int(total_tokens),
         }
 
-    # Substrings that identify a vLLM context-length rejection (400). The exact
-    # wording varies ("maximum context length is N tokens ... reduce the
-    # length", "longer than the maximum model length", etc.).
-    _CONTEXT_ERROR_MARKERS = (
-        "maximum context length",
-        "maximum model length",
-        "context length",
-        "context window",
-        "longer than the maximum",
-        "reduce the length",
-        "please reduce",
-        "too many tokens",
+    _CTX_LIMIT_RE = re.compile(r"maximum (?:context|model) length is (\d+)", re.IGNORECASE)
+    _CTX_INPUT_RE = re.compile(
+        r"(?:has|contains|have)\s+(?P<lower_bound>at least )?(?P<count>\d+)\s+(?:input|prompt) tokens", re.IGNORECASE
     )
 
     @classmethod
-    def _is_context_length_error(cls, exc: Exception) -> bool:
-        m = str(exc).lower()
-        return any(k in m for k in cls._CONTEXT_ERROR_MARKERS)
-
-    # vLLM's context-rejection message carries the exact budget numbers, e.g.
-    # "This model's maximum context length is 40960 tokens. However, you
-    #  requested 32768 output tokens and your prompt contains at least 8193
-    #  input tokens, for a total of at least 40961 tokens."
-    # Two shapes are seen in the wild and both must parse, since falling through
-    # sends the request down the lossy image/page path when all it needed was a
-    # smaller output budget:
-    #   "...maximum context length is 40960 tokens. However, you requested 32768
-    #    output tokens and your prompt contains at least 8193 input tokens..."
-    #   "'max_tokens' ... is too large: 32768. This model's maximum context
-    #    length is 40960 tokens and your request has 9519 input tokens..."
-    _CTX_LIMIT_RE = re.compile(r"maximum (?:context|model) length is (\d+)", re.IGNORECASE)
-    _CTX_INPUT_RE = re.compile(r"(?:at least|has|contains|have)\s+(\d+)\s+(?:input|prompt) tokens", re.IGNORECASE)
-
-    @classmethod
-    def _parse_context_numbers(cls, message: str) -> tuple[int, int] | None:
-        """Return (context_limit, input_tokens) from a vLLM context rejection."""
+    def _remaining_context(cls, message: str) -> tuple[int, bool] | None:
+        """Return remaining tokens and whether the input count was exact."""
         limit = cls._CTX_LIMIT_RE.search(message)
         inp = cls._CTX_INPUT_RE.search(message)
         if not limit or not inp:
             return None
-        return int(limit.group(1)), int(inp.group(1))
-
-    # A dense scanned page can leave under 1k tokens of headroom, so the floor
-    # has to be small enough that "a little output" still beats failing.
-    _MIN_OUTPUT_TOKENS = 256
-    _CTX_SAFETY_MARGIN = 256
-    # Image tokens dominate the input, so shrinking the rasterized pages is the
-    # most effective way to reclaim context — and unlike dropping pages it keeps
-    # every page of the document visible to the model.
-    _DOWNSCALE_FACTOR = 0.75
-    _MAX_DOWNSCALE_ROUNDS = 4
-    # Above this page count, dropping trailing pages is cheaper than resizing
-    # every page (and is the path already validated on the 192-page documents).
-    _DROP_BEFORE_SCALE_PAGES = 16
-    # ~25k tokens of schema text: past this the schema, not the pages, is what
-    # blows the context, so shrink it before touching the images.
-    _HUGE_SCHEMA_CHARS = 100_000
-    _MAX_SCHEMA_PRUNE_ROUNDS = 12
-
-    @classmethod
-    def _downscale_page_images(cls, page_images: list[str]) -> list[str]:
-        """Return the pages re-encoded at ``_DOWNSCALE_FACTOR`` linear scale."""
-        from PIL import Image
-
-        out: list[str] = []
-        for b64 in page_images:
-            img = Image.open(io.BytesIO(base64.b64decode(b64)))
-            w, h = img.size
-            new_size = (max(64, int(w * cls._DOWNSCALE_FACTOR)), max(64, int(h * cls._DOWNSCALE_FACTOR)))
-            resized = img.resize(new_size)
-            buf = io.BytesIO()
-            resized.save(buf, format="PNG")
-            out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
-        return out
+        return int(limit.group(1)) - int(inp["count"]), inp["lower_bound"] is None
 
     def _call_api_fitting_context(self, schema: dict[str, Any], page_images: list[str]) -> dict[str, Any]:
-        """Call the model, shrinking the request until it fits the model context.
+        return fit_input(schema, page_images, self._fit_output, inline_schema=True)
 
-        A request can overflow the served context window two ways: the page
-        images + schema exceed it outright (very long documents), or the fixed
-        output budget leaves too little input headroom on a small-context model.
-        vLLM rejects both with a 400 before generating. Rather than fail the
-        document, first shrink ``max_tokens`` to what the rejection says fits
-        (output truncation earns partial credit), and drop trailing pages when
-        the input itself is too big — truncation is acceptable, a context-length
-        error is not.
-        """
-        pages = page_images
-        dropped = 0
-        scale_rounds = 0
-        prune_rounds = 0
-        cur_schema = schema
-        compact = False
-        out_budget = self._max_tokens
-        budget = execution_budget()
-        while True:
-            budget.remaining()
-            try:
-                with budget.activate():
-                    out = self._call_api(cur_schema, pages, max_tokens=out_budget, compact_schema=compact)
-                if dropped:
-                    out["pages_truncated"] = dropped
-                    out["pages_sent"] = len(pages)
-                    out["truncated"] = True
-                if out_budget < self._max_tokens:
-                    out["max_tokens_fitted"] = out_budget
-                if scale_rounds:
-                    out["image_downscale_rounds"] = scale_rounds
-                    out["truncated"] = True
-                if prune_rounds:
-                    out["schema_pruned_rounds"] = prune_rounds
-                    out["schema_fields_sent"] = len(cur_schema.get("properties") or {})
-                    out["truncated"] = True
-                return out
-            except Exception as e:
-                if not self._is_context_length_error(e):
-                    raise
-                # When the schema text alone rivals the context window (some
-                # full-coverage form schemas serialize to >100k tokens), nothing
-                # done to the images can ever make the request fit — shrink the
-                # schema first instead of burning rounds on the pages.
-                if not compact and len(json.dumps(cur_schema)) > self._HUGE_SCHEMA_CHARS:
-                    compact = True
-                    continue
-                if compact and prune_rounds < self._MAX_SCHEMA_PRUNE_ROUNDS:
-                    smaller = self._prune_schema(cur_schema)
-                    if smaller is not None:
-                        cur_schema = smaller
-                        prune_rounds += 1
-                        continue
-                # Preferred: compute the output budget that fits from the
-                # server's own numbers and retry with every page intact.
-                nums = self._parse_context_numbers(str(e))
-                if nums:
-                    limit, inp = nums
-                    fit = limit - inp - self._CTX_SAFETY_MARGIN
-                    if self._MIN_OUTPUT_TOKENS <= fit < out_budget:
-                        out_budget = fit
-                        continue
-                # The input itself is too big. For a long document, dropping
-                # trailing pages is the cheapest lever; for a short one (a dense
-                # scanned form is only a few huge pages), shrink the images
-                # instead so no page is lost.
-                if len(pages) > self._DROP_BEFORE_SCALE_PAGES:
-                    keep = max(1, (len(pages) * 3) // 4)
-                    dropped += len(pages) - keep
-                    pages = pages[:keep]
-                    continue
-                if scale_rounds < self._MAX_DOWNSCALE_ROUNDS:
-                    pages = self._downscale_page_images(pages)
-                    scale_rounds += 1
-                    continue
-                if len(pages) > 1:
-                    keep = max(1, (len(pages) * 3) // 4)
-                    keep = min(keep, len(pages) - 1)
-                    dropped += len(pages) - keep
-                    pages = pages[:keep]
-                    continue
-                # One small page and still no room: halve the output budget
-                # down to the floor before giving up.
-                if out_budget > self._MIN_OUTPUT_TOKENS:
-                    out_budget = max(self._MIN_OUTPUT_TOKENS, out_budget // 2)
-                    continue
+    def _fit_output(self, schema: dict[str, Any], pages: list[str], compact: bool) -> dict[str, Any]:
+        cap = self._max_tokens
+        try:
+            response = self._call_api(schema, pages, cap, compact)
+        except Exception as exc:
+            remaining = self._remaining_context(str(exc))
+            if cap is None or remaining is None or not 0 < remaining[0] < cap or not is_size_error(exc):
                 raise
+            # Only the server knows the exact remainder for a lower-bound prompt count.
+            tokens, exact = remaining
+            cap = tokens if exact else None
+            response = self._call_api(schema, pages, cap, compact)
+
+        result = self._parse_response(response, cap)
+        if cap is not None and cap != self._max_tokens:
+            result["max_tokens_fitted"] = cap
+        return result
 
     # -- Provider interface -------------------------------------------------
 
@@ -678,38 +289,12 @@ class VLLMExtractProvider(Provider):
         schema = self._prepare_schema(request.schema_override)
 
         try:
-            page_images = self._render_page_images(file_path)
+            page_images = render_pages(file_path, self._dpi, self._max_pages)
             raw_output = self._call_api_fitting_context(schema, page_images)
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "429",
-                "rate limit",
-                "rate_limit",
-                # A self-hosted vLLM web endpoint can drop a request in flight
-                # (observed as HTTP 408 with body "Missing request, possibly due
-                # to expiry or cancellation"); an immediate retry succeeds.
-                "408",
-                "missing request",
-                # A vLLM engine crash (e.g. CUDA OOM under a heavy multi-image
-                # batch) 500s every in-flight request at once; the container
-                # restarts and an immediate retry succeeds, so treat these as
-                # transient rather than failing the documents.
-                "enginecore",
-                "internal server error",
-                "internalservererror",
-                "terminated by signal",
-                "lost track of input",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during vLLM extraction: {e}") from e
             raise ProviderPermanentError(f"Error during vLLM extraction: {e}") from e
 

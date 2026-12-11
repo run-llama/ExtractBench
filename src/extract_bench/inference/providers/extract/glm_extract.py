@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -36,11 +35,13 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     add_additional_properties_false,
     normalize_extract_result,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient, prompt_schema
 from extract_bench.inference.providers.extract.parsed_text_source import (
     ParsedDocumentText,
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -105,24 +106,24 @@ class GLMExtractProvider(Provider):
             return add_additional_properties_false(schema)
         return schema
 
-    def _build_prompt(self, document_text: str, schema: dict[str, Any]) -> str:
+    def _build_prompt(self, document_text: str, schema: dict[str, Any], compact: bool) -> str:
         return (
             "Extract every field from the parsed document text according to the JSON schema.\n\n"
             "Document text:\n"
             f"{document_text}\n\n"
             "JSON schema:\n"
-            f"{json.dumps(schema, indent=2)}\n\n"
+            f"{prompt_schema(schema, compact)}\n\n"
             "Return only one valid JSON object. Do not wrap it in markdown fences.\n\n"
             f"{self._user_instruction}"
         )
 
-    def _call_api(self, schema: dict[str, Any], document_text: str) -> dict[str, Any]:
+    def _call_api(self, schema: dict[str, Any], document_text: str, compact: bool = False) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": 0,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
-                {"role": "user", "content": self._build_prompt(document_text, schema)},
+                {"role": "user", "content": self._build_prompt(document_text, schema, compact)},
             ],
             "response_format": {"type": "json_object"},
         }
@@ -147,20 +148,10 @@ class GLMExtractProvider(Provider):
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             choice = response.choices[0]
             finish_reason = getattr(choice, "finish_reason", None)
-            if finish_reason == "length":
-                raise ProviderPermanentError(
-                    "GLM hit max_tokens before completing the JSON response. Increase max_tokens."
-                )
-
             content = getattr(choice.message, "content", "") or ""
-            try:
-                data = json.loads(content)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(f"GLM returned non-JSON output despite response_format: {e}") from e
-
             return {
                 **accounting,
-                "data": data,
+                **parse_model_json(content, finish_reason, usage=usage),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -252,24 +243,13 @@ class GLMExtractProvider(Provider):
         parsed_doc: ParsedDocumentText | None = None
         try:
             parsed_doc = self._parse_text_source.parse(request)
-            raw_output = self._call_api(schema, parsed_doc.text)
+            raw_output = fit_input(schema, parsed_doc.text, self._call_api, inline_schema=True)
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:
                 parsed_doc.add_error_cost(error)
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "429",
-                "rate limit",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during GLM extraction: {e}") from e
             raise ProviderPermanentError(f"Error during GLM extraction: {e}") from e
 

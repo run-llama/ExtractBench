@@ -12,8 +12,10 @@ pytest.importorskip("google.genai", reason="dev and runners extras required")
 pytest.importorskip("openai", reason="dev and runners extras required")
 
 from extract_bench.inference.limits import ExecutionBudget
+from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import gemini_direct, nuextract3_extract, openai_responses, vllm_extract
+from extract_bench.schemas.pipeline_io import InferenceRequest
 
 
 @pytest.mark.parametrize("cancel_upload", [False, True])
@@ -76,7 +78,7 @@ def test_vllm_recovery_cannot_restart_budget(monkeypatch: pytest.MonkeyPatch, ca
     def generate(**kwargs: object) -> SimpleNamespace:
         if cancel_generation:
             budget.cancel()
-            raise RuntimeError("maximum context length is 8192 tokens, prompt contains at least 1024 input tokens")
+            raise RuntimeError("maximum context length is 8192 tokens, prompt contains 8191 input tokens")
         return SimpleNamespace(
             choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))],
             usage=None,
@@ -86,7 +88,7 @@ def test_vllm_recovery_cannot_restart_budget(monkeypatch: pytest.MonkeyPatch, ca
     monkeypatch.setattr(vllm_extract, "OpenAI", lambda **kwargs: client)
     provider = vllm_extract.VLLMExtractProvider(
         "vllm_extract",
-        {"server_url": "http://unused", "model": "test"},
+        {"server_url": "http://unused", "model": "test", "max_tokens": 512},
     )
     with budget.activate():
         if cancel_generation:
@@ -98,24 +100,40 @@ def test_vllm_recovery_cannot_restart_budget(monkeypatch: pytest.MonkeyPatch, ca
     assert client.chat.completions.create.call_count == 1
 
 
-def test_nuextract_image_cap_recovery_stops_after_cancellation(monkeypatch: pytest.MonkeyPatch) -> None:
-    budget = ExecutionBudget(2)
-    provider = nuextract3_extract.NuExtract3ExtractProvider("nuextract3_extract", {"server_url": "http://unused"})
-    calls = []
+def test_nuextract_retries_at_the_reported_image_limit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pipeline = get_pipeline("nuextract3_extract")
+    provider = nuextract3_extract.NuExtract3ExtractProvider(pipeline.provider_name, {"server_url": "http://unused"})
+    pdf = tmp_path / "doc.pdf"
+    pdf.touch()
+    request = InferenceRequest(
+        example_id="doc",
+        product_type="extract",
+        source_file_path=str(pdf),
+        schema_override={"type": "object", "properties": {"name": {"type": "string"}}},
+    )
+    monkeypatch.setattr(provider, "_render_images_b64", lambda path: ["one", "two"])
+    api = AsyncMock(side_effect=[ProviderPermanentError("at most 1 image"), {"content": "{}"}])
+    monkeypatch.setattr(provider, "_extract_async", api)
 
-    async def rejected(pages: list[str], template: dict, instructions: str) -> dict:
-        calls.append(pages)
-        budget.cancel()
-        raise ProviderPermanentError("at most 1 image")
-
-    monkeypatch.setattr(provider, "_extract_async", rejected)
-    with budget.activate(), pytest.raises(TimeoutError):
-        provider._extract_with_recovery(["one", "two"], {}, "")
-    assert len(calls) == 1
+    raw = provider.run_inference(pipeline, request)
+    assert raw.raw_output["full_input_error"] == "at most 1 image"
+    assert raw.raw_output["pages_truncated"] == 1
+    assert [call.args[0] for call in api.await_args_list] == [["one", "two"], ["one"]]
 
 
-def test_nuextract_http_timeout_uses_remaining_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = nuextract3_extract.NuExtract3ExtractProvider("nuextract3_extract", {"server_url": "http://unused"})
+@pytest.mark.parametrize("output_cap", [None, 128])
+def test_nuextract_http_request_uses_remaining_time_and_only_explicit_token_caps(
+    monkeypatch: pytest.MonkeyPatch,
+    output_cap: int | None,
+) -> None:
+    pipeline = get_pipeline("nuextract3_extract")
+    config = {**pipeline.config, "server_url": "http://unused"}
+    if output_cap is not None:
+        config["max_tokens"] = output_cap
+    provider = nuextract3_extract.NuExtract3ExtractProvider(pipeline.provider_name, config)
     response = SimpleNamespace(status=200, json=AsyncMock(return_value={"choices": [{"message": {"content": "{}"}}]}))
     session = Mock()
     session.post.return_value = AsyncMock()
@@ -127,3 +145,8 @@ def test_nuextract_http_timeout_uses_remaining_budget(monkeypatch: pytest.Monkey
     with budget.activate():
         asyncio.run(provider._extract_async([], {}, ""))
     assert 0 < session.post.call_args.kwargs["timeout"].total <= 2
+    payload = session.post.call_args.kwargs["json"]
+    if output_cap is None:
+        assert "max_tokens" not in payload
+    else:
+        assert payload["max_tokens"] == output_cap

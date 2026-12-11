@@ -128,7 +128,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "gemini-3.6-flash",
                 "additional_properties_false": True,
                 "thinking_level": "medium",
-                "max_tokens": 65536,
             },
         )
     )
@@ -141,7 +140,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "gemini-3.7-flash",
                 "additional_properties_false": True,
                 "thinking_level": "medium",
-                "max_tokens": 65536,
             },
         )
     )
@@ -166,7 +164,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "claude-haiku-4-5-20251001",
                 "additional_properties_false": True,
                 "all_properties_required": True,
-                "max_tokens": 32768,
             },
         )
     )
@@ -201,7 +198,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "additional_properties_false": True,
                 "thinking": "disabled",
                 "dpi": 150,
-                "max_tokens": 65536,
             },
         )
     )
@@ -219,7 +215,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "zai-org/GLM-5.3-Flash",
                 "additional_properties_false": True,
                 "dpi": 150,
-                "max_tokens": 131072,
             },
         )
     )
@@ -239,12 +234,12 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         (
             "gemini_3_6_flash",
             "gemini_extract",
-            {"model": "gemini-3.6-flash", "thinking_level": "medium", "max_tokens": 65536},
+            {"model": "gemini-3.6-flash", "thinking_level": "medium"},
         ),
         (
             "gemini_3_7_flash",
             "gemini_extract",
-            {"model": "gemini-3.7-flash", "thinking_level": "medium", "max_tokens": 65536},
+            {"model": "gemini-3.7-flash", "thinking_level": "medium"},
         ),
         (
             "anthropic_haiku_4_5",
@@ -278,7 +273,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "base_url": "https://api.fireworks.ai/inference/v1",
                 "input_mode": "parsed_text",
                 "thinking_type": "disabled",
-                "max_tokens": 131072,
+                # Fireworks fits the requested output to the remaining 1M context.
+                "max_tokens": 1_048_576,
                 "max_cost_usd": 5.00,
             },
         )
@@ -453,7 +449,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
 
     # Tencent Hy4 in the pi coding agent, on TokenHub's OpenAI-compatible
     # endpoint. Reasoning is pinned to "high" (Hy4's default). Prices are
-    # TokenHub's list rates in USD per million tokens; context is Hy4's input cap.
+    # TokenHub's list rates in USD per million tokens; Pi takes the total context window including output.
     register_fn(
         _pipeline_spec(
             pipeline_name="pi_extract_hy4_vision_evidence",
@@ -463,8 +459,9 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "base_url": "https://tokenhub-intl.tencentcloudmaas.com/v1",
                 "provider_label": "tencent-tokenhub",
                 "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                "context_window": 960000,
-                "max_tokens": 32768,
+                # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
+                "context_window": 1_048_576,
+                "max_tokens": 65_536,
                 "max_cost_usd": None,
                 "input_price_per_1m": 0.834,
                 "output_price_per_1m": 2.501,
@@ -739,8 +736,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "qwen3.6-35b-a3b-fp8",
                 "endpoint_env_var": "QWEN35_SERVER_URL",
                 "additional_properties_false": True,
-                # Shared open-weight one-shot config: 32k budget, json_object.
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -760,8 +755,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # exhausting a memory-limited runner and taking long enough that
                 # the endpoint expired the request.
                 "dpi": 100,
-                # Shared open-weight 32k output budget (was 65536).
-                "max_tokens": 32768,
                 # json_object (not full-schema guided decoding): the extract schemas
                 # are large enough that xgrammar's per-step mask compute starves the
                 # GPU (~1.5 tok/s at concurrency). json_object keeps syntactic-JSON
@@ -783,8 +776,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # numind/NuExtract-2.0-8B (Qwen2.5-VL extraction tune). 128k ctx.
                 "endpoint_env_var": "NUEXTRACT2_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 # json_object (not full-schema guided decoding): compiling a
                 # full-schema grammar for the large extract schemas starves the
@@ -804,7 +795,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "INTERNVL35_8B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -820,7 +810,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "INTERNVL35_14B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -836,7 +825,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "MINICPM_V_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -852,8 +840,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-35B-A3B-FP8). YaRN-extended ~1M context.
                 "endpoint_env_var": "QWEN3_5_35B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 # json_object (not full-schema guided decoding): compiling a
                 # full-schema grammar for the large extract schemas starves the
@@ -872,8 +858,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-9B (dense).
                 "endpoint_env_var": "QWEN3_5_9B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -890,8 +874,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GEMMA4_E4B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -908,8 +890,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GEMMA4_E2B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -926,8 +906,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "KIMI_VL_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -946,8 +924,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GLM_4_6V_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Thinking model: 32k answer + 32k reasoning allowance, one shot.
-                "max_tokens": 65536,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -964,8 +940,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.8-27B-FP8).
                 "endpoint_env_var": "QWEN3_8_27B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -981,8 +955,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen3.8-Flash-Next (served as the FP8 checkpoint).
                 "endpoint_env_var": "QWEN3_8_FLASH_NEXT_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on self-hosted GPUs.
                 # json_object (not xgrammar): compiling a grammar for the large
                 # extract schemas hangs the endpoint (the server drops the request).
@@ -1000,8 +972,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-2B (dense).
                 "endpoint_env_var": "QWEN3_5_2B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1017,8 +987,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-0.8B (dense).
                 "endpoint_env_var": "QWEN3_5_0_8B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1035,8 +1003,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GEMMA4_12B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1052,8 +1018,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-4B (dense).
                 "endpoint_env_var": "QWEN3_5_4B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1064,9 +1028,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
     # one-shots above, Kimi is a hosted cloud VLM on Fireworks' OpenAI-compatible
     # API (kimi_extract provider). Pages are rasterized and sent as images in one
     # call; output is json_object because Kimi does not honor json_schema guided
-    # decoding on Fireworks, and Fireworks rejects PDF file inputs. max_tokens is
-    # Kimi's max output so a long-list doc is never truncated even with the
-    # model's default chain-of-thought; pricing is flat across the 1M context.
+    # decoding on Fireworks, and Fireworks rejects PDF file inputs.
+    # Fireworks fits the output budget to the remaining context after tokenization.
     register_fn(
         _pipeline_spec(
             pipeline_name="kimi_k3_extract_oneshot_structured_output_file",
@@ -1074,7 +1037,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={
                 "model": "accounts/fireworks/models/kimi-k3",
                 "additional_properties_false": True,
-                "max_tokens": 131072,
             },
         )
     )
@@ -1087,8 +1049,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             provider_name="nuextract3_extract",
             config={
                 "endpoint_env_var": "NUEXTRACT3_SERVER_URL",
-                # Shared open-weight 32k output budget (provider default is 100k).
-                "max_tokens": 32768,
             },
         )
     )

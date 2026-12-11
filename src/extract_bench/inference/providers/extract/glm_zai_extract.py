@@ -16,14 +16,13 @@ Thinking is always on for GLM-5.3-flash; ``reasoning_tokens`` are part of
 from __future__ import annotations
 
 import base64
-import io
-import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
@@ -32,7 +31,7 @@ from extract_bench.inference.cost_contract import (
     EXTRACT_COST_USD,
     USAGE,
 )
-from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
+from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -47,6 +46,8 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient, prompt_schema, render_pages
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -59,6 +60,13 @@ from extract_bench.schemas.product import ProductType
 _GLM_ZAI_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "glm-5.3-flash": (0.15, 0.03, 0.50),
 }
+
+# DeepSeek reports exact counts for an overcommitted Chat Completions request.
+_CONTEXT_OVERFLOW = re.compile(
+    r"maximum context length is (\d+) tokens\. However, you requested \d+ tokens "
+    r"\((\d+) in the messages, \d+ in the completion\)",
+)
+
 
 _ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
 
@@ -78,13 +86,10 @@ class GLMZaiExtractProvider(Provider):
     """Structured extraction over the raw document via GLM-5.3-flash on z.ai."""
 
     DEFAULT_MODEL = "glm-5.3-flash"
-    # Use the model's full output ceiling. Thinking is always on and shares the
-    # max_tokens budget with the visible JSON, so long-document / long-list
-    # schemas need the largest window available -- a max_tokens stop is a hard
-    # error here, not a silent truncation. z.ai caps max_tokens at 131072 for
-    # glm-5.3-flash (requests above that return a 400 stating the [1, 131072]
-    # range; verified 2026-08-26).
+    # z.ai accepts up to 131072 tokens for GLM-5.3-Flash, including reasoning.
     DEFAULT_MAX_TOKENS = 131072
+    _dpi: int | None = None
+    _max_pages: int | None = None
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
@@ -153,13 +158,10 @@ class GLMZaiExtractProvider(Provider):
         # ride in a file_url block.
         return {"type": "file_url", "file_url": {"url": f"data:application/pdf;base64,{b64}"}}
 
-    def _build_file_blocks(self, source_path: Path) -> list[dict[str, Any]]:
-        """Content blocks carrying the document, in order.
-
-        One block for z.ai, which ingests the file directly. Subclasses on
-        vendors that accept images only return one block per rendered page.
-        """
-        return [self._build_file_block(source_path)]
+    def _build_file_blocks(self, source: Path | list[str]) -> list[dict[str, Any]]:
+        if isinstance(source, Path):
+            return [self._build_file_block(source)]
+        return [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{page}"}} for page in source]
 
     def _extra_request_kwargs(self) -> dict[str, Any]:
         """Vendor-specific request kwargs merged into the chat-completions call.
@@ -170,21 +172,25 @@ class GLMZaiExtractProvider(Provider):
         """
         return {}
 
-    @staticmethod
-    def _vendor_label() -> str:
-        """Vendor name used in error messages."""
-        return "GLM"
-
-    def _build_prompt(self, schema: dict[str, Any]) -> str:
+    def _build_prompt(self, schema: dict[str, Any], compact: bool) -> str:
         return (
             "Extract every field from the attached document according to the JSON schema.\n\n"
             "JSON schema:\n"
-            f"{json.dumps(schema, indent=2)}\n\n"
+            f"{prompt_schema(schema, compact)}\n\n"
             "Return only one valid JSON object. Do not wrap it in markdown fences.\n\n"
             f"{self._user_instruction}"
         )
 
-    def _call_api(self, schema: dict[str, Any], source_path: Path) -> dict[str, Any]:
+    def _context_headroom(
+        self,
+        error: BadRequestError,
+        messages: list[dict[str, Any]],
+        budget: ExecutionBudget,
+    ) -> int | None:
+        counts = _CONTEXT_OVERFLOW.search(error.message)
+        return int(counts[1]) - int(counts[2]) if counts is not None else None
+
+    def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": self._temperature,
@@ -194,7 +200,7 @@ class GLMZaiExtractProvider(Provider):
                     "role": "user",
                     "content": [
                         *self._build_file_blocks(source_path),
-                        {"type": "text", "text": self._build_prompt(schema)},
+                        {"type": "text", "text": self._build_prompt(schema, compact)},
                     ],
                 },
             ],
@@ -206,8 +212,19 @@ class GLMZaiExtractProvider(Provider):
             kwargs["reasoning_effort"] = self._reasoning_effort
         kwargs.update(self._extra_request_kwargs())
 
-        kwargs["timeout"] = min(self._api_timeout_s, execution_budget().remaining())
-        response = self._client.chat.completions.create(**kwargs)
+        budget = execution_budget()
+        kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
+        try:
+            response = self._client.chat.completions.create(**kwargs)
+        except BadRequestError as exc:
+            if self._max_tokens is None:
+                raise
+            remaining = self._context_headroom(exc, kwargs["messages"], budget)
+            if remaining is None or not 0 < remaining < self._max_tokens:
+                raise
+            kwargs["max_tokens"] = remaining
+            kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
+            response = self._client.chat.completions.create(**kwargs)
         usage = self._extract_usage(response)
         cost_usd = self._estimate_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
         response_id = getattr(response, "id", None)
@@ -219,21 +236,11 @@ class GLMZaiExtractProvider(Provider):
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             choice = response.choices[0]
-            label = self._vendor_label()
-            if getattr(choice, "finish_reason", None) == "length":
-                raise ProviderPermanentError(
-                    f"{label} hit max_tokens before completing the JSON response. Increase max_tokens."
-                )
-
+            finish_reason = getattr(choice, "finish_reason", None)
             content = getattr(choice.message, "content", "") or ""
-            try:
-                data = json.loads(content)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(f"{label} returned non-JSON output despite response_format: {e}") from e
-
             return {
                 **accounting,
-                "data": data,
+                **parse_model_json(content, finish_reason, usage=usage),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -243,7 +250,7 @@ class GLMZaiExtractProvider(Provider):
                     "additional_properties_false": self._additional_properties_false,
                     "temperature": self._temperature,
                     "reasoning_effort": self._reasoning_effort,
-                    "max_tokens": self._max_tokens,
+                    "max_tokens": kwargs.get("max_tokens"),
                     "api_timeout_s": self._api_timeout_s,
                     "max_cost_usd": self._max_cost_usd,
                     **self._pricing_snapshot(),
@@ -317,13 +324,15 @@ class GLMZaiExtractProvider(Provider):
         schema = self._prepare_schema(effective_schema)
 
         try:
-            raw_output = self._call_api(schema, file_path)
+            if self._dpi is not None and file_path.suffix.lower() == ".pdf":
+                pages = render_pages(file_path, self._dpi, self._max_pages)
+                raw_output = fit_input(schema, pages, self._call_api, inline_schema=True)
+            else:
+                raw_output = fit_input(schema, file_path, self._call_api, inline_schema=True)
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = ("timeout", "network", "connection", "503", "502", "504", "429", "rate limit", "500")
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during GLM extraction: {e}") from e
             raise ProviderPermanentError(f"Error during GLM extraction: {e}") from e
 
@@ -365,6 +374,8 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
     """
 
     DEFAULT_MODEL = _DEEPINFRA_GLM_5_3_FLASH_MODEL
+    # max_output_tokens from https://api.deepinfra.com/models/zai-org/GLM-5.3-Flash
+    DEFAULT_MAX_TOKENS = 1_048_576
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         cfg = dict(base_config or {})
@@ -381,14 +392,29 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        self._api_max_retries = int(self.base_config.get("api_max_retries", 0))
-        self._client.close()
-        self._client = OpenAI(
-            api_key=self._api_key,
-            base_url=self._base_url,
-            timeout=self._api_timeout_s,
-            max_retries=self._api_max_retries,
+
+    def _context_headroom(
+        self,
+        error: BadRequestError,
+        messages: list[dict[str, Any]],
+        budget: ExecutionBudget,
+    ) -> int | None:
+        remaining = super()._context_headroom(error, messages, budget)
+        if remaining is not None or self._base_url.rstrip("/") != _DEEPINFRA_BASE_URL:
+            return remaining
+        if not re.search(r"context (?:window|length)|maximum sequence length", error.message, re.IGNORECASE):
+            return None
+        # DeepInfra's /v1/tokenize accepts the original multimodal chat messages
+        # and reports both count and max_model_len. Include the assistant header.
+        counts = self._client.post(
+            "https://api.deepinfra.com/v1/tokenize",
+            cast_to=object,
+            body={"model": self._model, "messages": messages, "add_generation_prompt": True},
+            options={"timeout": min(self._api_timeout_s, budget.remaining())},
         )
+        if not isinstance(counts, dict):
+            raise ProviderPermanentError("Expected a token count object from DeepInfra")
+        return int(counts["max_model_len"]) - int(counts["count"])
 
     @staticmethod
     def _pricing_for_model(model: str) -> tuple[float, float, float]:
@@ -399,48 +425,14 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
         ]
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
-    def _build_file_blocks(self, source_path: Path) -> list[dict[str, Any]]:
-        ext = source_path.suffix.lower()
-        if ext in IMAGE_EXTENSIONS:
-            mime = IMAGE_EXTENSIONS[ext]
-            b64 = base64.standard_b64encode(source_path.read_bytes()).decode("utf-8")
-            return [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]
-        if ext != ".pdf":
-            raise ProviderPermanentError(
-                f"glm_deepinfra_extract supports PDFs and {set(IMAGE_EXTENSIONS)}, got {source_path.suffix}"
-            )
-
-        try:
-            from pdf2image import convert_from_path
-        except ImportError as e:
-            raise ProviderPermanentError("pdf2image is required for glm_deepinfra_extract.") from e
-
-        try:
-            images = convert_from_path(str(source_path), dpi=self._dpi)
-        except Exception as e:
-            raise ProviderPermanentError(f"Error converting PDF to images: {e}") from e
-        if not images:
-            raise ProviderPermanentError(f"No pages found in PDF: {source_path}")
-        if self._max_pages is not None:
-            images = images[: self._max_pages]
-
-        blocks: list[dict[str, Any]] = []
-        for image in images:
-            buf = io.BytesIO()
-            image.save(buf, format="PNG")
-            b64 = base64.standard_b64encode(buf.getvalue()).decode("utf-8")
-            blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-        return blocks
-
-    def _call_api(self, schema: dict[str, Any], source_path: Path) -> dict[str, Any]:
-        result = super()._call_api(schema, source_path)
+    def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
+        result = super()._call_api(schema, source_path, compact)
         result["_config"].update(
             {
                 "provider": "glm_deepinfra",
                 "input_mode": "page_images",
                 "dpi": self._dpi,
                 "max_pages": self._max_pages,
-                "api_max_retries": self._api_max_retries,
             }
         )
         return result

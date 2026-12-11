@@ -33,6 +33,67 @@ from extract_bench.inference.providers.extract.kimi_extract import KimiExtractPr
 from extract_bench.inference.providers.extract.openai_responses import OpenAIResponsesExtractProvider
 
 
+def _use_response(provider: Any, response: NS) -> Mock:
+    api = Mock(return_value=response)
+    provider._client = NS(
+        messages=NS(create=api),
+        responses=NS(create=api),
+        models=NS(generate_content=api),
+        chat=NS(completions=NS(create=api)),
+    )
+    provider._build_file_blocks = lambda path: []
+    return api
+
+
+def _request(provider_class: type[Provider], provider: Any, schema: dict[str, Any]) -> dict[str, Any]:
+    if provider_class in (
+        AnthropicDirectExtractProvider,
+        GeminiDirectExtractProvider,
+        OpenAIResponsesExtractProvider,
+    ):
+        return provider._call_api(schema, document_text="document")
+    elif provider_class is KimiExtractProvider:
+        return provider._call_api(schema, [])
+    elif provider_class in (GLMExtractProvider, DeepSeekExtractProvider):
+        return provider._call_api(schema, "document")
+    else:
+        return provider._call_api(schema, Path("unused.pdf"))
+
+
+@pytest.mark.parametrize(
+    "provider_class",
+    [
+        AnthropicDirectExtractProvider,
+        GeminiDirectExtractProvider,
+        OpenAIResponsesExtractProvider,
+        GLMZaiExtractProvider,
+        GLMDeepInfraExtractProvider,
+        DeepSeekOneshotExtractProvider,
+        GLMExtractProvider,
+        DeepSeekExtractProvider,
+    ],
+)
+def test_truncated_answer_keeps_completed_fields_from_one_call(provider_class: type[Provider]) -> None:
+    provider = provider_class("test", {"api_key": "test"})
+    content = '{"first":"retained","second":'
+    response = NS(
+        stop_reason="max_tokens",
+        content=[NS(type="text", text=content)],
+        output_text=content,
+        text=content,
+        incomplete_details=NS(reason="max_output_tokens"),
+        choices=[NS(finish_reason="length", message=NS(content=content))],
+        candidates=[NS(finish_reason="MAX_TOKENS")],
+        usage=None,
+        usage_metadata=None,
+    )
+    api = _use_response(provider, response)
+    result = _request(provider_class, provider, {"type": "object", "properties": {"first": {"type": "string"}}})
+    assert result["data"] == {"first": "retained"}
+    assert result["truncated"] and result["json_repaired"]
+    assert api.call_count == 1
+
+
 @pytest.mark.parametrize(
     "provider_class",
     [
@@ -74,32 +135,12 @@ def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
         if reported_tokens is None
         else NS(prompt_token_count=reported_tokens, candidates_token_count=0),
     )
-    if provider_class is DeepSeekOneshotExtractProvider:
-        response.choices[0].message.content = '{"type":"json_object"}'
-    api = Mock(return_value=response)
-    provider._client = NS(
-        messages=NS(create=api),
-        responses=NS(create=api),
-        models=NS(generate_content=api),
-        chat=NS(completions=NS(create=api)),
-    )
-    provider._build_file_blocks = lambda path: []
+    api = _use_response(provider, response)
     events = []
     schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
     with bind_provider_event_sink(lambda event, payload: events.append((event, payload))):
         with pytest.raises(ProviderError) as failure:
-            if provider_class in (
-                AnthropicDirectExtractProvider,
-                GeminiDirectExtractProvider,
-                OpenAIResponsesExtractProvider,
-            ):
-                provider._call_api(schema, document_text="document")
-            elif provider_class is KimiExtractProvider:
-                provider._call_api(schema, [])
-            elif provider_class in (GLMExtractProvider, DeepSeekExtractProvider):
-                provider._call_api(schema, "document")
-            else:
-                provider._call_api(schema, Path("unused.pdf"))
+            _request(provider_class, provider, schema)
     assert api.call_count == 1
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
     components = [payload for event, payload in events if event == COST_COMPONENT_EVENT]
@@ -261,3 +302,14 @@ def test_empty_parse_retains_bill_before_any_extraction_starts(
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
     assert snapshot[KNOWN_COST_USD] == parse_cost
     assert snapshot[COMPLETE] is (parse_cost is not None)
+
+
+def test_deepseek_scores_wrong_keys_from_first_completion() -> None:
+    provider = DeepSeekOneshotExtractProvider("test", {"api_key": "test"})
+    response = NS(choices=[NS(finish_reason="stop", message=NS(content='{"type":"json_object"}'))])
+    api = _use_response(provider, response)
+    raw = _request(
+        DeepSeekOneshotExtractProvider, provider, {"type": "object", "properties": {"amount": {"type": "number"}}}
+    )
+    assert raw["data"] == {"type": "json_object"}
+    assert api.call_count == 1

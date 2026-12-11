@@ -20,22 +20,16 @@ budget on a chain of thought first.
 
 from __future__ import annotations
 
-import base64
-import io
 import os
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     USAGE,
 )
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
-    ProviderPermanentError,
-    ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.registry import register_provider
 
@@ -55,10 +49,9 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
     """One-shot DeepSeek-V4.1-Flash extraction over rendered page images."""
 
     DEFAULT_MODEL = "deepseek-flash"
-    # DeepSeek accepts up to 384K output tokens. Non-thinking mode defaults to
-    # 8K, which the long-list schemas blow through -- a max_tokens stop is a
-    # hard error here, not a silent truncation.
-    DEFAULT_MAX_TOKENS = 65536
+    # Non-thinking mode defaults to 8K when the request omits max_tokens.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
+    DEFAULT_MAX_TOKENS = 393_216
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         cfg = dict(base_config or {})
@@ -70,7 +63,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
         cfg["api_key"] = api_key
         cfg.setdefault("model", self.DEFAULT_MODEL)
         cfg.setdefault("base_url", _DEEPSEEK_BASE_URL)
-        cfg.setdefault("max_tokens", self.DEFAULT_MAX_TOKENS)
         super().__init__(provider_name, cfg)
 
         self._dpi = int(self.base_config.get("dpi", 150))
@@ -89,45 +81,8 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
         ]
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
-    @staticmethod
-    def _vendor_label() -> str:
-        return "DeepSeek"
-
     def _extra_request_kwargs(self) -> dict[str, Any]:
         return {"extra_body": {"thinking": {"type": self._thinking}}}
-
-    def _build_file_blocks(self, source_path: Path) -> list[dict[str, Any]]:
-        ext = source_path.suffix.lower()
-        if ext in IMAGE_EXTENSIONS:
-            mime = IMAGE_EXTENSIONS[ext]
-            b64 = base64.standard_b64encode(source_path.read_bytes()).decode("utf-8")
-            return [{"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}]
-        if ext != ".pdf":
-            raise ProviderPermanentError(
-                f"deepseek_oneshot_extract supports PDFs and {set(IMAGE_EXTENSIONS)}, got {source_path.suffix}"
-            )
-
-        try:
-            from pdf2image import convert_from_path
-        except ImportError as e:
-            raise ProviderPermanentError("pdf2image is required for deepseek_oneshot_extract.") from e
-
-        try:
-            images = convert_from_path(str(source_path), dpi=self._dpi)
-        except Exception as e:
-            raise ProviderPermanentError(f"Error converting PDF to images: {e}") from e
-        if not images:
-            raise ProviderPermanentError(f"No pages found in PDF: {source_path}")
-        if self._max_pages is not None:
-            images = images[: self._max_pages]
-
-        blocks: list[dict[str, Any]] = []
-        for image in images:
-            buf = io.BytesIO()
-            image.save(buf, format="PNG")
-            b64 = base64.standard_b64encode(buf.getvalue()).decode("utf-8")
-            blocks.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
-        return blocks
 
     @staticmethod
     def _extract_usage(response: Any) -> dict[str, int]:
@@ -142,10 +97,8 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
             usage_dict["cached_input_tokens"] = int(hit or 0)
         return usage_dict
 
-    def _call_api(self, schema: dict[str, Any], source_path: Path) -> dict[str, Any]:
-        result = super()._call_api(schema, source_path)
-        with preserve_cost_on_error(result):
-            self._reject_degenerate_json(result.get("data"), schema)
+    def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
+        result = super()._call_api(schema, source_path, compact)
         result["_config"].update(
             {
                 "provider": "deepseek",
@@ -156,30 +109,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
             }
         )
         return result
-
-    @staticmethod
-    def _reject_degenerate_json(data: Any, schema: dict[str, Any]) -> None:
-        """Retry DeepSeek's documented degenerate JSON-mode response.
-
-        DeepSeek warns that JSON Output "may occasionally return empty content".
-        In practice it answers with a well-formed but contentless object that
-        echoes the request shape -- ``{"type": "json_object"}`` -- roughly one
-        call in three on some documents. That parses fine, so without this check
-        it is recorded as a successful extraction of nothing and silently scores
-        as a zero rather than as an error.
-
-        A real answer shares at least one top-level key with the schema. Nothing
-        in common means the model never attempted the task, which is transient:
-        the identical request succeeds on retry.
-        """
-        expected = set(schema.get("properties") or {})
-        if not expected or not isinstance(data, dict):
-            return
-        if set(data) & expected:
-            return
-        raise ProviderTransientError(
-            f"DeepSeek returned a contentless JSON-mode response (keys {sorted(data)[:5]}); retrying."
-        )
 
     def _pricing_snapshot(self) -> dict[str, Any]:
         return {
