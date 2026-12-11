@@ -47,6 +47,7 @@ from extract_bench.evaluation.scoring_windows import (
 from extract_bench.evaluation.stats import (
     apply_cost_sidecar,
     build_cost_stats,
+    build_failure_stats,
     build_operational_stats,
 )
 from extract_bench.inference.cost_contract import (
@@ -1762,9 +1763,8 @@ class EvaluationRunner:
             else:
                 failure_metadata = {"inference_failed": True, "error_type": entry.get("error_type")}
                 rendered_error = f"Inference failed: {error_msg}"
-            failure_stats = build_cost_stats(entry) if row_product_type == "extract" else []
-            latency_ms = entry.get("latency_ms")
-            if latency_ms is not None:
+            failure_stats = build_failure_stats(entry) if row_product_type == "extract" else []
+            if row_product_type != "extract" and (latency_ms := entry.get("latency_ms")) is not None:
                 failure_stats.append(RunStat(name="latency_ms", value=latency_ms, unit="ms"))
             synthesized.append(
                 EvaluationResult(

@@ -22,7 +22,11 @@ class ExecutionBudget:
     """
 
     def __init__(self, seconds: float = EXTRACT_HARD_TIMEOUT_S) -> None:
-        self.deadline = time.monotonic() + seconds
+        self.started_at = time.monotonic()
+        self.deadline = self.started_at + seconds
+        self._timeout_s = seconds
+        self._finished_at: float | None = None
+        self._cancelled_at: float | None = None
         self.cancelled = threading.Event()
         self.inference_completed = False
         self._lock = threading.Lock()
@@ -45,6 +49,8 @@ class ExecutionBudget:
         with self._lock:
             if self.inference_completed:
                 return False
+            if self._cancelled_at is None:
+                self._cancelled_at = time.monotonic()
             self.cancelled.set()
             for task, loop in self._tasks.items():
                 try:
@@ -56,17 +62,32 @@ class ExecutionBudget:
                         raise
         return True
 
+    def failure_metadata(self) -> dict[str, float]:
+        """Retain the last attempt endpoint; cancellation includes time spent in backoff.
+
+        Reporting may run long after a worker exits. A cancelled worker's late
+        completion must not extend the measured document execution interval.
+        """
+        with self._lock:
+            endpoint = self._cancelled_at if self._cancelled_at is not None else self._finished_at
+            metadata = {"execution_timeout_s": self._timeout_s}
+            if endpoint is not None:
+                metadata["latency_ms"] = max(0.0, endpoint - self.started_at) * 1000
+            return metadata
+
     def wait(self, seconds: float) -> None:
         self.cancelled.wait(min(seconds, self.remaining()))
         self.remaining()
 
     @contextmanager
     def activate(self) -> Generator[None]:
-        self.remaining()
         token = _CURRENT_BUDGET.set(self)
         try:
+            self.remaining()
             yield
         finally:
+            with self._lock:
+                self._finished_at = time.monotonic()
             _CURRENT_BUDGET.reset(token)
 
     async def run_async(self, coroutine: Coroutine[Any, Any, _Result]) -> _Result:

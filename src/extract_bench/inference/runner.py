@@ -379,6 +379,9 @@ class InferenceRunner:
             for entry in summary.errors:
                 example_id = entry["example_id"]
                 entry[ATTEMPT_ACCOUNTING] = self._cost_snapshot(example_id)
+                budget = self._execution_budgets.get(example_id)
+                if budget is not None:
+                    entry.update(budget.failure_metadata())
 
     def _call_provider(self, request: InferenceRequest) -> RawInferenceResult:
         with self._execution_budget_context(request), self._provider_request_context(request) as provider_request:
