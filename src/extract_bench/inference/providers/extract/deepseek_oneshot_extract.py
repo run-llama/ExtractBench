@@ -26,14 +26,12 @@ import os
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     USAGE,
 )
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
     ProviderPermanentError,
-    ProviderTransientError,
 )
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
@@ -87,10 +85,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
         ]
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
-    @staticmethod
-    def _vendor_label() -> str:
-        return "DeepSeek"
-
     def _extra_request_kwargs(self) -> dict[str, Any]:
         return {"extra_body": {"thinking": {"type": self._thinking}}}
 
@@ -142,8 +136,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
 
     def _call_api(self, schema: dict[str, Any], source_path: Path) -> dict[str, Any]:
         result = super()._call_api(schema, source_path)
-        with preserve_cost_on_error(result):
-            self._reject_degenerate_json(result.get("data"), schema)
         result["_config"].update(
             {
                 "provider": "deepseek",
@@ -154,30 +146,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
             }
         )
         return result
-
-    @staticmethod
-    def _reject_degenerate_json(data: Any, schema: dict[str, Any]) -> None:
-        """Retry DeepSeek's documented degenerate JSON-mode response.
-
-        DeepSeek warns that JSON Output "may occasionally return empty content".
-        In practice it answers with a well-formed but contentless object that
-        echoes the request shape -- ``{"type": "json_object"}`` -- roughly one
-        call in three on some documents. That parses fine, so without this check
-        it is recorded as a successful extraction of nothing and silently scores
-        as a zero rather than as an error.
-
-        A real answer shares at least one top-level key with the schema. Nothing
-        in common means the model never attempted the task, which is transient:
-        the identical request succeeds on retry.
-        """
-        expected = set(schema.get("properties") or {})
-        if not expected or not isinstance(data, dict):
-            return
-        if set(data) & expected:
-            return
-        raise ProviderTransientError(
-            f"DeepSeek returned a contentless JSON-mode response (keys {sorted(data)[:5]}); retrying."
-        )
 
     def _pricing_snapshot(self) -> dict[str, Any]:
         return {

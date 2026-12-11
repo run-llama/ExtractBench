@@ -48,6 +48,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -178,11 +179,6 @@ class GLMZaiExtractProvider(Provider):
         """
         return {}
 
-    @staticmethod
-    def _vendor_label() -> str:
-        """Vendor name used in error messages."""
-        return "GLM"
-
     def _build_prompt(self, schema: dict[str, Any]) -> str:
         return (
             "Extract every field from the attached document according to the JSON schema.\n\n"
@@ -247,21 +243,11 @@ class GLMZaiExtractProvider(Provider):
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             choice = response.choices[0]
-            label = self._vendor_label()
-            if getattr(choice, "finish_reason", None) == "length":
-                raise ProviderPermanentError(
-                    f"{label} hit max_tokens before completing the JSON response. Increase max_tokens."
-                )
-
+            finish_reason = getattr(choice, "finish_reason", None)
             content = getattr(choice.message, "content", "") or ""
-            try:
-                data = json.loads(content)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(f"{label} returned non-JSON output despite response_format: {e}") from e
-
             return {
                 **accounting,
-                "data": data,
+                **parse_model_json(content, finish_reason, usage=usage),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {

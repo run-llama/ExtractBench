@@ -537,7 +537,6 @@ class NuExtract3ExtractProvider(Provider):
 
         self._model = self.base_config.get("model", DEFAULT_SERVED_MODEL_NAME)
         self._timeout = int(self.base_config.get("timeout", EXTRACT_HARD_TIMEOUT_S))
-        self._subset_retries = self.base_config.get("subset_retries", False)
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
@@ -652,47 +651,6 @@ class NuExtract3ExtractProvider(Provider):
             },
         }
 
-    _IMAGE_CAP_RE = re.compile(r"at most (\d+) image", re.IGNORECASE)
-    _CONTEXT_ERROR_MARKERS = ("maximum context length", "maximum model length", "context window")
-
-    def _extract_with_recovery(
-        self, images_b64: list[str], template: dict[str, Any], instructions: str
-    ) -> dict[str, Any]:
-        """Drop trailing pages on image-cap / context 400s instead of failing."""
-        pages = images_b64
-        dropped = 0
-        first_error = None
-        budget = execution_budget()
-        while True:
-            budget.remaining()
-            try:
-                with budget.activate():
-                    out = asyncio.run(budget.run_async(self._extract_async(pages, template, instructions)))
-                if first_error is not None:
-                    out["full_input_error"] = first_error
-                if dropped > 0:
-                    out["pages_truncated"] = dropped
-                    out["pages_sent"] = len(pages)
-                return out
-            except ProviderPermanentError as e:
-                if not self._subset_retries:
-                    raise
-                msg = str(e)
-                if first_error is None:
-                    first_error = msg
-                cap_match = self._IMAGE_CAP_RE.search(msg)
-                if cap_match and 0 < int(cap_match.group(1)) < len(pages):
-                    keep = int(cap_match.group(1))
-                    dropped += len(pages) - keep
-                    pages = pages[:keep]
-                    continue
-                if any(marker in msg.lower() for marker in self._CONTEXT_ERROR_MARKERS) and len(pages) > 1:
-                    keep = max(1, (len(pages) * 3) // 4)
-                    dropped += len(pages) - keep
-                    pages = pages[:keep]
-                    continue
-                raise
-
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
             raise ProviderPermanentError(f"NuExtract3ExtractProvider only supports EXTRACT, got {request.product_type}")
@@ -714,8 +672,9 @@ class NuExtract3ExtractProvider(Provider):
 
         try:
             images_b64 = self._render_images_b64(file_path)
-            raw_output = self._extract_with_recovery(images_b64, template, instructions)
-            raw_output["subset_retries"] = self._subset_retries
+            budget = execution_budget()
+            with budget.activate():
+                raw_output = asyncio.run(budget.run_async(self._extract_async(images_b64, template, instructions)))
 
             completed_at = datetime.now()
             latency_ms = int((completed_at - started_at).total_seconds() * 1000)

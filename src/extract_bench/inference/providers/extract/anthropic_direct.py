@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import base64
 import copy
-import json
 import os
 from collections.abc import Mapping
 from datetime import datetime
@@ -44,6 +43,7 @@ from extract_bench.inference.providers.extract.parsed_text_source import (
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -333,24 +333,18 @@ class AnthropicDirectExtractProvider(Provider):
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             stop_reason = getattr(response, "stop_reason", None)
-            if stop_reason in {"refusal", "max_tokens"}:
+            if stop_reason == "refusal":
                 raise ProviderPermanentError(f"Anthropic extraction stopped before schema output: {stop_reason}")
 
             parsed_output = getattr(response, "parsed_output", None)
             if parsed_output is not None:
-                data = parsed_output
+                parsed = {"data": parsed_output, "finish_reason": stop_reason}
             else:
                 raw_text = self._text_from_response(response)
-                try:
-                    data = json.loads(raw_text)
-                except json.JSONDecodeError as e:
-                    raise ProviderPermanentError(
-                        f"Model returned non-JSON output despite structured-output request: {e}"
-                    ) from e
-
+                parsed = parse_model_json(raw_text, stop_reason, usage=usage)
             return {
                 **accounting,
-                "data": data,
+                **parsed,
                 "model": self._model,
                 USAGE: usage,
                 "_config": {

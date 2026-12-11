@@ -153,20 +153,18 @@ def test_anthropic_direct_usage_fields_and_cost_math(
     assert raw.raw_output["cost_per_page_usd"] == pytest.approx(raw.raw_output["cost_usd"])
 
 
-@pytest.mark.parametrize("stop_reason", ["refusal", "max_tokens"])
-def test_anthropic_direct_refusal_and_max_tokens_become_permanent_error(
+def test_anthropic_direct_refusal_is_a_permanent_error(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    stop_reason: str,
 ) -> None:
     source = tmp_path / "invoice.png"
     source.write_bytes(b"fake-image")
-    messages = _FakeMessages(response=_response(stop_reason=stop_reason))
+    messages = _FakeMessages(response=_response(stop_reason="refusal"))
     _patch_client(monkeypatch, messages)
 
     provider = anthropic_direct.AnthropicDirectExtractProvider("anthropic_extract", {"api_key": "test-key"})
 
-    with pytest.raises(ProviderPermanentError, match=stop_reason):
+    with pytest.raises(ProviderPermanentError, match="refusal"):
         provider.run_inference(_pipeline(), _request(str(source)))
 
 

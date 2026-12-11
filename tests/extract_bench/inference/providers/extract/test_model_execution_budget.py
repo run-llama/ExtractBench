@@ -100,16 +100,12 @@ def test_vllm_recovery_cannot_restart_budget(monkeypatch: pytest.MonkeyPatch, ca
     assert client.chat.completions.create.call_count == 1
 
 
-@pytest.mark.parametrize("subset_retries", [False, True])
 def test_nuextract_surfaces_image_limit_for_the_complete_document(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    subset_retries: bool,
 ) -> None:
     pipeline = get_pipeline("nuextract3_extract")
-    provider = nuextract3_extract.NuExtract3ExtractProvider(
-        pipeline.provider_name, {"server_url": "http://unused", "subset_retries": subset_retries}
-    )
+    provider = nuextract3_extract.NuExtract3ExtractProvider(pipeline.provider_name, {"server_url": "http://unused"})
     pdf = tmp_path / "doc.pdf"
     pdf.touch()
     request = InferenceRequest(
@@ -122,15 +118,9 @@ def test_nuextract_surfaces_image_limit_for_the_complete_document(
     api = AsyncMock(side_effect=[ProviderPermanentError("at most 1 image"), {"content": "{}"}])
     monkeypatch.setattr(provider, "_extract_async", api)
 
-    if subset_retries:
-        raw = provider.run_inference(pipeline, request)
-        assert raw.raw_output["full_input_error"] == "at most 1 image"
-        assert raw.raw_output["pages_truncated"] == 1
-        assert [call.args[0] for call in api.await_args_list] == [["one", "two"], ["one"]]
-    else:
-        with pytest.raises(ProviderPermanentError, match="at most 1 image"):
-            provider.run_inference(pipeline, request)
-        assert api.await_count == 1
+    with pytest.raises(ProviderPermanentError, match="at most 1 image"):
+        provider.run_inference(pipeline, request)
+    assert api.await_count == 1
 
 
 @pytest.mark.parametrize("output_cap", [None, 128])

@@ -52,7 +52,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
 )
-from extract_bench.inference.providers.extract.vllm_extract import parse_model_json
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -211,11 +211,12 @@ class KimiExtractProvider(Provider):
             parsed = parse_model_json(
                 content,
                 finish_reason,
-                {"content": content, "finish_reason": finish_reason, USAGE: usage},
+                usage=usage,
             )
             return {
                 **accounting,
                 **parsed,
+                USAGE: usage,
                 "model": self._model,
                 "_config": {
                     "provider": "kimi",

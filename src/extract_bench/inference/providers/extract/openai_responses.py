@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import base64
 import copy
-import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -63,6 +62,7 @@ from extract_bench.inference.providers.extract.parsed_text_source import (
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.extract_output import ExtractOutput
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -359,15 +359,8 @@ class OpenAIResponsesExtractProvider(Provider):
             )
         )
         with preserve_cost_on_error(raw_output):
-            # Parse the structured output.
-            raw_text = resp.output_text
-            try:
-                data = json.loads(raw_text)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(
-                    f"Model returned non-JSON output despite structured-output request: {e}"
-                ) from e
-        raw_output["data"] = data
+            reason = getattr(getattr(resp, "incomplete_details", None), "reason", None)
+            raw_output.update(parse_model_json(resp.output_text or "", reason, usage=raw_output[USAGE]))
         return raw_output
 
     # -- Provider interface -------------------------------------------------

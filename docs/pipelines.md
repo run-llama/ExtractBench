@@ -83,17 +83,7 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
-### Comparing subset retries
-
-vLLM, NuExtract3 and Kimi score recoverable values from the original response, including a response that stopped at its token limit. JSON repair runs locally. The default request uses the full document and schema.
-
-To measure the effect of retrying rejected inputs, opt in on a self-hosted vLLM or NuExtract3 pipeline. Both views use the same response whenever the full input produced one. Only the `with_retries` view can gain credit from a request with fewer pages, lower-resolution images or a reduced schema.
-
-```bash
-extract-bench inference run "$pipeline" --input_dir "$cases" --output_dir comparison --subset_retries
-extract-bench evaluation run --output_dir "comparison/full_input/$pipeline" --test_cases_dir "$cases" --pipeline_name "$pipeline"
-extract-bench evaluation run --output_dir "comparison/with_retries/$pipeline" --test_cases_dir "$cases" --pipeline_name "$pipeline"
-```
+The one-shot extraction pipelines score the recoverable values in the model’s original response, including responses stopped at a token limit. JSON repair runs locally. If the complete input exceeds a self-hosted endpoint’s context or image limit, the runner records the rejection.
 
 ## Parse Pipelines
 

@@ -40,6 +40,7 @@ from extract_bench.inference.providers.extract.parsed_text_source import (
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -165,20 +166,10 @@ class DeepSeekExtractProvider(Provider):
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             choice = response.choices[0]
             finish_reason = getattr(choice, "finish_reason", None)
-            if finish_reason == "length":
-                raise ProviderPermanentError(
-                    "DeepSeek hit max_tokens before completing the JSON response. Increase max_tokens."
-                )
-
             content = getattr(choice.message, "content", "") or ""
-            try:
-                data = json.loads(content)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(f"DeepSeek returned non-JSON output despite response_format: {e}") from e
-
             return {
                 **accounting,
-                "data": data,
+                **parse_model_json(content, finish_reason, usage=usage),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Mapping
 from datetime import datetime
@@ -39,6 +38,7 @@ from extract_bench.inference.providers.extract.parsed_text_source import (
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -148,10 +148,13 @@ class GeminiDirectExtractProvider(Provider):
 
         for candidate in getattr(response, "candidates", None) or []:
             content = getattr(candidate, "content", None)
-            for part in getattr(content, "parts", None) or []:
-                part_text = getattr(part, "text", None)
-                if isinstance(part_text, str) and part_text:
-                    return part_text
+            parts = [
+                part.text
+                for part in getattr(content, "parts", None) or []
+                if isinstance(getattr(part, "text", None), str) and not getattr(part, "thought", False)
+            ]
+            if len(parts) > 0:
+                return "".join(parts)
         return ""
 
     @staticmethod
@@ -232,23 +235,10 @@ class GeminiDirectExtractProvider(Provider):
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             finish_reason = self._finish_reason(response)
-            if finish_reason == "MAX_TOKENS":
-                raise ProviderPermanentError(
-                    "Gemini hit the provider/model output-token ceiling before completing the JSON response."
-                )
-
-            raw_text = self._extract_text(response)
-            try:
-                data = json.loads(raw_text)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(
-                    "Model returned non-JSON output despite structured-output request "
-                    f"(finish_reason={finish_reason}): {e}"
-                ) from e
-
+            content = self._extract_text(response)
             return {
                 **accounting,
-                "data": data,
+                **parse_model_json(content, finish_reason, usage=usage),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
