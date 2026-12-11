@@ -77,6 +77,8 @@ def test_sdk_poll_preserves_full_operator_cost_without_double_counting_parse(mon
             assert item_status["enum"] == ["paid", None]
             assert properties["items"]["items"]["properties"]["qty"]["type"] == ["string", "null"]
             assert body["config"]["baseProcessor"] == response["config"]["baseProcessor"]
+            assert body["config"]["baseVersion"] == pipeline.config["baseVersion"]
+            assert body["config"]["parseConfig"] == pipeline.config["parseConfig"]
             assert body["file"] == {"id": "file_test"}
             return httpx.Response(200, json=response)
         assert request.url.path == "/extract_runs/exr_test"
@@ -141,11 +143,12 @@ def test_sdk_poll_preserves_full_operator_cost_without_double_counting_parse(mon
     assert result.raw_output["extract_credits"] == 80
     assert result.raw_output["agent_usage_credits"] == 88
     assert result.raw_output["agent_usage_usd"] == 1.10
-    assert result.raw_output[COST_USD] == 3.10
-    assert result.raw_output[COST_PER_PAGE_USD] == 3.10 / 40
+    assert result.raw_output[COST_USD] == pytest.approx(2.48)
+    assert result.raw_output[COST_PER_PAGE_USD] == pytest.approx(2.48 / 40)
+    assert schema["properties"]["items"]["items"]["properties"]["status"]["enum"] == ["paid"]
     stats = {stat.name: stat.value for stat in build_operational_stats(result)}
     assert stats["agent_usage_usd"] == 1.10
-    assert stats[COST_USD] == 3.10
+    assert stats[COST_USD] == pytest.approx(2.48)
 
 
 def test_missing_rollup_does_not_add_parse_estimate_or_invent_agent_cost():
@@ -261,3 +264,72 @@ def test_failed_operator_retains_returned_billing(monkeypatch: pytest.MonkeyPatc
     assert accounting[COMPLETE] is (credits is not None)
     charges = [payload for event, payload in events if event == COST_COMPONENT_EVENT]
     assert len(charges) == (0 if credits is None else 1)
+
+
+def test_normalize_restores_adapted_citation_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Wrapped primitive arrays and aliased reserved keys must round-trip on citations as well as values."""
+    from datetime import UTC, datetime
+
+    from extract_bench.schemas.pipeline_io import RawInferenceResult
+
+    monkeypatch.setenv("EXTEND_API_KEY", "test")
+    pipeline = get_pipeline("extend_extract_operator")
+    provider = ExtendOperatorProvider("extend_operator", pipeline.config)
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(b"document")
+    request = InferenceRequest(
+        example_id="adapted_doc",
+        source_file_path=str(source),
+        product_type=ProductType.EXTRACT,
+        schema_override={
+            "type": "object",
+            "properties": {
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "rows": {
+                    "type": "array",
+                    "items": {"type": "object", "properties": {"id": {"type": "string"}}},
+                },
+            },
+        },
+    )
+    citation_box = {
+        "page": 1,
+        "pageWidth": 100,
+        "pageHeight": 100,
+        "referenceText": "OBS-1",
+        "polygon": [{"x": 10, "y": 10}, {"x": 20, "y": 10}, {"x": 20, "y": 20}, {"x": 10, "y": 20}],
+    }
+    raw_result = RawInferenceResult(
+        request=request,
+        pipeline=pipeline,
+        pipeline_name=pipeline.pipeline_name,
+        product_type=ProductType.EXTRACT,
+        raw_output={
+            "processor_run": {
+                "id": "exr_adapted",
+                "status": "PROCESSED",
+                "output": {
+                    "value": {
+                        "tags": [{"value": "urgent"}],
+                        "rows": [{"id_field": "OBS-1"}],
+                    },
+                    "metadata": {
+                        "tags[0].value": {"citations": [{**citation_box, "referenceText": "urgent"}]},
+                        "rows[0].id_field": {"citations": [citation_box]},
+                    },
+                },
+                "files": [{"metadata": {"pageCount": 1, "pageWidth": 100, "pageHeight": 100}}],
+            },
+            "_extend_metadata": {
+                "primitive_array_paths": {"tags": ["string"]},
+                "renamed_props": {"rows[items]": {"id_field": "id"}},
+            },
+        },
+        started_at=datetime.now(UTC),
+        completed_at=datetime.now(UTC),
+        latency_in_ms=100,
+    )
+
+    result = provider.normalize(raw_result)
+    assert result.output.extracted_data == {"tags": ["urgent"], "rows": [{"id": "OBS-1"}]}
+    assert [c.field_path for c in result.output.field_citations] == ["tags[0]", "rows[0].id"]
