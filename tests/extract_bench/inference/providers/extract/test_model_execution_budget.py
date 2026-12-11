@@ -12,6 +12,7 @@ pytest.importorskip("google.genai", reason="dev and runners extras required")
 pytest.importorskip("openai", reason="dev and runners extras required")
 
 from extract_bench.inference.limits import ExecutionBudget
+from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import gemini_direct, nuextract3_extract, openai_responses, vllm_extract
 
@@ -114,8 +115,16 @@ def test_nuextract_image_cap_recovery_stops_after_cancellation(monkeypatch: pyte
     assert len(calls) == 1
 
 
-def test_nuextract_http_timeout_uses_remaining_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    provider = nuextract3_extract.NuExtract3ExtractProvider("nuextract3_extract", {"server_url": "http://unused"})
+@pytest.mark.parametrize("output_cap", [None, 128])
+def test_nuextract_http_request_uses_remaining_time_and_only_explicit_token_caps(
+    monkeypatch: pytest.MonkeyPatch,
+    output_cap: int | None,
+) -> None:
+    pipeline = get_pipeline("nuextract3_extract")
+    config = {**pipeline.config, "server_url": "http://unused"}
+    if output_cap is not None:
+        config["max_tokens"] = output_cap
+    provider = nuextract3_extract.NuExtract3ExtractProvider(pipeline.provider_name, config)
     response = SimpleNamespace(status=200, json=AsyncMock(return_value={"choices": [{"message": {"content": "{}"}}]}))
     session = Mock()
     session.post.return_value = AsyncMock()
@@ -127,3 +136,8 @@ def test_nuextract_http_timeout_uses_remaining_budget(monkeypatch: pytest.Monkey
     with budget.activate():
         asyncio.run(provider._extract_async([], {}, ""))
     assert 0 < session.post.call_args.kwargs["timeout"].total <= 2
+    payload = session.post.call_args.kwargs["json"]
+    if output_cap is None:
+        assert "max_tokens" not in payload
+    else:
+        assert payload["max_tokens"] == output_cap

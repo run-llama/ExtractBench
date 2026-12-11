@@ -93,7 +93,10 @@ class KimiExtractProvider(Provider):
         self._dpi: int = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        self._max_tokens: int = int(self.base_config.get("max_tokens", 32768))
+        # Fireworks defaults to 2,048 tokens for K3, but allows the full remaining context.
+        # https://fireworks.ai/models/fireworks/kimi-k3
+        default_output = 1_048_576 if self._model == _FIREWORKS_KIMI_K3_MODEL else 32768
+        self._max_tokens: int = int(self.base_config.get("max_tokens", default_output))
         self._temperature: float = float(self.base_config.get("temperature", 0.0))
         # Kimi K3 is a reasoning model; its thinking tokens count against
         # max_tokens (they are part of completion_tokens), so heavy reasoning

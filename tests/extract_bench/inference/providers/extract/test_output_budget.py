@@ -113,3 +113,48 @@ def test_lower_bound_retry_reinstates_explicit_cap_after_shortening_input() -> N
 
     assert [call.kwargs.get("max_tokens") for call in api.call_args_list] == [512, None, 512]
     assert result["pages_sent"] < 17
+
+
+def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_path: Path) -> None:
+    import json
+
+    import httpx
+    from openai import OpenAI
+
+    from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider
+
+    requests = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        requests.append((request.url.path, body))
+        if len(requests) == 1:
+            return httpx.Response(400, json={"error": {"message": "Request exceeds context length"}})
+        if request.url.path == "/v1/tokenize":
+            return httpx.Response(200, json={"count": 300_000, "max_model_len": 1_048_576})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
+            },
+        )
+
+    spec = get_pipeline("glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file")
+    provider = GLMDeepInfraExtractProvider(spec.provider_name, {**spec.config, "api_key": "test"})
+    image = tmp_path / "page.png"
+    image.write_bytes(b"page")
+    with OpenAI(
+        base_url="https://api.deepinfra.com/v1/openai",
+        api_key="test",
+        http_client=httpx.Client(transport=httpx.MockTransport(serve)),
+    ) as client:
+        provider._client = client
+        result = provider._call_api({}, image)
+
+    (first_path, first), (count_path, count), (retry_path, retry) = requests
+    assert first_path == retry_path == "/v1/openai/chat/completions"
+    assert count_path == "/v1/tokenize"
+    assert count["add_generation_prompt"] is True
+    assert first["messages"] == count["messages"] == retry["messages"]
+    assert first["max_tokens"] == 1_048_576
+    assert retry["max_tokens"] == result["_config"]["max_tokens"] == 748_576

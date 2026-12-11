@@ -33,7 +33,7 @@ from extract_bench.inference.cost_contract import (
     EXTRACT_COST_USD,
     USAGE,
 )
-from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
+from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -192,6 +192,15 @@ class GLMZaiExtractProvider(Provider):
             f"{self._user_instruction}"
         )
 
+    def _context_headroom(
+        self,
+        error: BadRequestError,
+        messages: list[dict[str, Any]],
+        budget: ExecutionBudget,
+    ) -> int | None:
+        counts = _CONTEXT_OVERFLOW.search(error.message)
+        return int(counts[1]) - int(counts[2]) if counts is not None else None
+
     def _call_api(self, schema: dict[str, Any], source_path: Path) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
@@ -219,11 +228,10 @@ class GLMZaiExtractProvider(Provider):
         try:
             response = self._client.chat.completions.create(**kwargs)
         except BadRequestError as exc:
-            counts = _CONTEXT_OVERFLOW.search(exc.message)
-            if counts is None or self._max_tokens is None:
+            if self._max_tokens is None:
                 raise
-            remaining = int(counts[1]) - int(counts[2])
-            if not 0 < remaining < self._max_tokens:
+            remaining = self._context_headroom(exc, kwargs["messages"], budget)
+            if remaining is None or not 0 < remaining < self._max_tokens:
                 raise
             kwargs["max_tokens"] = remaining
             kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
@@ -385,6 +393,8 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
     """
 
     DEFAULT_MODEL = _DEEPINFRA_GLM_5_3_FLASH_MODEL
+    # max_output_tokens from https://api.deepinfra.com/models/zai-org/GLM-5.3-Flash
+    DEFAULT_MAX_TOKENS = 1_048_576
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         cfg = dict(base_config or {})
@@ -409,6 +419,27 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
             timeout=self._api_timeout_s,
             max_retries=self._api_max_retries,
         )
+
+    def _context_headroom(
+        self,
+        error: BadRequestError,
+        messages: list[dict[str, Any]],
+        budget: ExecutionBudget,
+    ) -> int | None:
+        remaining = super()._context_headroom(error, messages, budget)
+        if remaining is not None or self._base_url.rstrip("/") != _DEEPINFRA_BASE_URL:
+            return remaining
+        if not re.search(r"context (?:window|length)|maximum sequence length", error.message, re.IGNORECASE):
+            return None
+        # DeepInfra's /v1/tokenize accepts the original multimodal chat messages
+        # and reports both count and max_model_len. Include the assistant header.
+        counts = self._client.post(
+            "https://api.deepinfra.com/v1/tokenize",
+            cast_to=object,
+            body={"model": self._model, "messages": messages, "add_generation_prompt": True},
+            options={"timeout": min(self._api_timeout_s, budget.remaining())},
+        )
+        return int(counts["max_model_len"]) - int(counts["count"])
 
     @staticmethod
     def _pricing_for_model(model: str) -> tuple[float, float, float]:

@@ -164,7 +164,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "claude-haiku-4-5-20251001",
                 "additional_properties_false": True,
                 "all_properties_required": True,
-                "max_tokens": 32768,
             },
         )
     )
@@ -216,7 +215,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "zai-org/GLM-5.3-Flash",
                 "additional_properties_false": True,
                 "dpi": 150,
-                "max_tokens": 131072,
             },
         )
     )
@@ -275,7 +273,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "base_url": "https://api.fireworks.ai/inference/v1",
                 "input_mode": "parsed_text",
                 "thinking_type": "disabled",
-                "max_tokens": 131072,
+                # Fireworks fits the requested output to the remaining 1M context.
+                "max_tokens": 1_048_576,
                 "max_cost_usd": 5.00,
             },
         )
@@ -450,7 +449,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
 
     # Tencent Hy4 in the pi coding agent, on TokenHub's OpenAI-compatible
     # endpoint. Reasoning is pinned to "high" (Hy4's default). Prices are
-    # TokenHub's list rates in USD per million tokens; context is Hy4's input cap.
+    # TokenHub's list rates in USD per million tokens; Pi takes the total context window including output.
     register_fn(
         _pipeline_spec(
             pipeline_name="pi_extract_hy4_vision_evidence",
@@ -460,8 +459,9 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "base_url": "https://tokenhub-intl.tencentcloudmaas.com/v1",
                 "provider_label": "tencent-tokenhub",
                 "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                "context_window": 960000,
-                "max_tokens": 32768,
+                # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
+                "context_window": 1_048_576,
+                "max_tokens": 65_536,
                 "max_cost_usd": None,
                 "input_price_per_1m": 0.834,
                 "output_price_per_1m": 2.501,
@@ -1035,9 +1035,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
     # one-shots above, Kimi is a hosted cloud VLM on Fireworks' OpenAI-compatible
     # API (kimi_extract provider). Pages are rasterized and sent as images in one
     # call; output is json_object because Kimi does not honor json_schema guided
-    # decoding on Fireworks, and Fireworks rejects PDF file inputs. max_tokens is
-    # Kimi's max output so a long-list doc is never truncated even with the
-    # model's default chain-of-thought; pricing is flat across the 1M context.
+    # decoding on Fireworks, and Fireworks rejects PDF file inputs.
+    # Fireworks fits the output budget to the remaining context after tokenization.
     register_fn(
         _pipeline_spec(
             pipeline_name="kimi_k3_extract_oneshot_structured_output_file",
@@ -1045,7 +1044,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={
                 "model": "accounts/fireworks/models/kimi-k3",
                 "additional_properties_false": True,
-                "max_tokens": 131072,
             },
         )
     )
@@ -1058,8 +1056,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             provider_name="nuextract3_extract",
             config={
                 "endpoint_env_var": "NUEXTRACT3_SERVER_URL",
-                # Shared open-weight 32k output budget (provider default is 100k).
-                "max_tokens": 32768,
             },
         )
     )

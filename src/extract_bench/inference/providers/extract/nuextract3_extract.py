@@ -512,8 +512,7 @@ class NuExtract3ExtractProvider(Provider):
         - dpi (int, default=150): DPI for PDF-to-image rendering.
         - max_pages (int | None, default=None): optional page cap; uncapped by
           default — server rejections are recovered by dropping trailing pages.
-        - max_tokens (int, default=100000): max output tokens — large enough for
-          a long holdings array (server context is 262144).
+        - max_tokens (int, optional): caller-specified output ceiling. Omit to use the server budget.
         - temperature (float, default=0.2): sampling temperature (non-thinking).
         - enable_thinking (bool, default=False): NuExtract reasoning mode.
         - api_key_env (str, default="VLLM_API_KEY"): env var for the API key.
@@ -542,7 +541,8 @@ class NuExtract3ExtractProvider(Provider):
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        self._max_tokens = int(self.base_config.get("max_tokens", 100000))
+        max_tokens = self.base_config.get("max_tokens")
+        self._max_tokens = int(max_tokens) if max_tokens is not None else None
         self._temperature = float(self.base_config.get("temperature", 0.2))
         self._enable_thinking = bool(self.base_config.get("enable_thinking", False))
 
@@ -601,7 +601,6 @@ class NuExtract3ExtractProvider(Provider):
             "model": self._model,
             "messages": [{"role": "user", "content": content}],
             "temperature": self._temperature,
-            "max_tokens": self._max_tokens,
             "stream": False,
             # NuExtract selects structured-extraction by passing a template
             # (vLLM OpenAI extension — top-level request field).
@@ -611,6 +610,9 @@ class NuExtract3ExtractProvider(Provider):
                 "enable_thinking": self._enable_thinking,
             },
         }
+
+        if self._max_tokens is not None:
+            payload["max_tokens"] = self._max_tokens
 
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if self._api_key:

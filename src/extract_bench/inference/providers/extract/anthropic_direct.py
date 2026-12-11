@@ -155,7 +155,9 @@ class AnthropicDirectExtractProvider(Provider):
         self._all_properties_required: bool = bool(self.base_config.get("all_properties_required", True))
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
-        self._max_tokens: int = int(self.base_config.get("max_tokens", 8192))
+        # The Messages API requires max_tokens. Haiku 4.5 supports 64,000 output tokens.
+        default_output = 64_000 if self._model == self.DEFAULT_MODEL else 8192
+        self._max_tokens: int = int(self.base_config.get("max_tokens", default_output))
         self._thinking = self.base_config.get("thinking")
         self._effort = self.base_config.get("effort")
 
