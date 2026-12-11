@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import copy
 import os
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -38,6 +39,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     page_count,
     pricing_for_model,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_size_error, is_transient
 from extract_bench.inference.providers.extract.parsed_text_source import (
     ParsedDocumentText,
     ParseTextSource,
@@ -307,20 +309,35 @@ class AnthropicDirectExtractProvider(Provider):
             content, use_pdf_beta = self._message_content(source_path)
         else:
             raise ProviderPermanentError("_call_api requires source_path or document_text")
-        remaining = execution_budget().remaining()
-        kwargs = {
+        budget = execution_budget()
+        kwargs: dict[str, Any] = {
             "model": self._model,
             "max_tokens": self._max_tokens,
             "system": self._system_prompt,
-            "timeout": httpx.Timeout(remaining, connect=min(5.0, remaining)),
             "messages": [{"role": "user", "content": content}],
             "output_config": self._output_config(schema),
             **self._extra_kwargs(),
         }
+        messages = self._client.beta.messages if use_pdf_beta else self._client.messages
         if use_pdf_beta:
-            response = self._client.beta.messages.create(betas=["pdfs-2024-09-25"], **kwargs)
-        else:
-            response = self._client.messages.create(**kwargs)
+            kwargs["betas"] = ["pdfs-2024-09-25"]
+
+        def send() -> Any:
+            remaining = budget.remaining()
+            return messages.create(timeout=httpx.Timeout(remaining, connect=min(5.0, remaining)), **kwargs)
+
+        try:
+            response = send()
+        except Exception as exc:
+            # A combined input + output rejection can leave room for a shorter answer.
+            counts = re.search(r"(\d+) \+ (\d+) > (\d+)", str(exc))
+            if not is_size_error(exc) or counts is None or int(counts[2]) != self._max_tokens:
+                raise
+            available = int(counts[3]) - int(counts[1])
+            if not 0 < available < self._max_tokens:
+                raise
+            kwargs["max_tokens"] = available
+            response = send()
 
         usage = self._usage_from_response(response)
         cost_usd = self._estimate_extract_cost_usd(usage)
@@ -352,7 +369,7 @@ class AnthropicDirectExtractProvider(Provider):
                     "all_properties_required": self._all_properties_required,
                     "strict": self._strict,
                     "schema_name": self._schema_name,
-                    "max_tokens": self._max_tokens,
+                    "max_tokens": kwargs["max_tokens"],
                     "thinking": self._thinking,
                     "effort": self._effort,
                     "input_price_per_1m": self._input_price_per_1m,
@@ -382,9 +399,17 @@ class AnthropicDirectExtractProvider(Provider):
         try:
             if self._parse_text_source is not None:
                 parsed_doc = self._parse_text_source.parse(request)
-                raw_output = self._call_api(schema, document_text=parsed_doc.text)
+                raw_output = fit_input(
+                    schema,
+                    parsed_doc.text,
+                    lambda fields, text, _: self._call_api(fields, document_text=text),
+                )
             else:
-                raw_output = self._call_api(schema, source_path=file_path)
+                raw_output = fit_input(
+                    schema,
+                    file_path,
+                    lambda fields, path, _: self._call_api(fields, source_path=path),
+                )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:
                 parsed_doc.add_error_cost(error)
@@ -402,19 +427,7 @@ class AnthropicDirectExtractProvider(Provider):
                     "This schema is too large for Haiku direct extract; consider migrating to "
                     f"tool-use input schemas. Original error: {e}"
                 ) from e
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "529",
-                "429",
-                "rate limit",
-                "rate_limit",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during Anthropic extraction: {e}") from e
             raise ProviderPermanentError(f"Error during Anthropic extraction: {e}") from e
 

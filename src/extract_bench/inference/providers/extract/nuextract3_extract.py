@@ -34,6 +34,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.response_json import salvage_truncated_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.extract_output import ExtractOutput
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -103,76 +104,6 @@ _REGION_COUNTRIES = {
     "RU",
     "PL",
 }
-
-
-def _repair_truncated_json_object(text: str) -> dict[str, Any] | None:
-    """Best-effort recovery of a truncated / trailing-garbage JSON object.
-
-    Large extractions (e.g. a 13F with hundreds of holdings) can exceed the
-    output-token budget and get cut mid-array, and models occasionally append
-    junk after a valid object. We recover the top-level fields plus every
-    complete array element before the cut by truncating at successive value/
-    container boundaries (latest first), closing any still-open brackets, and
-    returning the first prefix that parses to an object. Returns ``None`` if
-    nothing parseable can be salvaged.
-    """
-    start = text.find("{")
-    if start < 0:
-        return None
-    s = text[start:]
-
-    # Collect candidate cut points: the index just after every completed string
-    # or closed container — i.e. positions we can truncate at and then re-close.
-    boundaries: list[int] = []
-    in_str = False
-    esc = False
-    for i, ch in enumerate(s):
-        if in_str:
-            if esc:
-                esc = False
-            elif ch == "\\":
-                esc = True
-            elif ch == '"':
-                in_str = False
-                boundaries.append(i + 1)
-            continue
-        if ch == '"':
-            in_str = True
-        elif ch in "}]":
-            boundaries.append(i + 1)
-
-    # Try the latest boundaries first; the valid cut is usually within a handful
-    # of the truncation point. Cap attempts so a pathological output stays cheap.
-    for cut in list(reversed(boundaries))[:300]:
-        prefix = s[:cut]
-        stack: list[str] = []
-        p_in_str = False
-        p_esc = False
-        for ch in prefix:
-            if p_in_str:
-                if p_esc:
-                    p_esc = False
-                elif ch == "\\":
-                    p_esc = True
-                elif ch == '"':
-                    p_in_str = False
-                continue
-            if ch == '"':
-                p_in_str = True
-            elif ch == "{":
-                stack.append("}")
-            elif ch == "[":
-                stack.append("]")
-            elif ch in "}]" and stack:
-                stack.pop()
-        candidate = re.sub(r"[,\s]+$", "", prefix) + "".join(reversed(stack))
-        try:
-            parsed = json.loads(candidate)
-        except Exception:
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
 
 
 def _json_schema_to_nuextract_template_and_instructions(schema: Any) -> tuple[Any, str]:
@@ -626,7 +557,7 @@ class NuExtract3ExtractProvider(Provider):
             ) as resp:
                 if resp.status != 200:
                     error_text = await resp.text()
-                    if resp.status in (408, 429, 502, 503, 504):
+                    if resp.status in (408, 429) or 500 <= resp.status < 600:
                         raise ProviderTransientError(f"HTTP {resp.status}: {error_text[:2000]}")
                     raise ProviderPermanentError(f"HTTP {resp.status}: {error_text[:2000]}")
 
@@ -757,11 +688,16 @@ class NuExtract3ExtractProvider(Provider):
             if isinstance(parsed, dict):
                 return parsed
 
-        # Salvage: recover top-level fields + complete array elements before a cut.
         for cand in candidates:
-            repaired = _repair_truncated_json_object(cand)
-            if repaired is not None:
-                return repaired
+            start = cand.find("{")
+            if start < 0:
+                continue
+            try:
+                parsed, _ = json.JSONDecoder().raw_decode(cand[start:])
+            except json.JSONDecodeError:
+                parsed = salvage_truncated_json(cand[start:])
+            if isinstance(parsed, dict):
+                return parsed
         return None
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:

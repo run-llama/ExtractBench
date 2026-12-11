@@ -20,9 +20,6 @@ DEEPSEEK_API_KEY (the existing Fireworks-backed key).
 
 from __future__ import annotations
 
-import base64
-import io
-import json
 import os
 from datetime import datetime
 from pathlib import Path
@@ -47,11 +44,11 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
-    IMAGE_EXTENSIONS,
     add_additional_properties_false,
     normalize_extract_result,
     page_count,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient, prompt_schema, render_pages
 from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -92,8 +89,8 @@ class KimiExtractProvider(Provider):
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
         # Fireworks defaults to 2,048 tokens for K3, but allows the full remaining context.
         # https://fireworks.ai/models/fireworks/kimi-k3
-        default_output = 1_048_576 if self._model == _FIREWORKS_KIMI_K3_MODEL else 32768
-        self._max_tokens: int = int(self.base_config.get("max_tokens", default_output))
+        default_budget = 1_048_576 if self._model == _FIREWORKS_KIMI_K3_MODEL else 32768
+        self._max_tokens: int = int(self.base_config.get("max_tokens", default_budget))
         self._temperature: float = float(self.base_config.get("temperature", 0.0))
         # Kimi K3 is a reasoning model; its thinking tokens count against
         # max_tokens (they are part of completion_tokens), so heavy reasoning
@@ -129,51 +126,23 @@ class KimiExtractProvider(Provider):
             return add_additional_properties_false(schema)
         return schema
 
-    def _render_page_images(self, source_path: Path) -> list[str]:
-        """Return a list of base64-encoded PNGs, one per (capped) page."""
-        ext = source_path.suffix.lower()
-        if ext in IMAGE_EXTENSIONS:
-            return [base64.b64encode(source_path.read_bytes()).decode("utf-8")]
-        if ext != ".pdf":
-            raise ProviderPermanentError(
-                f"kimi_extract supports PDFs and {set(IMAGE_EXTENSIONS)}, got {source_path.suffix}"
-            )
-        try:
-            from pdf2image import convert_from_path
-        except ImportError as e:
-            raise ProviderPermanentError("pdf2image is required for kimi_extract.") from e
-
-        try:
-            images = convert_from_path(str(source_path), dpi=self._dpi)
-        except Exception as e:
-            raise ProviderPermanentError(f"Error converting PDF to images: {e}") from e
-        if not images:
-            raise ProviderPermanentError(f"No pages found in PDF: {source_path}")
-        if self._max_pages is not None:
-            images = images[: self._max_pages]
-
-        out: list[str] = []
-        for img in images:
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
-        return out
-
-    def _build_user_content(self, page_images: list[str], schema: dict[str, Any]) -> list[dict[str, Any]]:
+    def _build_user_content(
+        self, page_images: list[str], schema: dict[str, Any], compact: bool
+    ) -> list[dict[str, Any]]:
         content: list[dict[str, Any]] = [
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}} for b64 in page_images
         ]
         text = (
             "Extract every field from the attached document page image(s) according to the JSON schema below.\n\n"
             "JSON schema:\n"
-            f"{json.dumps(schema, indent=2)}\n\n"
+            f"{prompt_schema(schema, compact)}\n\n"
             "Return only one valid JSON object matching the schema. Do not wrap it in markdown fences.\n\n"
             f"{self._user_instruction}"
         )
         content.append({"type": "text", "text": text})
         return content
 
-    def _call_api(self, schema: dict[str, Any], page_images: list[str]) -> dict[str, Any]:
+    def _call_api(self, schema: dict[str, Any], page_images: list[str], compact: bool = False) -> dict[str, Any]:
         # Build the request as a dict and splat it in: the OpenAI SDK's typed
         # create() overloads reject our list/dict message + response_format shapes
         # under strict mypy (same approach as vllm_extract / deepseek_extract).
@@ -183,7 +152,7 @@ class KimiExtractProvider(Provider):
             "max_tokens": self._max_tokens,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
-                {"role": "user", "content": self._build_user_content(page_images, schema)},
+                {"role": "user", "content": self._build_user_content(page_images, schema, compact)},
             ],
             "response_format": {"type": "json_object"},
         }
@@ -304,24 +273,12 @@ class KimiExtractProvider(Provider):
         schema = self._prepare_schema(request.schema_override)
 
         try:
-            page_images = self._render_page_images(file_path)
-            raw_output = self._call_api(schema, page_images)
+            page_images = render_pages(file_path, self._dpi, self._max_pages)
+            raw_output = fit_input(schema, page_images, self._call_api, inline_schema=True)
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "429",
-                "rate limit",
-                "rate_limit",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during Kimi extraction: {e}") from e
             raise ProviderPermanentError(f"Error during Kimi extraction: {e}") from e
 

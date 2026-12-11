@@ -14,9 +14,6 @@ prompt so the model sees the field names/descriptions.
 
 from __future__ import annotations
 
-import base64
-import io
-import json
 import os
 import re
 from datetime import datetime
@@ -35,10 +32,16 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
-    IMAGE_EXTENSIONS,
     add_additional_properties_false,
     normalize_extract_result,
     page_count,
+)
+from extract_bench.inference.providers.extract.input_fitting import (
+    fit_input,
+    is_size_error,
+    is_transient,
+    prompt_schema,
+    render_pages,
 )
 from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
@@ -134,46 +137,13 @@ class VLLMExtractProvider(Provider):
             return add_additional_properties_false(schema)
         return schema
 
-    def _render_page_images(self, source_path: Path) -> list[str]:
-        """Return a list of base64-encoded PNGs, one per (capped) page."""
-        ext = source_path.suffix.lower()
-        if ext in IMAGE_EXTENSIONS:
-            return [base64.b64encode(source_path.read_bytes()).decode("utf-8")]
-        if ext != ".pdf":
-            raise ProviderPermanentError(
-                f"vllm_extract supports PDFs and {set(IMAGE_EXTENSIONS)}, got {source_path.suffix}"
-            )
-        try:
-            from pdf2image import convert_from_path
-        except ImportError as e:
-            raise ProviderPermanentError("pdf2image is required for vllm_extract.") from e
-
-        try:
-            images = convert_from_path(str(source_path), dpi=self._dpi)
-        except Exception as e:
-            raise ProviderPermanentError(f"Error converting PDF to images: {e}") from e
-        if not images:
-            raise ProviderPermanentError(f"No pages found in PDF: {source_path}")
-        if self._max_pages is not None:
-            images = images[: self._max_pages]
-
-        out: list[str] = []
-        for img in images:
-            buf = io.BytesIO()
-            img.save(buf, format="PNG")
-            out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
-        return out
-
     def _build_user_content(
         self, page_images: list[str], schema: dict[str, Any], compact_schema: bool = False
     ) -> list[dict[str, Any]]:
         content: list[dict[str, Any]] = [
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}} for b64 in page_images
         ]
-        # Compact separators only in the context-recovery path: identical schema,
-        # ~30% fewer tokens. The default stays pretty-printed so the prompt
-        # matches the other one-shot pipelines byte for byte.
-        schema_text = json.dumps(schema, separators=(",", ":")) if compact_schema else json.dumps(schema, indent=2)
+        schema_text = prompt_schema(schema, compact_schema)
         text = (
             "Extract every field from the attached document page image(s) according to the JSON schema below.\n\n"
             "JSON schema:\n"
@@ -183,74 +153,6 @@ class VLLMExtractProvider(Provider):
         )
         content.append({"type": "text", "text": text})
         return content
-
-    @staticmethod
-    def _collect_refs(node: Any, out: set[str]) -> None:
-        """Collect every ``#/$defs/<name>`` (or ``definitions``) target in a subtree."""
-        if isinstance(node, dict):
-            ref = node.get("$ref")
-            if isinstance(ref, str) and ref.startswith("#/"):
-                out.add(ref.rsplit("/", 1)[-1])
-            for v in node.values():
-                VLLMExtractProvider._collect_refs(v, out)
-        elif isinstance(node, list):
-            for v in node:
-                VLLMExtractProvider._collect_refs(v, out)
-
-    @classmethod
-    def _gc_defs(cls, schema: dict[str, Any]) -> dict[str, Any]:
-        """Drop ``$defs``/``definitions`` entries nothing reachable references.
-
-        Extract schemas keep one shared definitions block, so pruning properties
-        alone barely shrinks the payload — the definitions they pointed at stay
-        behind. Resolve which are still reachable (transitively) and drop the rest.
-        """
-        out = dict(schema)
-        for key in ("$defs", "definitions"):
-            defs = out.get(key)
-            if not isinstance(defs, dict) or not defs:
-                continue
-            body = {k: v for k, v in out.items() if k not in ("$defs", "definitions")}
-            reachable: set[str] = set()
-            cls._collect_refs(body, reachable)
-            frontier = list(reachable)
-            while frontier:
-                name = frontier.pop()
-                target = defs.get(name)
-                if target is None:
-                    continue
-                found: set[str] = set()
-                cls._collect_refs(target, found)
-                for f in found - reachable:
-                    reachable.add(f)
-                    frontier.append(f)
-            out[key] = {k: v for k, v in defs.items() if k in reachable}
-        return out
-
-    @staticmethod
-    def _prune_schema(schema: dict[str, Any]) -> dict[str, Any] | None:
-        """Drop the trailing half of the schema's top-level properties.
-
-        Some ground-truth schemas (full-coverage tax forms) serialize to more
-        tokens than the whole context window, so the request can never fit no
-        matter how the images are handled. Asking for fewer fields is the same
-        bargain we already make with pages and output tokens: a partial
-        extraction scores what it found instead of failing the document.
-        Returns None when there is nothing left to prune.
-        """
-        props = schema.get("properties")
-        if not isinstance(props, dict) or len(props) <= 1:
-            return None
-        keys = list(props)
-        keep = keys[: max(1, len(keys) // 2)]
-        pruned = dict(schema)
-        pruned["properties"] = {k: props[k] for k in keep}
-        required = schema.get("required")
-        if isinstance(required, list):
-            pruned["required"] = [r for r in required if r in keep]
-        # Dropping properties orphans the definitions they referenced; without
-        # this the payload barely shrinks.
-        return VLLMExtractProvider._gc_defs(pruned)
 
     def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
         if not self._structured_output:
@@ -345,100 +247,25 @@ class VLLMExtractProvider(Provider):
             return None
         return int(limit.group(1)) - int(inp["count"]), inp["lower_bound"] is None
 
-    _DOWNSCALE_FACTOR = 0.75
-    _MAX_DOWNSCALE_ROUNDS = 4
-    # Above this page count, dropping trailing pages is cheaper than resizing
-    # every page (and is the path already validated on the 192-page documents).
-    _DROP_BEFORE_SCALE_PAGES = 16
-    # ~25k tokens of schema text: past this the schema, not the pages, is what
-    # blows the context, so shrink it before touching the images.
-    _HUGE_SCHEMA_CHARS = 100_000
-    _MAX_SCHEMA_PRUNE_ROUNDS = 12
-
-    @classmethod
-    def _downscale_page_images(cls, page_images: list[str]) -> list[str]:
-        """Return the pages re-encoded at ``_DOWNSCALE_FACTOR`` linear scale."""
-        from PIL import Image
-
-        out: list[str] = []
-        for b64 in page_images:
-            img = Image.open(io.BytesIO(base64.b64decode(b64)))
-            w, h = img.size
-            new_size = (max(64, int(w * cls._DOWNSCALE_FACTOR)), max(64, int(h * cls._DOWNSCALE_FACTOR)))
-            resized = img.resize(new_size)
-            buf = io.BytesIO()
-            resized.save(buf, format="PNG")
-            out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
-        return out
-
-    _CONTEXT_ERROR_MARKERS = (
-        "context length",
-        "maximum model length",
-        "context window",
-        "longer than the maximum",
-        "too many tokens",
-    )
-
     def _call_api_fitting_context(self, schema: dict[str, Any], page_images: list[str]) -> dict[str, Any]:
-        """Fit rejected requests within one document budget. The first completion is final."""
-        pages = page_images
-        compact = False
-        scale_rounds = prune_rounds = 0
+        return fit_input(schema, page_images, self._fit_output, inline_schema=True)
+
+    def _fit_output(self, schema: dict[str, Any], pages: list[str], compact: bool) -> dict[str, Any]:
         cap = self._max_tokens
-        first_error = None
-        with execution_budget().activate():
-            while True:
-                try:
-                    response = self._call_api(schema, pages, cap, compact)
-                    break
-                except Exception as exc:
-                    message = str(exc)
-                    if not any(marker in message.lower() for marker in self._CONTEXT_ERROR_MARKERS):
-                        raise
-
-                    # An explicit output reservation can overflow even when every input token fits.
-                    if cap is not None:
-                        remaining = self._remaining_context(message)
-                        if remaining is not None and 0 < remaining[0] < cap:
-                            tokens, exact = remaining
-                            cap = tokens if exact else None
-                            continue
-
-                    if first_error is None:
-                        first_error = message
-                    cap = self._max_tokens
-                    if not compact and len(json.dumps(schema)) > self._HUGE_SCHEMA_CHARS:
-                        compact = True
-                        continue
-                    if compact and prune_rounds < self._MAX_SCHEMA_PRUNE_ROUNDS:
-                        smaller = self._prune_schema(schema)
-                        if smaller is not None:
-                            schema = smaller
-                            prune_rounds += 1
-                            continue
-
-                    if len(pages) <= self._DROP_BEFORE_SCALE_PAGES and scale_rounds < self._MAX_DOWNSCALE_ROUNDS:
-                        pages = self._downscale_page_images(pages)
-                        scale_rounds += 1
-                    elif len(pages) > 1:
-                        pages = pages[: len(pages) * 3 // 4]
-                    else:
-                        raise
+        try:
+            response = self._call_api(schema, pages, cap, compact)
+        except Exception as exc:
+            remaining = self._remaining_context(str(exc))
+            if cap is None or remaining is None or not 0 < remaining[0] < cap or not is_size_error(exc):
+                raise
+            # Only the server knows the exact remainder for a lower-bound prompt count.
+            tokens, exact = remaining
+            cap = tokens if exact else None
+            response = self._call_api(schema, pages, cap, compact)
 
         result = self._parse_response(response, cap)
         if cap is not None and cap != self._max_tokens:
             result["max_tokens_fitted"] = cap
-        if first_error is not None:
-            result.update(
-                full_input_error=first_error,
-                pages_truncated=len(page_images) - len(pages),
-                pages_sent=len(pages),
-                schema_pruned_rounds=prune_rounds,
-                schema_fields_sent=len(schema.get("properties", {})),
-                image_downscale_rounds=scale_rounds,
-            )
-            if len(pages) < len(page_images) or scale_rounds > 0 or prune_rounds > 0:
-                result["truncated"] = True
         return result
 
     # -- Provider interface -------------------------------------------------
@@ -462,38 +289,12 @@ class VLLMExtractProvider(Provider):
         schema = self._prepare_schema(request.schema_override)
 
         try:
-            page_images = self._render_page_images(file_path)
+            page_images = render_pages(file_path, self._dpi, self._max_pages)
             raw_output = self._call_api_fitting_context(schema, page_images)
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "429",
-                "rate limit",
-                "rate_limit",
-                # A self-hosted vLLM web endpoint can drop a request in flight
-                # (observed as HTTP 408 with body "Missing request, possibly due
-                # to expiry or cancellation"); an immediate retry succeeds.
-                "408",
-                "missing request",
-                # A vLLM engine crash (e.g. CUDA OOM under a heavy multi-image
-                # batch) 500s every in-flight request at once; the container
-                # restarts and an immediate retry succeeds, so treat these as
-                # transient rather than failing the documents.
-                "enginecore",
-                "internal server error",
-                "internalservererror",
-                "terminated by signal",
-                "lost track of input",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during vLLM extraction: {e}") from e
             raise ProviderPermanentError(f"Error during vLLM extraction: {e}") from e
 

@@ -183,3 +183,109 @@ def test_length_stop_credits_original_response_without_a_retry(content: str, ada
     assert raw["finish_reason"] == "length"
     assert raw["content"] == content
     assert api.call_count == 1
+
+
+def test_hosted_pdf_retries_page_limit_then_stops_on_first_partial_answer(tmp_path: Path) -> None:
+    import base64
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+
+    from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
+    from extract_bench.schemas.pipeline_io import InferenceRequest
+
+    source = tmp_path / "pages.pdf"
+    writer = PdfWriter()
+    for width in (110, 120, 130):
+        writer.add_blank_page(width, 200)
+    writer.write(source)
+    original = source.read_bytes()
+    provider = AnthropicDirectExtractProvider("anthropic_extract", {"api_key": "test"})
+    response = SimpleNamespace(stop_reason="max_tokens", content=[SimpleNamespace(type="text", text='{"a":1,')])
+    api = Mock(side_effect=[RuntimeError("At most 2 pages are allowed"), response])
+    provider._client.beta.messages.create = api
+    raw = provider.run_inference(
+        get_pipeline("anthropic_haiku_4_5_extract_oneshot_structured_output_file"),
+        InferenceRequest(
+            example_id="doc",
+            product_type="extract",
+            source_file_path=str(source),
+            schema_override={"type": "object", "properties": {"a": {"type": "integer"}}},
+        ),
+    ).raw_output
+    widths = []
+    for call in api.call_args_list:
+        payload = call.kwargs["messages"][0]["content"][0]["source"]["data"]
+        widths.append([page.mediabox.width for page in PdfReader(io.BytesIO(base64.b64decode(payload))).pages])
+    assert widths == [[110, 120, 130], [110, 120]]
+    assert source.read_bytes() == original
+    assert raw["data"] == {"a": 1}
+    assert raw["pages_truncated"] == 1
+    assert raw["num_pages"] == 3
+
+
+def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path) -> None:
+    from extract_bench.inference.limits import ExecutionBudget
+    from extract_bench.inference.providers.extract.deepseek_extract import DeepSeekExtractProvider
+    from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText, render_paged_markdown
+    from extract_bench.schemas.pipeline_io import InferenceRequest
+
+    provider = DeepSeekExtractProvider("deepseek_extract", {"api_key": "test"})
+    source = tmp_path / "doc.pdf"
+    source.touch()
+    text = render_paged_markdown([(1, "alpha"), (2, "beta")])
+    parse = Mock(return_value=ParsedDocumentText(text, 2, 0.5))
+    provider._parse_text_source.parse = parse
+    api = Mock(side_effect=[RuntimeError("Input token count exceeds the maximum"), completion()])
+    provider._client.chat.completions.create = api
+    with ExecutionBudget(30).activate():
+        raw = provider.run_inference(
+            get_pipeline("deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text"),
+            InferenceRequest(
+                example_id="doc",
+                product_type="extract",
+                source_file_path=str(source),
+                schema_override={"type": "object"},
+            ),
+        ).raw_output
+    assert parse.call_count == 1
+    first, second = [call.kwargs for call in api.call_args_list]
+    assert text in first["messages"][1]["content"]
+    assert "alpha" in second["messages"][1]["content"] and "beta" not in second["messages"][1]["content"]
+    assert 0 < second["timeout"] <= first["timeout"] <= 30
+    assert raw["pages_truncated"] == 1
+    assert raw["parsed_text"] == text
+
+
+@pytest.mark.parametrize("status", [400, 429, 503])
+def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status: int) -> None:
+    import httpx
+
+    from extract_bench.inference.providers.base import ProviderPermanentError, ProviderTransientError
+    from extract_bench.inference.providers.extract.deepseek_extract import DeepSeekExtractProvider
+    from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText
+    from extract_bench.schemas.pipeline_io import InferenceRequest
+
+    provider = DeepSeekExtractProvider("deepseek_extract", {"api_key": "test"})
+    source = tmp_path / "doc.pdf"
+    source.touch()
+    provider._parse_text_source.parse = Mock(return_value=ParsedDocumentText("first part and more", 1, 0.1))
+    message = "invalid schema at property 503" if status == 400 else "temporary context window service error"
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"message": message}})
+
+    handler = Mock(side_effect=serve)
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        provider._client = provider._client.with_options(http_client=client)
+        with pytest.raises(ProviderPermanentError if status == 400 else ProviderTransientError):
+            provider.run_inference(
+                get_pipeline("deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text"),
+                InferenceRequest(
+                    example_id="doc",
+                    product_type="extract",
+                    source_file_path=str(source),
+                    schema_override={"type": "object"},
+                ),
+            )
+    assert handler.call_count == 1

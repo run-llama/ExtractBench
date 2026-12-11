@@ -57,6 +57,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
 from extract_bench.inference.providers.extract.parsed_text_source import (
     ParsedDocumentText,
     ParseTextSource,
@@ -331,7 +332,7 @@ class OpenAIResponsesExtractProvider(Provider):
         if out_details is not None:
             reasoning_tokens = getattr(out_details, "reasoning_tokens", None)
 
-        raw_output = {
+        raw_output: dict[str, Any] = {
             "model": self._model,
             USAGE: {
                 "input_tokens": input_tokens,
@@ -434,26 +435,23 @@ class OpenAIResponsesExtractProvider(Provider):
         try:
             if self._parse_text_source is not None:
                 parsed_doc = self._parse_text_source.parse(request)
-                raw_output = self._call_api(schema, document_text=parsed_doc.text)
+                raw_output = fit_input(
+                    schema,
+                    parsed_doc.text,
+                    lambda fields, text, _: self._call_api(fields, document_text=text),
+                )
             else:
-                raw_output = self._call_api(schema, source_path=file_path)
+                raw_output = fit_input(
+                    schema,
+                    file_path,
+                    lambda fields, path, _: self._call_api(fields, source_path=path),
+                )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:
                 parsed_doc.add_error_cost(error)
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "429",
-                "rate limit",
-            )
-            if any(k in error_str for k in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during extraction: {e}") from e
             raise ProviderPermanentError(f"Error during extraction: {e}") from e
 

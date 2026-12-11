@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -16,7 +17,9 @@ pytest.importorskip("openai", reason="runners extra required")
 
 from PIL import Image
 
+from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider
+from extract_bench.schemas.pipeline_io import InferenceRequest
 
 
 def test_pdf_rasterization_preserves_every_page_in_order(
@@ -34,7 +37,20 @@ def test_pdf_rasterization_preserves_every_page_in_order(
 
     monkeypatch.setattr("pdf2image.convert_from_path", fake_convert)
 
-    blocks = provider._build_file_blocks(pdf)
+    api = Mock(
+        return_value=SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="{}"), finish_reason="stop")],
+            usage=None,
+        )
+    )
+    provider._client.chat.completions.create = api
+    provider.run_inference(
+        get_pipeline("glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file"),
+        InferenceRequest(
+            example_id="doc", source_file_path=str(pdf), product_type="extract", schema_override={"type": "object"}
+        ),
+    )
+    blocks = api.call_args.kwargs["messages"][1]["content"][:-1]
 
     assert calls == [(str(pdf), 144)]
     assert len(blocks) == 2

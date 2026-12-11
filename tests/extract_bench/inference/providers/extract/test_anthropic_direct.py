@@ -349,3 +349,24 @@ def test_anthropic_direct_parsed_text_mode_sends_text_and_totals_parse_cost(
     assert raw.raw_output["num_pages"] == 3
     assert raw.raw_output["parsed_text"] == "<!-- Page 1 -->\n\n# Invoice INV-001"
     assert raw.raw_output["_config"]["input_mode"] == "parsed_text"
+
+
+def test_combined_limit_refits_output_before_reducing_the_prompt(tmp_path: Path) -> None:
+    from unittest.mock import Mock
+
+    source = tmp_path / "invoice.png"
+    source.write_bytes(b"original")
+    provider = anthropic_direct.AnthropicDirectExtractProvider(
+        "anthropic_extract", {"api_key": "test", "max_tokens": 512}
+    )
+    api = Mock(
+        side_effect=[
+            RuntimeError("input length and max_tokens exceed context limit: 3996 + 512 > 4096"),
+            _response(),
+        ]
+    )
+    provider._client.messages.create = api
+    result = provider.run_inference(_pipeline(), _request(str(source)))
+    first, second = [call.kwargs for call in api.call_args_list]
+    assert first["messages"] == second["messages"]
+    assert second["max_tokens"] == result.raw_output["_config"]["max_tokens"] == 100
