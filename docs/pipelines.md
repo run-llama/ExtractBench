@@ -8,6 +8,9 @@ uv run extract-bench pipelines
 
 ## Extract Pipelines (ExtractBench)
 
+Use `reducto_extract` for new standard Reducto runs. The separate `reducto_extract_v4` built-in has been removed because v4 is now the [default Extract model](https://docs.reducto.ai/reference/model-versions). Historical results retain their original pipeline names and inference dates; the former v4 selector did not freeze a dated model snapshot.
+To re-normalize saved v4 raw outputs, use `extract-bench inference renormalize <saved-output-directory> --pipeline_name=reducto_extract`; the saved results retain their original pipeline name and configuration.
+
 Extraction pipelines run per split over the ExtractBench dataset:
 
 ```bash
@@ -47,7 +50,7 @@ uv run extract-bench run <pipeline_name>
 | `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
 | `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
 | `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.185.0 | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#codebuddy-code) |
-| `reducto_extract` / `reducto_extract_v4` / `reducto_deep_extract` | Reducto | `_v4` uses Reducto's v4 extract model |
+| `reducto_extract` / `reducto_deep_extract` | Reducto | Standard / Deep Extract, with citations and numerical confidence; follows the provider's current default models |
 | `extend_extract` | Extend Performance + Review Agent | latest stable model, Review Agent scores, line/property citations; async API 2026-02-09 |
 | `extend_extract_max` | Extend Max Context + Review Agent | same settings as Performance, with `large_array_max_context` |
 | `extend_extract_operator` | Extend | Operator extraction on the 2026-02-09 API with word-level citations; cost from the run's reported usage (`EXTEND_API_KEY`) |

@@ -543,13 +543,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
     )
     register_fn(
         _pipeline_spec(
-            pipeline_name="reducto_extract_v4",
-            provider_name="reducto_extract",
-            config={**reducto_config, "extract_model": "v4"},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
             pipeline_name="reducto_deep_extract",
             provider_name="reducto_extract",
             config={**reducto_config, "deep_extract": True},
