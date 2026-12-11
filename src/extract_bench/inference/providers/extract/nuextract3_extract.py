@@ -537,6 +537,7 @@ class NuExtract3ExtractProvider(Provider):
 
         self._model = self.base_config.get("model", DEFAULT_SERVED_MODEL_NAME)
         self._timeout = int(self.base_config.get("timeout", EXTRACT_HARD_TIMEOUT_S))
+        self._partial_credit = self.base_config.get("partial_credit", False)
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
@@ -641,6 +642,7 @@ class NuExtract3ExtractProvider(Provider):
 
         return {
             "content": str(raw_content),
+            "finish_reason": result["choices"][0].get("finish_reason"),
             "template": template,
             "instructions": instructions,
             "_config": {
@@ -649,6 +651,47 @@ class NuExtract3ExtractProvider(Provider):
                 "dpi": self._dpi,
             },
         }
+
+    _IMAGE_CAP_RE = re.compile(r"at most (\d+) image", re.IGNORECASE)
+    _CONTEXT_ERROR_MARKERS = ("maximum context length", "maximum model length", "context window")
+
+    def _extract_with_recovery(
+        self, images_b64: list[str], template: dict[str, Any], instructions: str
+    ) -> dict[str, Any]:
+        """Drop trailing pages on image-cap / context 400s instead of failing."""
+        pages = images_b64
+        dropped = 0
+        first_error = None
+        budget = execution_budget()
+        while True:
+            budget.remaining()
+            try:
+                with budget.activate():
+                    out = asyncio.run(budget.run_async(self._extract_async(pages, template, instructions)))
+                if first_error is not None:
+                    out["strict_failure"] = first_error
+                if dropped > 0:
+                    out["pages_truncated"] = dropped
+                    out["pages_sent"] = len(pages)
+                return out
+            except ProviderPermanentError as e:
+                if not self._partial_credit:
+                    raise
+                msg = str(e)
+                if first_error is None:
+                    first_error = msg
+                cap_match = self._IMAGE_CAP_RE.search(msg)
+                if cap_match and 0 < int(cap_match.group(1)) < len(pages):
+                    keep = int(cap_match.group(1))
+                    dropped += len(pages) - keep
+                    pages = pages[:keep]
+                    continue
+                if any(marker in msg.lower() for marker in self._CONTEXT_ERROR_MARKERS) and len(pages) > 1:
+                    keep = max(1, (len(pages) * 3) // 4)
+                    dropped += len(pages) - keep
+                    pages = pages[:keep]
+                    continue
+                raise
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
@@ -671,9 +714,8 @@ class NuExtract3ExtractProvider(Provider):
 
         try:
             images_b64 = self._render_images_b64(file_path)
-            budget = execution_budget()
-            with budget.activate():
-                raw_output = asyncio.run(budget.run_async(self._extract_async(images_b64, template, instructions)))
+            raw_output = self._extract_with_recovery(images_b64, template, instructions)
+            raw_output["partial_credit"] = self._partial_credit
 
             completed_at = datetime.now()
             latency_ms = int((completed_at - started_at).total_seconds() * 1000)
@@ -701,13 +743,11 @@ class NuExtract3ExtractProvider(Provider):
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _parse_extraction(content: str) -> dict[str, Any]:
+    def _parse_extraction(content: str) -> dict[str, Any] | None:
         """Parse the model's JSON extraction, never raising.
 
         Tries a strict parse (raw + de-fenced), then best-effort salvage of a
-        truncated/garbage object. Returns ``{}`` if nothing usable is found, so
-        a single pathological document (truncated huge array, repetition loop)
-        is scored on whatever it produced rather than hard-failing the whole run.
+        truncated/garbage object. Returns ``None`` if nothing usable is found.
         """
         text = _THINK_RE.sub("", content).strip()
         candidates = [text]
@@ -728,7 +768,7 @@ class NuExtract3ExtractProvider(Provider):
             repaired = _repair_truncated_json_object(cand)
             if repaired is not None:
                 return repaired
-        return {}
+        return None
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         if raw_result.product_type != ProductType.EXTRACT:
@@ -737,7 +777,26 @@ class NuExtract3ExtractProvider(Provider):
             )
 
         content = raw_result.raw_output.get("content", "")
-        extracted_data = self._parse_extraction(content) if content else {}
+        raw = raw_result.raw_output
+        allow_partial = raw.get("partial_credit", self._partial_credit)
+        reason = raw.get("strict_failure")
+        if raw.get("finish_reason") == "length":
+            reason = reason or "output token limit"
+        try:
+            extracted_data = json.loads(_THINK_RE.sub("", content).strip())
+            if not isinstance(extracted_data, dict):
+                raise ValueError("Expected a JSON object")
+        except (TypeError, ValueError):
+            reason = reason or "invalid JSON object"
+            if not allow_partial:
+                raise ProviderPermanentError(reason, debug_payload=raw) from None
+            repaired = self._parse_extraction(content)
+            if repaired is None:
+                raise ProviderPermanentError("No recoverable JSON", debug_payload=raw) from None
+            extracted_data = repaired
+        if reason is not None and not allow_partial:
+            raise ProviderPermanentError(reason, debug_payload=raw)
+        raw["strict_failure"] = reason
 
         output = ExtractOutput(
             task_type="extract",

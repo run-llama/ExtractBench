@@ -100,11 +100,18 @@ def test_unrepresentable_schema_fails_permanently(schema: dict[str, object], mes
             {"total": 3, "items": [{"sku": "A"}, {"sku": "B"}]},
         ),
         ('<think>Inspect the document.</think>\n```json\n{"total":3}\n```', {"total": 3}),
-        ("I cannot extract this document.", {}),
+        ("I cannot extract this document.", None),
     ],
     ids=["truncated-array", "fenced-json", "refusal"],
 )
-def test_normalize_scores_the_recoverable_json(content: str, expected: dict[str, object]) -> None:
+@pytest.mark.parametrize("partial_credit", [False, True])
+def test_normalize_scores_the_recoverable_json(
+    content: str,
+    expected: dict[str, object] | None,
+    partial_credit: bool,
+) -> None:
+    from extract_bench.inference.providers.base import ProviderPermanentError
+
     provider = NuExtract3ExtractProvider("nuextract3_extract", {"server_url": "http://unused"})
     pipeline = PipelineSpec(
         pipeline_name="nuextract3_extract",
@@ -121,12 +128,16 @@ def test_normalize_scores_the_recoverable_json(content: str, expected: dict[str,
         pipeline=pipeline,
         pipeline_name=pipeline.pipeline_name,
         product_type=ProductType.EXTRACT,
-        raw_output={"content": content},
+        raw_output={"content": content, "partial_credit": partial_credit},
         started_at=now,
         completed_at=now,
         latency_in_ms=0,
     )
 
+    if not partial_credit or expected is None:
+        with pytest.raises(ProviderPermanentError):
+            provider.normalize(raw)
+        return
     result = provider.normalize(raw)
 
     assert result.output.extracted_data == expected

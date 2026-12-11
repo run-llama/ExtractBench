@@ -154,3 +154,111 @@ def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_
     assert first["messages"] == count["messages"] == retry["messages"]
     assert first["max_tokens"] == 1_048_576
     assert retry["max_tokens"] == result["_config"]["max_tokens"] == 748_576
+
+
+@pytest.mark.parametrize("content", ['{"name":"A"}', '{"name":"A",'])
+@pytest.mark.parametrize("adapter", ["vllm", "kimi"])
+def test_length_stop_scores_recoverable_values_only_in_partial_mode(content: str, adapter: str) -> None:
+    from extract_bench.inference.providers.base import ProviderPermanentError
+
+    for partial in (False, True):
+        if adapter == "vllm":
+            provider = VLLMExtractProvider(
+                "vllm_extract", {"server_url": "http://unused", "model": "test", "partial_credit": partial}
+            )
+            generate = provider._call_api_fitting_context
+        else:
+            from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
+
+            provider = KimiExtractProvider("kimi_extract", {"api_key": "test", "partial_credit": partial})
+            generate = provider._call_api
+        response = completion()
+        response.choices[0].finish_reason = "length"
+        response.choices[0].message.content = content
+        api = Mock(return_value=response)
+        provider._client.chat.completions.create = api
+        if partial:
+            raw = generate({}, ["a"])
+            assert raw["data"] == {"name": "A"}
+            assert raw["strict_failure"] == "output token limit"
+            assert raw["content"] == content
+        else:
+            with pytest.raises(ProviderPermanentError, match="output token limit"):
+                generate({}, ["a"])
+        assert api.call_count == 1
+
+
+def test_paired_cli_reuses_complete_predictions_and_separates_partial_credit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from collections import Counter
+
+    from extract_bench.inference.cli import InferenceCLI
+    from extract_bench.inference.providers.extract import vllm_extract
+
+    pipeline = "internvl3_5_14b_vllm_extract_oneshot_structured_output_file"
+    cases = tmp_path / "cases"
+    cases.mkdir()
+    schema = {"type": "object", "properties": {"name": {"type": "string"}}}
+    for name in ["complete", "cut", "oversize", "unavailable"]:
+        (cases / f"{name}.pdf").write_text(name, encoding="utf-8")
+        (cases / f"{name}.test.json").write_text(json.dumps({"data_schema": schema, "expected_output": {"name": "A"}}))
+    monkeypatch.setenv("INTERNVL35_14B_SERVER_URL", "http://unused")
+    monkeypatch.setattr(
+        VLLMExtractProvider,
+        "_render_page_images",
+        lambda self, p: [p.read_text(encoding="utf-8")] * 20,
+    )
+    counts = Counter()
+
+    def generate(**kwargs):
+        images = kwargs["messages"][1]["content"][:-1]
+        name = images[0]["image_url"]["url"].split(",")[-1]
+        counts[name] += 1
+        if name == "unavailable":
+            raise ValueError("unsupported request")
+        if name == "oversize" and len(images) == 20:
+            raise ValueError("maximum context length exceeded")
+        response = completion()
+        response.choices[0].message.content = '{"name":"A"}'
+        if name == "cut":
+            response.choices[0].finish_reason = "length"
+            response.choices[0].message.content = '{"name":"A",'
+        return response
+
+    client = Mock()
+    client.chat.completions.create.side_effect = generate
+    monkeypatch.setattr(vllm_extract, "OpenAI", lambda **kwargs: client)
+    out = tmp_path / "comparison"
+    assert (
+        InferenceCLI().run(
+            pipeline,
+            input_dir=cases,
+            output_dir=out,
+            partial_credit=True,
+            max_concurrent=1,
+            no_rich=True,
+            force_exit_on_completion=False,
+        )
+        == 0
+    )
+    assert counts == {"complete": 1, "cut": 1, "oversize": 2, "unavailable": 1}
+    strict, partial = (out / view / pipeline for view in ("strict", "partial"))
+    assert {p.name for p in strict.rglob("*.result.json")} == {"complete.result.json"}
+    assert {p.name for p in partial.rglob("*.result.json")} == {
+        "complete.result.json",
+        "cut.result.json",
+        "oversize.result.json",
+    }
+    assert (
+        next(strict.rglob("complete.result.json")).read_bytes()
+        == next(partial.rglob("complete.result.json")).read_bytes()
+    )
+    assert {Path(e["example_id"]).name for e in json.loads((strict / "_errors.json").read_text())} == {
+        "oversize",
+        "cut",
+        "unavailable",
+    }
+    assert json.loads(next(partial.rglob("cut.result.json")).read_text())["output"]["extracted_data"] == {"name": "A"}

@@ -52,10 +52,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
 )
-from extract_bench.inference.providers.extract.vllm_extract import (
-    prune_excess_depth,
-    salvage_truncated_json,
-)
+from extract_bench.inference.providers.extract.vllm_extract import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -211,33 +208,16 @@ class KimiExtractProvider(Provider):
             finish_reason = getattr(choice, "finish_reason", None)
             content = getattr(choice.message, "content", "") or ""
 
-            truncated = False
-            try:
-                data = json.loads(content)
-            except json.JSONDecodeError as e:
-                # A reasoning model that hits max_tokens (finish_reason == "length")
-                # returns syntactically incomplete JSON. Salvage the completed fields
-                # -- a truncated extraction earns partial credit, which beats failing
-                # the whole document.
-                data = salvage_truncated_json(content)
-                if data is None:
-                    raise ProviderPermanentError(
-                        f"Kimi returned unparseable output (finish_reason={finish_reason}, chars={len(content)}): {e}"
-                    ) from e
-                truncated = True
-            if finish_reason == "length":
-                truncated = True
-            data, deep_pruned = prune_excess_depth(data)
-            if deep_pruned:
-                truncated = True
-
+            parsed = parse_model_json(
+                content,
+                finish_reason,
+                self.base_config.get("partial_credit", False),
+                {"content": content, "finish_reason": finish_reason, USAGE: usage},
+            )
             return {
                 **accounting,
-                "data": data,
-                "truncated": truncated,
-                "finish_reason": finish_reason,
+                **parsed,
                 "model": self._model,
-                USAGE: usage,
                 "_config": {
                     "provider": "kimi",
                     "base_url": self._base_url,
