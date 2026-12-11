@@ -1,6 +1,6 @@
 """GLM (z.ai) direct-file structured extraction provider.
 
-GLM-5.3-flash extraction over the raw document, through z.ai's
+GLM extraction over the raw document through z.ai's
 OpenAI-compatible chat completions endpoint. The source file is sent inline —
 PDFs (and other document types z.ai accepts: txt, docx, xlsx, pptx) as a
 ``file_url`` block, raw images as an ``image_url`` block — both base64 data URLs;
@@ -9,7 +9,7 @@ requested via ``response_format={"type": "json_object"}`` with the target JSON
 schema embedded in the prompt (the same approach as the parsed-text
 ``glm_extract`` provider, which is proven against GLM chat completions).
 
-Thinking is always on for GLM-5.3-flash; ``reasoning_tokens`` are part of
+Thinking is always on for GLM-5.3 Flash and GLM-5.4. Reasoning tokens are part of
 ``completion_tokens`` and billed at the output rate.
 """
 
@@ -54,11 +54,10 @@ from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult,
 from extract_bench.schemas.product import ProductType
 
 # z.ai list pricing: USD per million tokens (input, cached_input, output).
-# A 50%-off promo (0.075 / 0.015 / 0.25) runs through 2026-09-09; list price is
-# used so the benchmark cost stays stable after it ends.
-# Source: https://docs.z.ai/guides/overview/pricing (verified 2026-08-26)
+# Source: https://docs.z.ai/guides/overview/pricing
 _GLM_ZAI_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "glm-5.3-flash": (0.15, 0.03, 0.50),
+    "glm-5.4": (1.40, 0.26, 4.40),
 }
 
 # DeepSeek reports exact counts for an overcommitted Chat Completions request.
@@ -83,7 +82,7 @@ _GLM_DEEPINFRA_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
 
 @register_provider("glm_zai_extract")
 class GLMZaiExtractProvider(Provider):
-    """Structured extraction over the raw document via GLM-5.3-flash on z.ai."""
+    """Structured extraction over the raw document via GLM on z.ai."""
 
     DEFAULT_MODEL = "glm-5.3-flash"
     # z.ai accepts up to 131072 tokens for GLM-5.3-Flash, including reasoning.
@@ -298,7 +297,7 @@ class GLMZaiExtractProvider(Provider):
 
     def _pricing_snapshot(self) -> dict[str, Any]:
         return {
-            "pricing_basis": "glm_5_3_flash_zai_list",
+            "pricing_basis": f"{self._model.replace('-', '_').replace('.', '_')}_zai_list",
             "input_price_per_1m": self._input_price_per_1m,
             "cached_input_price_per_1m": self._cached_input_price_per_1m,
             "output_price_per_1m": self._output_price_per_1m,

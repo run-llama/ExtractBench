@@ -182,6 +182,19 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
+    register_fn(
+        _pipeline_spec(
+            pipeline_name="glm_5_4_extract_oneshot_structured_output_file",
+            provider_name="glm_zai_extract",
+            config={
+                "model": "glm-5.4",
+                "additional_properties_false": True,
+                "temperature": 1.0,
+                "reasoning_effort": "max",
+            },
+        )
+    )
+
     # DeepSeek-V4.1-Flash: rasterize the document once, then send every page
     # image in one OpenAI-compatible Chat Completions request (its image input
     # takes JPEG/PNG/GIF/WebP only -- there is no PDF content block). Structured
