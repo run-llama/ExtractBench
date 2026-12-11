@@ -177,6 +177,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.3-flash",
+                "capture_response": True,
                 "additional_properties_false": True,
             },
         )
@@ -188,6 +189,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.4",
+                "capture_response": True,
                 "additional_properties_false": True,
                 "temperature": 1.0,
                 "reasoning_effort": "max",

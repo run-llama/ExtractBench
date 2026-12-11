@@ -90,6 +90,8 @@ After a size rejection, adapters use any reported output headroom before reducin
 
 The runner controls transient retries, including rate limits. All attempts share the document deadline.
 
+The direct Z.ai GLM-5.3 Flash and GLM-5.4 pipelines save each returned chat completion under the run's `traces/model_responses/` directory. Each JSON file contains the example ID and the full response, including `reasoning_content` when the API supplies it. Truncated or invalid JSON completions still produce a trace.
+
 ## Parse Pipelines
 
 Parse pipelines (inherited from ParseBench, used here by the two-stage extract
