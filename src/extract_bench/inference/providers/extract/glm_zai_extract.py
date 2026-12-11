@@ -19,11 +19,12 @@ import base64
 import io
 import json
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
@@ -59,6 +60,13 @@ from extract_bench.schemas.product import ProductType
 _GLM_ZAI_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "glm-5.3-flash": (0.15, 0.03, 0.50),
 }
+
+# DeepSeek reports exact counts for an overcommitted Chat Completions request.
+_CONTEXT_OVERFLOW = re.compile(
+    r"maximum context length is (\d+) tokens\. However, you requested \d+ tokens "
+    r"\((\d+) in the messages, \d+ in the completion\)",
+)
+
 
 _ZAI_BASE_URL = "https://api.z.ai/api/paas/v4"
 
@@ -206,8 +214,20 @@ class GLMZaiExtractProvider(Provider):
             kwargs["reasoning_effort"] = self._reasoning_effort
         kwargs.update(self._extra_request_kwargs())
 
-        kwargs["timeout"] = min(self._api_timeout_s, execution_budget().remaining())
-        response = self._client.chat.completions.create(**kwargs)
+        budget = execution_budget()
+        kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
+        try:
+            response = self._client.chat.completions.create(**kwargs)
+        except BadRequestError as exc:
+            counts = _CONTEXT_OVERFLOW.search(exc.message)
+            if counts is None or self._max_tokens is None:
+                raise
+            remaining = int(counts[1]) - int(counts[2])
+            if not 0 < remaining < self._max_tokens:
+                raise
+            kwargs["max_tokens"] = remaining
+            kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
+            response = self._client.chat.completions.create(**kwargs)
         usage = self._extract_usage(response)
         cost_usd = self._estimate_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
         response_id = getattr(response, "id", None)
@@ -243,7 +263,7 @@ class GLMZaiExtractProvider(Provider):
                     "additional_properties_false": self._additional_properties_false,
                     "temperature": self._temperature,
                     "reasoning_effort": self._reasoning_effort,
-                    "max_tokens": self._max_tokens,
+                    "max_tokens": kwargs.get("max_tokens"),
                     "api_timeout_s": self._api_timeout_s,
                     "max_cost_usd": self._max_cost_usd,
                     **self._pricing_snapshot(),

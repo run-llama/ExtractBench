@@ -200,7 +200,7 @@ class VLLMExtractProvider(Provider):
         - api_key_env (str, default "VLLM_API_KEY"): env var for the bearer key.
         - dpi (int, default 150): rasterization DPI for PDF pages.
         - max_pages (int | None, default None): cap on pages sent (None = all).
-        - max_tokens (int, default 32768): output-token ceiling.
+        - max_tokens (int | None, default 32768): output-token ceiling; None uses the server budget.
         - temperature (float, default 0.0): sampling temperature.
         - structured_output (bool, default True): use response_format json_schema
           guided decoding; when False fall back to json_object mode.
@@ -241,7 +241,8 @@ class VLLMExtractProvider(Provider):
         self._dpi: int = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        self._max_tokens: int = int(self.base_config.get("max_tokens", 32768))
+        max_tokens = self.base_config.get("max_tokens", 32768)
+        self._max_tokens: int | None = int(max_tokens) if max_tokens is not None else None
         self._temperature: float = float(self.base_config.get("temperature", 0.0))
         self._structured_output: bool = bool(self.base_config.get("structured_output", True))
         self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
@@ -408,7 +409,7 @@ class VLLMExtractProvider(Provider):
         self,
         schema: dict[str, Any],
         page_images: list[str],
-        max_tokens: int | None = None,
+        max_tokens: int | None,
         compact_schema: bool = False,
     ) -> dict[str, Any]:
         # Build the request as a dict[str, Any] and splat it in: the OpenAI SDK's
@@ -418,13 +419,14 @@ class VLLMExtractProvider(Provider):
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": self._temperature,
-            "max_tokens": max_tokens if max_tokens is not None else self._max_tokens,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {"role": "user", "content": self._build_user_content(page_images, schema, compact_schema)},
             ],
             "response_format": self._response_format(schema),
         }
+        if max_tokens is not None:
+            kwargs["max_tokens"] = max_tokens
         response = self._client.chat.completions.create(
             **kwargs,
             timeout=min(self._timeout_s, execution_budget().remaining()),
@@ -467,7 +469,7 @@ class VLLMExtractProvider(Provider):
                 "server_url": self._server_url,
                 "dpi": self._dpi,
                 "max_pages": self._max_pages,
-                "max_tokens": self._max_tokens,
+                "max_tokens": max_tokens,
                 "temperature": self._temperature,
                 "structured_output": self._structured_output,
                 "additional_properties_false": self._additional_properties_false,
@@ -523,21 +525,22 @@ class VLLMExtractProvider(Provider):
     #   "'max_tokens' ... is too large: 32768. This model's maximum context
     #    length is 40960 tokens and your request has 9519 input tokens..."
     _CTX_LIMIT_RE = re.compile(r"maximum (?:context|model) length is (\d+)", re.IGNORECASE)
-    _CTX_INPUT_RE = re.compile(r"(?:at least|has|contains|have)\s+(\d+)\s+(?:input|prompt) tokens", re.IGNORECASE)
+    _CTX_INPUT_RE = re.compile(
+        r"(?:has|contains|have)\s+(?P<lower_bound>at least )?(?P<count>\d+)\s+(?:input|prompt) tokens", re.IGNORECASE
+    )
 
     @classmethod
-    def _parse_context_numbers(cls, message: str) -> tuple[int, int] | None:
-        """Return (context_limit, input_tokens) from a vLLM context rejection."""
+    def _remaining_context(cls, message: str) -> tuple[int, bool] | None:
+        """Return remaining tokens and whether the input count was exact."""
         limit = cls._CTX_LIMIT_RE.search(message)
         inp = cls._CTX_INPUT_RE.search(message)
         if not limit or not inp:
             return None
-        return int(limit.group(1)), int(inp.group(1))
+        return int(limit.group(1)) - int(inp["count"]), inp["lower_bound"] is None
 
     # A dense scanned page can leave under 1k tokens of headroom, so the floor
     # has to be small enough that "a little output" still beats failing.
     _MIN_OUTPUT_TOKENS = 256
-    _CTX_SAFETY_MARGIN = 256
     # Image tokens dominate the input, so shrinking the rasterized pages is the
     # most effective way to reclaim context — and unlike dropping pages it keeps
     # every page of the document visible to the model.
@@ -596,7 +599,7 @@ class VLLMExtractProvider(Provider):
                     out["pages_truncated"] = dropped
                     out["pages_sent"] = len(pages)
                     out["truncated"] = True
-                if out_budget < self._max_tokens:
+                if out_budget is not None and self._max_tokens is not None and out_budget < self._max_tokens:
                     out["max_tokens_fitted"] = out_budget
                 if scale_rounds:
                     out["image_downscale_rounds"] = scale_rounds
@@ -609,6 +612,19 @@ class VLLMExtractProvider(Provider):
             except Exception as e:
                 if not self._is_context_length_error(e):
                     raise
+                remaining = self._remaining_context(str(e))
+                if out_budget is not None and remaining is not None:
+                    tokens, exact = remaining
+                    if 0 < tokens < out_budget:
+                        # A lower-bound input count proves the cap cannot bind on this
+                        # prompt. Let vLLM use its actual multimodal token count.
+                        out_budget = tokens if exact else None
+                        continue
+                # Reapply the original cap if recovery changes the input. A budget
+                # fitted to this prompt can be unnecessarily small for the next one.
+                rejected_budget = out_budget
+                out_budget = self._max_tokens
+
                 # When the schema text alone rivals the context window (some
                 # full-coverage form schemas serialize to >100k tokens), nothing
                 # done to the images can ever make the request fit — shrink the
@@ -621,15 +637,6 @@ class VLLMExtractProvider(Provider):
                     if smaller is not None:
                         cur_schema = smaller
                         prune_rounds += 1
-                        continue
-                # Preferred: compute the output budget that fits from the
-                # server's own numbers and retry with every page intact.
-                nums = self._parse_context_numbers(str(e))
-                if nums:
-                    limit, inp = nums
-                    fit = limit - inp - self._CTX_SAFETY_MARGIN
-                    if self._MIN_OUTPUT_TOKENS <= fit < out_budget:
-                        out_budget = fit
                         continue
                 # The input itself is too big. For a long document, dropping
                 # trailing pages is the cheapest lever; for a short one (a dense
@@ -652,8 +659,8 @@ class VLLMExtractProvider(Provider):
                     continue
                 # One small page and still no room: halve the output budget
                 # down to the floor before giving up.
-                if out_budget > self._MIN_OUTPUT_TOKENS:
-                    out_budget = max(self._MIN_OUTPUT_TOKENS, out_budget // 2)
+                if rejected_budget is not None and rejected_budget > self._MIN_OUTPUT_TOKENS:
+                    out_budget = max(self._MIN_OUTPUT_TOKENS, rejected_budget // 2)
                     continue
                 raise
 

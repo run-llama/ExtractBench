@@ -55,10 +55,9 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
     """One-shot DeepSeek-V4.1-Flash extraction over rendered page images."""
 
     DEFAULT_MODEL = "deepseek-flash"
-    # DeepSeek accepts up to 384K output tokens. Non-thinking mode defaults to
-    # 8K, which the long-list schemas blow through -- a max_tokens stop is a
-    # hard error here, not a silent truncation.
-    DEFAULT_MAX_TOKENS = 65536
+    # Non-thinking mode defaults to 8K when the request omits max_tokens.
+    # https://api-docs.deepseek.com/api/create-chat-completion/
+    DEFAULT_MAX_TOKENS = 393_216
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         cfg = dict(base_config or {})
@@ -70,7 +69,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
         cfg["api_key"] = api_key
         cfg.setdefault("model", self.DEFAULT_MODEL)
         cfg.setdefault("base_url", _DEEPSEEK_BASE_URL)
-        cfg.setdefault("max_tokens", self.DEFAULT_MAX_TOKENS)
         super().__init__(provider_name, cfg)
 
         self._dpi = int(self.base_config.get("dpi", 150))

@@ -201,7 +201,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "additional_properties_false": True,
                 "thinking": "disabled",
                 "dpi": 150,
-                "max_tokens": 65536,
             },
         )
     )
@@ -953,8 +952,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GLM_4_6V_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Thinking model: 32k answer + 32k reasoning allowance, one shot.
-                "max_tokens": 65536,
+                # vLLM budgets reasoning and answer tokens from the remaining context.
+                "max_tokens": None,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
