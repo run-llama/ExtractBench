@@ -98,21 +98,17 @@ def test_capped_retry_preserves_prompt_and_uses_last_available_token(
     assert retry["messages"] == first["messages"]
 
 
-def test_lower_bound_retry_reinstates_explicit_cap_after_shortening_input() -> None:
-    provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test", "max_tokens": 512})
-    api = Mock(
-        side_effect=[
-            RuntimeError("maximum context length is 4096 tokens, prompt contains at least 3585 input tokens"),
-            RuntimeError("maximum context length is 4096 tokens, prompt contains at least 4097 input tokens"),
-            completion(),
-        ]
-    )
+def test_vllm_full_input_overflow_surfaces_without_grading_a_subset() -> None:
+    provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test"})
+    error = RuntimeError("maximum context length is 4096 tokens, prompt contains at least 4097 input tokens")
+    api = Mock(side_effect=[error, completion()])
     provider._client.chat.completions.create = api
+    schema = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}
 
-    result = provider._call_api_fitting_context({}, ["Zm9v"] * 17)
+    with pytest.raises(RuntimeError, match="4097 input tokens"):
+        provider._call_api_fitting_context(schema, ["Zm9v"] * 17)
 
-    assert [call.kwargs.get("max_tokens") for call in api.call_args_list] == [512, None, 512]
-    assert result["pages_sent"] < 17
+    assert api.call_count == 1
 
 
 def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_path: Path) -> None:
