@@ -98,17 +98,23 @@ def test_capped_retry_preserves_prompt_and_uses_last_available_token(
     assert retry["messages"] == first["messages"]
 
 
-def test_vllm_full_input_overflow_surfaces_without_grading_a_subset() -> None:
+def test_vllm_reduces_rejected_input_and_credits_first_short_completion() -> None:
     provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test"})
     error = RuntimeError("maximum context length is 4096 tokens, prompt contains at least 4097 input tokens")
-    api = Mock(side_effect=[error, completion()])
+    response = completion()
+    response.choices[0].finish_reason = "length"
+    response.choices[0].message.content = '{"a":"A",'
+    api = Mock(side_effect=[error, response])
     provider._client.chat.completions.create = api
     schema = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}
 
-    with pytest.raises(RuntimeError, match="4097 input tokens"):
-        provider._call_api_fitting_context(schema, ["Zm9v"] * 17)
+    raw = provider._call_api_fitting_context(schema, ["Zm9v"] * 17)
 
-    assert api.call_count == 1
+    assert [len(call.kwargs["messages"][1]["content"][:-1]) for call in api.call_args_list] == [17, 12]
+    assert raw["pages_truncated"] == 5
+    assert raw["full_input_error"] == str(error)
+    assert raw["data"] == {"a": "A"}
+    assert raw["finish_reason"] == "length"
 
 
 def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_path: Path) -> None:

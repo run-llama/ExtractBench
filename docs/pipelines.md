@@ -83,7 +83,9 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
-The one-shot extraction pipelines score the recoverable values in the model’s original response, including responses stopped at a token limit. JSON repair runs locally. If the complete input exceeds a self-hosted endpoint’s context or image limit, the runner records the rejection.
+The one-shot extraction pipelines score the recoverable values in the model’s original response, including responses stopped at a token limit. JSON repair runs locally. Once a model returns an answer, the runner stops.
+
+If the server rejects the input before generation, the self-hosted pipelines retry within the same document deadline. vLLM first tries to fit any explicit output budget. For oversized inputs it can compact and prune very large schemas, drop trailing pages from long documents, or downscale page images. NuExtract3 drops trailing pages to fit image or context limits. The raw result records the initial rejection and input reductions. Scoring still uses the full reference.
 
 ## Parse Pipelines
 

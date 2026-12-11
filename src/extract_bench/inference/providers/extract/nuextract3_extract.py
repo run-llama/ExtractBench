@@ -651,6 +651,43 @@ class NuExtract3ExtractProvider(Provider):
             },
         }
 
+    _IMAGE_CAP_RE = re.compile(r"at most (\d+) image", re.IGNORECASE)
+    _CONTEXT_ERROR_MARKERS = ("maximum context length", "maximum model length", "context window")
+
+    def _extract_with_recovery(
+        self,
+        images_b64: list[str],
+        template: dict[str, Any],
+        instructions: str,
+    ) -> dict[str, Any]:
+        """Retry an oversized input with fewer pages, sharing the original deadline."""
+        pages = images_b64
+        first_error = None
+        budget = execution_budget()
+        with budget.activate():
+            while True:
+                budget.remaining()
+                try:
+                    out = asyncio.run(budget.run_async(self._extract_async(pages, template, instructions)))
+                    break
+                except ProviderPermanentError as exc:
+                    message = str(exc)
+                    cap = self._IMAGE_CAP_RE.search(message)
+                    if cap is not None and 0 < int(cap.group(1)) < len(pages):
+                        pages = pages[: int(cap.group(1))]
+                    elif len(pages) > 1 and any(marker in message.lower() for marker in self._CONTEXT_ERROR_MARKERS):
+                        pages = pages[: len(pages) * 3 // 4]
+                    else:
+                        raise
+                    if first_error is None:
+                        first_error = message
+
+        if first_error is not None:
+            out.update(
+                full_input_error=first_error, pages_truncated=len(images_b64) - len(pages), pages_sent=len(pages)
+            )
+        return out
+
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
             raise ProviderPermanentError(f"NuExtract3ExtractProvider only supports EXTRACT, got {request.product_type}")
@@ -672,9 +709,7 @@ class NuExtract3ExtractProvider(Provider):
 
         try:
             images_b64 = self._render_images_b64(file_path)
-            budget = execution_budget()
-            with budget.activate():
-                raw_output = asyncio.run(budget.run_async(self._extract_async(images_b64, template, instructions)))
+            raw_output = self._extract_with_recovery(images_b64, template, instructions)
 
             completed_at = datetime.now()
             latency_ms = int((completed_at - started_at).total_seconds() * 1000)

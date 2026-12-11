@@ -100,7 +100,7 @@ def test_vllm_recovery_cannot_restart_budget(monkeypatch: pytest.MonkeyPatch, ca
     assert client.chat.completions.create.call_count == 1
 
 
-def test_nuextract_surfaces_image_limit_for_the_complete_document(
+def test_nuextract_retries_at_the_reported_image_limit(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -118,9 +118,10 @@ def test_nuextract_surfaces_image_limit_for_the_complete_document(
     api = AsyncMock(side_effect=[ProviderPermanentError("at most 1 image"), {"content": "{}"}])
     monkeypatch.setattr(provider, "_extract_async", api)
 
-    with pytest.raises(ProviderPermanentError, match="at most 1 image"):
-        provider.run_inference(pipeline, request)
-    assert api.await_count == 1
+    raw = provider.run_inference(pipeline, request)
+    assert raw.raw_output["full_input_error"] == "at most 1 image"
+    assert raw.raw_output["pages_truncated"] == 1
+    assert [call.args[0] for call in api.await_args_list] == [["one", "two"], ["one"]]
 
 
 @pytest.mark.parametrize("output_cap", [None, 128])

@@ -164,11 +164,16 @@ class VLLMExtractProvider(Provider):
             out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
         return out
 
-    def _build_user_content(self, page_images: list[str], schema: dict[str, Any]) -> list[dict[str, Any]]:
+    def _build_user_content(
+        self, page_images: list[str], schema: dict[str, Any], compact_schema: bool = False
+    ) -> list[dict[str, Any]]:
         content: list[dict[str, Any]] = [
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}} for b64 in page_images
         ]
-        schema_text = json.dumps(schema, indent=2)
+        # Compact separators only in the context-recovery path: identical schema,
+        # ~30% fewer tokens. The default stays pretty-printed so the prompt
+        # matches the other one-shot pipelines byte for byte.
+        schema_text = json.dumps(schema, separators=(",", ":")) if compact_schema else json.dumps(schema, indent=2)
         text = (
             "Extract every field from the attached document page image(s) according to the JSON schema below.\n\n"
             "JSON schema:\n"
@@ -178,6 +183,74 @@ class VLLMExtractProvider(Provider):
         )
         content.append({"type": "text", "text": text})
         return content
+
+    @staticmethod
+    def _collect_refs(node: Any, out: set[str]) -> None:
+        """Collect every ``#/$defs/<name>`` (or ``definitions``) target in a subtree."""
+        if isinstance(node, dict):
+            ref = node.get("$ref")
+            if isinstance(ref, str) and ref.startswith("#/"):
+                out.add(ref.rsplit("/", 1)[-1])
+            for v in node.values():
+                VLLMExtractProvider._collect_refs(v, out)
+        elif isinstance(node, list):
+            for v in node:
+                VLLMExtractProvider._collect_refs(v, out)
+
+    @classmethod
+    def _gc_defs(cls, schema: dict[str, Any]) -> dict[str, Any]:
+        """Drop ``$defs``/``definitions`` entries nothing reachable references.
+
+        Extract schemas keep one shared definitions block, so pruning properties
+        alone barely shrinks the payload — the definitions they pointed at stay
+        behind. Resolve which are still reachable (transitively) and drop the rest.
+        """
+        out = dict(schema)
+        for key in ("$defs", "definitions"):
+            defs = out.get(key)
+            if not isinstance(defs, dict) or not defs:
+                continue
+            body = {k: v for k, v in out.items() if k not in ("$defs", "definitions")}
+            reachable: set[str] = set()
+            cls._collect_refs(body, reachable)
+            frontier = list(reachable)
+            while frontier:
+                name = frontier.pop()
+                target = defs.get(name)
+                if target is None:
+                    continue
+                found: set[str] = set()
+                cls._collect_refs(target, found)
+                for f in found - reachable:
+                    reachable.add(f)
+                    frontier.append(f)
+            out[key] = {k: v for k, v in defs.items() if k in reachable}
+        return out
+
+    @staticmethod
+    def _prune_schema(schema: dict[str, Any]) -> dict[str, Any] | None:
+        """Drop the trailing half of the schema's top-level properties.
+
+        Some ground-truth schemas (full-coverage tax forms) serialize to more
+        tokens than the whole context window, so the request can never fit no
+        matter how the images are handled. Asking for fewer fields is the same
+        bargain we already make with pages and output tokens: a partial
+        extraction scores what it found instead of failing the document.
+        Returns None when there is nothing left to prune.
+        """
+        props = schema.get("properties")
+        if not isinstance(props, dict) or len(props) <= 1:
+            return None
+        keys = list(props)
+        keep = keys[: max(1, len(keys) // 2)]
+        pruned = dict(schema)
+        pruned["properties"] = {k: props[k] for k in keep}
+        required = schema.get("required")
+        if isinstance(required, list):
+            pruned["required"] = [r for r in required if r in keep]
+        # Dropping properties orphans the definitions they referenced; without
+        # this the payload barely shrinks.
+        return VLLMExtractProvider._gc_defs(pruned)
 
     def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
         if not self._structured_output:
@@ -196,7 +269,8 @@ class VLLMExtractProvider(Provider):
         schema: dict[str, Any],
         page_images: list[str],
         max_tokens: int | None,
-    ) -> dict[str, Any]:
+        compact_schema: bool,
+    ) -> Any:
         # Build the request as a dict[str, Any] and splat it in: the OpenAI SDK's
         # typed create() overloads reject our list/dict message+response_format
         # shapes under strict mypy, and passing **kwargs sidesteps that (same
@@ -206,17 +280,18 @@ class VLLMExtractProvider(Provider):
             "temperature": self._temperature,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
-                {"role": "user", "content": self._build_user_content(page_images, schema)},
+                {"role": "user", "content": self._build_user_content(page_images, schema, compact_schema)},
             ],
             "response_format": self._response_format(schema),
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
-        response = self._client.chat.completions.create(
+        return self._client.chat.completions.create(
             **kwargs,
             timeout=min(self._timeout_s, execution_budget().remaining()),
         )
 
+    def _parse_response(self, response: Any, max_tokens: int | None) -> dict[str, Any]:
         choice = response.choices[0]
         finish_reason = getattr(choice, "finish_reason", None)
         original = getattr(choice.message, "content", "") or ""
@@ -270,28 +345,101 @@ class VLLMExtractProvider(Provider):
             return None
         return int(limit.group(1)) - int(inp["count"]), inp["lower_bound"] is None
 
-    def _call_api_fitting_context(self, schema: dict[str, Any], page_images: list[str]) -> dict[str, Any]:
-        """Keep the full prompt and let vLLM allocate its remaining context to output."""
-        cap = self._max_tokens
-        with execution_budget().activate():
-            try:
-                return self._call_api(schema, page_images, max_tokens=cap)
-            except Exception as exc:
-                if cap is None:
-                    raise
-                remaining = self._remaining_context(str(exc))
-                if remaining is None:
-                    raise
-                tokens, exact = remaining
-                if not 0 < tokens < cap:
-                    raise
+    _DOWNSCALE_FACTOR = 0.75
+    _MAX_DOWNSCALE_ROUNDS = 4
+    # Above this page count, dropping trailing pages is cheaper than resizing
+    # every page (and is the path already validated on the 192-page documents).
+    _DROP_BEFORE_SCALE_PAGES = 16
+    # ~25k tokens of schema text: past this the schema, not the pages, is what
+    # blows the context, so shrink it before touching the images.
+    _HUGE_SCHEMA_CHARS = 100_000
+    _MAX_SCHEMA_PRUNE_ROUNDS = 12
 
-            # With a lower-bound input count, the server alone knows the exact remainder.
-            fitted = tokens if exact else None
-            result = self._call_api(schema, page_images, max_tokens=fitted)
-            if fitted is not None:
-                result["max_tokens_fitted"] = fitted
-            return result
+    @classmethod
+    def _downscale_page_images(cls, page_images: list[str]) -> list[str]:
+        """Return the pages re-encoded at ``_DOWNSCALE_FACTOR`` linear scale."""
+        from PIL import Image
+
+        out: list[str] = []
+        for b64 in page_images:
+            img = Image.open(io.BytesIO(base64.b64decode(b64)))
+            w, h = img.size
+            new_size = (max(64, int(w * cls._DOWNSCALE_FACTOR)), max(64, int(h * cls._DOWNSCALE_FACTOR)))
+            resized = img.resize(new_size)
+            buf = io.BytesIO()
+            resized.save(buf, format="PNG")
+            out.append(base64.b64encode(buf.getvalue()).decode("utf-8"))
+        return out
+
+    _CONTEXT_ERROR_MARKERS = (
+        "context length",
+        "maximum model length",
+        "context window",
+        "longer than the maximum",
+        "too many tokens",
+    )
+
+    def _call_api_fitting_context(self, schema: dict[str, Any], page_images: list[str]) -> dict[str, Any]:
+        """Fit rejected requests within one document budget. The first completion is final."""
+        pages = page_images
+        compact = False
+        scale_rounds = prune_rounds = 0
+        cap = self._max_tokens
+        first_error = None
+        with execution_budget().activate():
+            while True:
+                try:
+                    response = self._call_api(schema, pages, cap, compact)
+                    break
+                except Exception as exc:
+                    message = str(exc)
+                    if not any(marker in message.lower() for marker in self._CONTEXT_ERROR_MARKERS):
+                        raise
+
+                    # An explicit output reservation can overflow even when every input token fits.
+                    if cap is not None:
+                        remaining = self._remaining_context(message)
+                        if remaining is not None and 0 < remaining[0] < cap:
+                            tokens, exact = remaining
+                            cap = tokens if exact else None
+                            continue
+
+                    if first_error is None:
+                        first_error = message
+                    cap = self._max_tokens
+                    if not compact and len(json.dumps(schema)) > self._HUGE_SCHEMA_CHARS:
+                        compact = True
+                        continue
+                    if compact and prune_rounds < self._MAX_SCHEMA_PRUNE_ROUNDS:
+                        smaller = self._prune_schema(schema)
+                        if smaller is not None:
+                            schema = smaller
+                            prune_rounds += 1
+                            continue
+
+                    if len(pages) <= self._DROP_BEFORE_SCALE_PAGES and scale_rounds < self._MAX_DOWNSCALE_ROUNDS:
+                        pages = self._downscale_page_images(pages)
+                        scale_rounds += 1
+                    elif len(pages) > 1:
+                        pages = pages[: len(pages) * 3 // 4]
+                    else:
+                        raise
+
+        result = self._parse_response(response, cap)
+        if cap is not None and cap != self._max_tokens:
+            result["max_tokens_fitted"] = cap
+        if first_error is not None:
+            result.update(
+                full_input_error=first_error,
+                pages_truncated=len(page_images) - len(pages),
+                pages_sent=len(pages),
+                schema_pruned_rounds=prune_rounds,
+                schema_fields_sent=len(schema.get("properties", {})),
+                image_downscale_rounds=scale_rounds,
+            )
+            if len(pages) < len(page_images) or scale_rounds > 0 or prune_rounds > 0:
+                result["truncated"] = True
+        return result
 
     # -- Provider interface -------------------------------------------------
 
