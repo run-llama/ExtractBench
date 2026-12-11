@@ -2649,15 +2649,15 @@ wheels = [
 
 [[package]]
 name = "omni-extract-bench"
-version = "1.5.0"
+version = "1.5.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "omni-bench-core" },
     { name = "scipy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/de/df/c61295b41fe062804a50da5aff2e7df0a80f17133d055e42c4246e79b808/omni_extract_bench-1.5.0.tar.gz", hash = "sha256:5dea5ef0e4ea85844e0f8808a5f2fd6c45d6c5d1163a0d34bb141c6e772cb299", size = 174476, upload-time = "2026-11-04T20:49:35.954Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/db/afa1b9b8b135dacf797d807372b75fbfce0f85b315a7c9ea7237dfe9fb11/omni_extract_bench-1.5.2.tar.gz", hash = "sha256:e012aa4c27308208013b74259be73ffddd82dfc804b6982011f9e5edff0e9e21", size = 205074, upload-time = "2026-12-08T22:45:28.764Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ad/51/a89835ed6bdc6b1c759c9de5ad02d5387c4369bcb7ee522146d1f26ecfad/omni_extract_bench-1.5.0-py3-none-any.whl", hash = "sha256:84d83f713098c9d1728e7ccd07385a3e3aef3768f360bb06bdc2f2d78a38b2d1", size = 79818, upload-time = "2026-11-04T20:49:34.692Z" },
+    { url = "https://files.pythonhosted.org/packages/b0/c2/d4607af58332c4fa472f78b6071670eac1a22c966f5ac52ad307fdbe2a1c/omni_extract_bench-1.5.2-py3-none-any.whl", hash = "sha256:56cb297f93cd03a025925be24319f40634f9f51e9594c7e2f8c09250d2171460", size = 102643, upload-time = "2026-12-08T22:45:27.598Z" },
 ]
 
 [[package]]
