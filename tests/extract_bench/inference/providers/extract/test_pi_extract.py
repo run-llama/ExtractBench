@@ -33,6 +33,8 @@ PIPELINE = "pi_extract_hy4_vision_evidence"
 _BASE_CONFIG = {
     "model": "hy4",
     "base_url": "https://example.invalid/v1",
+    "max_tokens": 65_536,
+    "context_window": 1_048_576,
     "input_price_per_1m": 1.0,
     "output_price_per_1m": 2.0,
     "cache_read_price_per_1m": 0.1,
@@ -86,8 +88,8 @@ def test_hy4_pipeline_uses_tokenhub_list_prices_and_runner_deadline() -> None:
     assert provider._max_cost_usd is None
 
 
-@pytest.mark.parametrize("missing", ["model", "base_url", "input_price_per_1m"])
-def test_missing_endpoint_model_or_prices_is_a_config_error(missing: str) -> None:
+@pytest.mark.parametrize("missing", ["model", "base_url", "input_price_per_1m", "max_tokens", "context_window"])
+def test_missing_model_configuration_is_rejected_before_starting_pi(missing: str) -> None:
     config = {key: value for key, value in _BASE_CONFIG.items() if key != missing}
     with pytest.raises(ProviderConfigError, match=missing):
         PiExtractProvider("pi_extract", config)
