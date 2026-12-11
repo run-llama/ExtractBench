@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("pypdf", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
+from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.inference.providers.extract import gemini_direct
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -137,6 +138,28 @@ def test_gemini_direct_returns_normalized_extract_output(
     assert call["model"] == "gemini-3.6-flash"
     thinking_level = call["config"].thinking_config.thinking_level
     assert getattr(thinking_level, "value", str(thinking_level)).upper() == "MEDIUM"
+
+
+@pytest.mark.parametrize("mode", ["oneshot_structured_output_file", "twostage_parse_agentic_structured_output_text"])
+@pytest.mark.parametrize("explicit_limit", [None, 128])
+def test_gemini_requests_only_explicit_output_limits(
+    monkeypatch: pytest.MonkeyPatch,
+    mode: str,
+    explicit_limit: int | None,
+) -> None:
+    models = _FakeModels()
+    _patch_client(monkeypatch, models)
+    pipeline = get_pipeline(f"gemini_3_6_flash_extract_{mode}")
+    config = {**pipeline.config, "api_key": "test"}
+    if explicit_limit is not None:
+        config["max_tokens"] = explicit_limit
+    provider = gemini_direct.GeminiDirectExtractProvider(pipeline.provider_name, config)
+    provider._call_api({}, document_text="example")
+    request = models.calls[0]["config"].model_dump(exclude_unset=True)
+    if explicit_limit is None:
+        assert "max_output_tokens" not in request
+    else:
+        assert request["max_output_tokens"] == explicit_limit
 
 
 def test_gemini_direct_schema_preparation() -> None:

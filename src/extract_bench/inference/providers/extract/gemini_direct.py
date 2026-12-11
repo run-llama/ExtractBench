@@ -84,7 +84,7 @@ class GeminiDirectExtractProvider(Provider):
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
-        max_tokens_cfg = self.base_config.get("max_tokens", 65536)
+        max_tokens_cfg = self.base_config.get("max_tokens")
         self._max_tokens: int | None = int(max_tokens_cfg) if max_tokens_cfg is not None else None
         self._thinking_level: str | None = self.base_config.get("thinking_level")
 

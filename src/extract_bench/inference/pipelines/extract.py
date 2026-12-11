@@ -128,7 +128,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "gemini-3.6-flash",
                 "additional_properties_false": True,
                 "thinking_level": "medium",
-                "max_tokens": 65536,
             },
         )
     )
@@ -141,7 +140,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "gemini-3.7-flash",
                 "additional_properties_false": True,
                 "thinking_level": "medium",
-                "max_tokens": 65536,
             },
         )
     )
@@ -238,12 +236,12 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         (
             "gemini_3_6_flash",
             "gemini_extract",
-            {"model": "gemini-3.6-flash", "thinking_level": "medium", "max_tokens": 65536},
+            {"model": "gemini-3.6-flash", "thinking_level": "medium"},
         ),
         (
             "gemini_3_7_flash",
             "gemini_extract",
-            {"model": "gemini-3.7-flash", "thinking_level": "medium", "max_tokens": 65536},
+            {"model": "gemini-3.7-flash", "thinking_level": "medium"},
         ),
         (
             "anthropic_haiku_4_5",
