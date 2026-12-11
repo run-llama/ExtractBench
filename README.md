@@ -66,7 +66,7 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 9 | Datalab Balanced | Specialized APIs | 96.40 | 96.77 | 95.55 | 95.90 | 0.009257 | 8.61¢ |
 | 10 | Datalab Accurate | Specialized APIs | 96.34 | 96.86 | 95.07 | 96.09 | 0.009562 | 9.10¢ |
 
-Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 68 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -91,7 +91,7 @@ Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 68 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard

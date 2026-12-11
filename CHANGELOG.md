@@ -6,10 +6,6 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ## [Unreleased](https://github.com/run-llama/ExtractBench/compare/v1.2.0...main)
 
-### Removed
-
-- Removed the `reducto_extract_v4` built-in pipeline. Use `reducto_extract` for new standard Extract runs: v4 is now Reducto's default model. Historical results keep their original names and inference dates.
-
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 
 This release includes the scorer used for the ExtractBench v1.2 leaderboard. Auxiliary metrics are available with `--auxiliary-metrics`.

@@ -8,9 +8,6 @@ uv run extract-bench pipelines
 
 ## Extract Pipelines (ExtractBench)
 
-Use `reducto_extract` for new standard Reducto runs. The separate `reducto_extract_v4` built-in has been removed because v4 is now the [default Extract model](https://docs.reducto.ai/reference/model-versions). Historical results retain their original pipeline names and inference dates; the former v4 selector did not freeze a dated model snapshot.
-To re-normalize saved v4 raw outputs, use `extract-bench inference renormalize <saved-output-directory> --pipeline_name=reducto_extract`; the saved results retain their original pipeline name and configuration.
-
 Extraction pipelines run per split over the ExtractBench dataset:
 
 ```bash
