@@ -23,13 +23,18 @@ _DROP_BEFORE_SCALE_PAGES = 16
 _HUGE_SCHEMA_CHARS = 100_000
 _MAX_SCHEMA_PRUNE_ROUNDS = 12
 _PAGE_MARKER = re.compile(r"(?m)^<!-- Page [0-9]+ -->$")
-_PAGE_LIMIT = re.compile(r"(?:at most|maximum of|up to|more than|limit of) (\d+) (?:image|page)", re.I)
+_PAGE_LIMIT = re.compile(
+    r"(?:at most|maximum of|up to|more than|limit of) (\d+) (?:image|page)"
+    r"|limit the number of images per conversation to (\d+)",
+    re.I,
+)
 _SIZE_ERROR = re.compile(
     r"context[_ ](?:length|window|limit)|maximum (?:model|sequence) length|too many (?:tokens|images|pages)"
     r"|(?:prompt|input|request|document|payload|file|image) (?:is )?too (?:long|large)"
     r"|(?:input token count|input length|request size|payload size|file size|image dimensions).{0,80}exceed"
     r"|exceeds? (?:the )?(?:maximum |max )?(?:input tokens?|token limit|number of (?:pages|images))"
-    r"|longer than the maximum|request entity too large|too many pages|(?:page|image) limit exceeded"
+    r"|prompt exceeds max length|image tokens exceed the request limit|request body: length limit exceeded"
+    r"|file urls cannot be larger than|longer than the maximum|request entity too large|(?:page|image) limit exceeded"
     r"|(?:document|pdf) (?:has|contains) (?:too many|more than) [0-9]* ?pages",
     re.I,
 )
@@ -81,7 +86,7 @@ def is_size_error(exc: Exception) -> bool:
         return True
     if status not in (None, 400, 422) or is_transient(exc):
         return False
-    if getattr(exc, "code", None) == "context_length_exceeded":
+    if getattr(exc, "code", None) in ("context_length_exceeded", "file_above_max_size"):
         return True
     message = str(exc)
     return _SIZE_ERROR.search(message) is not None or _PAGE_LIMIT.search(message) is not None
@@ -202,7 +207,7 @@ def fit_input[Source: (Path, str, list[str])](
                 if first_error is None:
                     first_error = str(exc)
                 match = _PAGE_LIMIT.search(str(exc))
-                limit = int(match[1]) if match is not None else None
+                limit = int(match[1] or match[2]) if match is not None else None
                 if limit is None and re.search(
                     r"too many (?:images|pages)|(?:page|image) limit exceeded", str(exc), re.I
                 ):

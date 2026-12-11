@@ -289,3 +289,33 @@ def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status:
                 ),
             )
     assert handler.call_count == 1
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_pages"),
+    [
+        ("Prompt exceeds max length", 75),
+        ("image tokens exceed the request limit: got 1331520, max is 1048576", 75),
+        ("Failed to buffer the request body: length limit exceeded", 75),
+        ("Failed to download file. File urls cannot be larger than 32MB.", 75),
+        ("Too many images were provided, we currently limit the number of images per conversation to 60", 60),
+    ],
+)
+def test_hosted_size_rejections_shrink_inputs_and_respect_exact_image_caps(message: str, expected_pages: int) -> None:
+    import httpx
+    from openai import BadRequestError
+
+    from extract_bench.inference.providers.extract.input_fitting import fit_input
+
+    error = BadRequestError(
+        message,
+        response=httpx.Response(400, request=httpx.Request("POST", "http://test")),
+        body=None,
+    )
+    send = Mock(side_effect=[error, {"data": {"amount": 12}}])
+    pages = [str(i) for i in range(100)]
+    raw = fit_input({}, pages, send)
+    first, second = send.call_args_list
+    assert first.args[1] == pages
+    assert second.args[1] == pages[:expected_pages]
+    assert raw["pages_sent"] == expected_pages
