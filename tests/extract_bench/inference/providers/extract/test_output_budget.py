@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("pypdf", reason="runners extra required")
 pytest.importorskip("openai", reason="runners extra required")
 
-from extract_bench.inference.pipelines import get_pipeline
+from extract_bench.inference.pipelines import get_pipeline, list_pipelines
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
 from extract_bench.inference.providers.extract.vllm_extract import VLLMExtractProvider
 
@@ -64,8 +64,12 @@ def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(tmp_path: Pat
         assert retry["max_tokens"] == result["_config"]["max_tokens"] == limit - prompt_tokens
 
 
-def test_glm_leaves_output_budget_to_server_after_multimodal_tokenization() -> None:
-    pipeline = get_pipeline("glm_4_6v_flash_vllm_extract_oneshot_structured_output_file")
+@pytest.mark.parametrize(
+    "pipeline_name",
+    [name for name in list_pipelines() if get_pipeline(name).provider_name == "vllm_extract"],
+)
+def test_registered_vllm_pipeline_leaves_output_budget_to_server(pipeline_name: str) -> None:
+    pipeline = get_pipeline(pipeline_name)
     provider = VLLMExtractProvider(pipeline.provider_name, {**pipeline.config, "server_url": "http://unused"})
     api = Mock(return_value=completion())
     provider._client.chat.completions.create = api

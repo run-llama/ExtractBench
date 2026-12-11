@@ -743,8 +743,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "qwen3.6-35b-a3b-fp8",
                 "endpoint_env_var": "QWEN35_SERVER_URL",
                 "additional_properties_false": True,
-                # Shared open-weight one-shot config: 32k budget, json_object.
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -764,8 +762,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # exhausting a memory-limited runner and taking long enough that
                 # the endpoint expired the request.
                 "dpi": 100,
-                # Shared open-weight 32k output budget (was 65536).
-                "max_tokens": 32768,
                 # json_object (not full-schema guided decoding): the extract schemas
                 # are large enough that xgrammar's per-step mask compute starves the
                 # GPU (~1.5 tok/s at concurrency). json_object keeps syntactic-JSON
@@ -787,8 +783,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # numind/NuExtract-2.0-8B (Qwen2.5-VL extraction tune). 128k ctx.
                 "endpoint_env_var": "NUEXTRACT2_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 # json_object (not full-schema guided decoding): compiling a
                 # full-schema grammar for the large extract schemas starves the
@@ -808,7 +802,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "INTERNVL35_8B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -824,7 +817,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "INTERNVL35_14B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -840,7 +832,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "MINICPM_V_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                "max_tokens": 32768,
                 "structured_output": False,
             },
         )
@@ -856,8 +847,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-35B-A3B-FP8). YaRN-extended ~1M context.
                 "endpoint_env_var": "QWEN3_5_35B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 # json_object (not full-schema guided decoding): compiling a
                 # full-schema grammar for the large extract schemas starves the
@@ -876,8 +865,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-9B (dense).
                 "endpoint_env_var": "QWEN3_5_9B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -894,8 +881,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GEMMA4_E4B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -912,8 +897,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GEMMA4_E2B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -930,8 +913,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "KIMI_VL_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -966,8 +947,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.8-27B-FP8).
                 "endpoint_env_var": "QWEN3_8_27B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -983,8 +962,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen3.8-Flash-Next (served as the FP8 checkpoint).
                 "endpoint_env_var": "QWEN3_8_FLASH_NEXT_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on self-hosted GPUs.
                 # json_object (not xgrammar): compiling a grammar for the large
                 # extract schemas hangs the endpoint (the server drops the request).
@@ -1002,8 +979,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-2B (dense).
                 "endpoint_env_var": "QWEN3_5_2B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1019,8 +994,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-0.8B (dense).
                 "endpoint_env_var": "QWEN3_5_0_8B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1037,8 +1010,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "endpoint_env_var": "GEMMA4_12B_SERVER_URL",
                 "additional_properties_false": True,
                 "dpi": 100,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
@@ -1054,8 +1025,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # Qwen/Qwen3.5-4B (dense).
                 "endpoint_env_var": "QWEN3_5_4B_SERVER_URL",
                 "additional_properties_false": True,
-                # Large multi-page docs produce large JSON.
-                "max_tokens": 32768,
                 # Long documents decode for a while on small self-hosted GPUs.
                 "structured_output": False,
             },
