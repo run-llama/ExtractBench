@@ -200,7 +200,7 @@ class VLLMExtractProvider(Provider):
         - api_key_env (str, default "VLLM_API_KEY"): env var for the bearer key.
         - dpi (int, default 150): rasterization DPI for PDF pages.
         - max_pages (int | None, default None): cap on pages sent (None = all).
-        - max_tokens (int | None, default 32768): output-token ceiling; None uses the server budget.
+        - max_tokens (int, optional): output-token ceiling. Omit to use the server budget.
         - temperature (float, default 0.0): sampling temperature.
         - structured_output (bool, default True): use response_format json_schema
           guided decoding; when False fall back to json_object mode.
@@ -241,7 +241,7 @@ class VLLMExtractProvider(Provider):
         self._dpi: int = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-        max_tokens = self.base_config.get("max_tokens", 32768)
+        max_tokens = self.base_config.get("max_tokens")
         self._max_tokens: int | None = int(max_tokens) if max_tokens is not None else None
         self._temperature: float = float(self.base_config.get("temperature", 0.0))
         self._structured_output: bool = bool(self.base_config.get("structured_output", True))
