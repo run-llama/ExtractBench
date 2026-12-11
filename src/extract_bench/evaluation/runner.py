@@ -54,7 +54,7 @@ from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
 )
-from extract_bench.schemas.evaluation import EvaluationResult, EvaluationSummary, MetricValue
+from extract_bench.schemas.evaluation import EvaluationResult, EvaluationSummary, MetricValue, RunStat
 from extract_bench.schemas.layout_detection_output import LayoutOutput
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
@@ -1762,6 +1762,10 @@ class EvaluationRunner:
             else:
                 failure_metadata = {"inference_failed": True, "error_type": entry.get("error_type")}
                 rendered_error = f"Inference failed: {error_msg}"
+            failure_stats = build_cost_stats(entry) if row_product_type == "extract" else []
+            latency_ms = entry.get("latency_ms")
+            if latency_ms is not None:
+                failure_stats.append(RunStat(name="latency_ms", value=latency_ms, unit="ms"))
             synthesized.append(
                 EvaluationResult(
                     test_id=test_case.test_id,
@@ -1779,7 +1783,7 @@ class EvaluationRunner:
                         row_product_type,
                         failure_metadata,
                     ),
-                    stats=build_cost_stats(entry) if row_product_type == "extract" else [],
+                    stats=failure_stats,
                     error=rendered_error,
                     job_id=entry.get("job_id"),
                     tags=list(test_case.tags),
