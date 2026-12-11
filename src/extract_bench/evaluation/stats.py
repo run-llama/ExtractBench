@@ -170,11 +170,21 @@ def build_failure_stats(
 ) -> list[RunStat]:
     """Use saved operational stats first, then append recorded failure timing.
 
-    Reconciled local billing or a retained response can be newer than the error
-    snapshot. Preserve those stats without replacing them with the older bill.
+    Supplied billing takes precedence over the error snapshot independently of
+    supplied timing. Invalid recorded latency fails explicitly; absent legacy
+    timing stays missing.
     """
-    result = list(stats) if len(stats) > 0 else build_cost_stats(raw)
+    result = list(stats)
+    if not any(stat.name in COST_STAT_NAMES for stat in result):
+        result.extend(build_cost_stats(raw))
     latency_ms = raw.get("latency_ms")
     if latency_ms is not None and all(stat.name != "latency_ms" for stat in result):
+        if (
+            isinstance(latency_ms, bool)
+            or not isinstance(latency_ms, (int, float))
+            or not math.isfinite(latency_ms)
+            or latency_ms < 0
+        ):
+            raise ValueError("latency_ms must be a finite nonnegative number")
         result.append(RunStat(name="latency_ms", value=latency_ms, unit="ms"))
     return result

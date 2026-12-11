@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from extract_bench.evaluation.runner import EvaluationRunner
-from extract_bench.evaluation.stats import build_cost_stats, build_operational_stats
+from extract_bench.evaluation.stats import build_cost_stats, build_failure_stats, build_operational_stats
 from extract_bench.inference import runner as runner_module
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
@@ -40,6 +40,7 @@ from extract_bench.inference.cost_contract import (
 from extract_bench.inference.events import emit_provider_event
 from extract_bench.inference.providers.base import Provider, ProviderPermanentError, ProviderTransientError
 from extract_bench.inference.runner import InferenceRunner, RunSummary
+from extract_bench.schemas.evaluation import RunStat
 from extract_bench.schemas.extract_output import ExtractOutput
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import EXECUTION_TIMEOUT_S, InferenceRequest, InferenceResult, RawInferenceResult
@@ -586,3 +587,33 @@ def test_partial_component_coverage_survives_usage_order_and_terminal_failure(
         assert accounting[ATTEMPTS][0][COMPONENTS]["codegen"][USAGE][UNREPORTED_CALLS] == 1
     finally:
         runner.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("known", "complete", "saved_cost"),
+    [(None, False, None), (0.0, True, None), (0.25, False, None), (0.25, False, 1.0)],
+)
+def test_failure_timing_does_not_hide_billing_and_saved_bill_takes_precedence(
+    known: float | None,
+    complete: bool,
+    saved_cost: float | None,
+) -> None:
+    saved = [RunStat(name="latency_ms", value=2500, unit="ms")]
+    if saved_cost is not None:
+        saved.extend(build_cost_stats({COST_USD: saved_cost}))
+    raw = {ATTEMPT_ACCOUNTING: {KNOWN_COST_USD: known, COST_COMPLETE: complete}, "latency_ms": 5000}
+    result = build_failure_stats(raw, stats=saved)
+    stats = {stat.name: stat.value for stat in result}
+    assert len(stats) == len(result)
+    assert stats["latency_ms"] == 2500
+    expected_known = known if saved_cost is None else saved_cost
+    expected_cost = expected_known if complete or saved_cost is not None else None
+    assert stats.get(KNOWN_COST_USD) == expected_known
+    assert stats.get(COST_USD) == expected_cost
+    assert stats[COST_COMPLETE] == float(complete or saved_cost is not None)
+
+
+@pytest.mark.parametrize("latency", [True, -1, float("nan"), float("inf"), "unknown", {}])
+def test_failure_stats_reject_invalid_measured_latency(latency: Any) -> None:
+    with pytest.raises(ValueError, match="latency_ms must be a finite nonnegative number"):
+        build_failure_stats({"latency_ms": latency})
