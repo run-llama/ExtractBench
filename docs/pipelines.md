@@ -28,6 +28,7 @@ uv run extract-bench run <pipeline_name>
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
+| `glm_5_4_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file in `json_object` mode with max reasoning. Uses `GLM_ZAI_API_KEY` |
 | `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | one-shot vision (rasterized pages), json_object mode, thinking off; uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
@@ -88,6 +89,8 @@ Direct model pipelines try the full configured input first. The first answer is 
 After a size rejection, adapters use any reported output headroom before reducing the input. Depending on the input format they can compact or prune very large schemas, downscale images, or drop trailing pages. Two-stage pipelines reuse parsed text and can shorten the final remaining page. NuExtract3 drops trailing pages to fit image or context limits. The raw result records input reductions.
 
 The runner controls transient retries, including rate limits. All attempts share the document deadline.
+
+The direct Z.ai GLM-5.3 Flash and GLM-5.4 pipelines save each returned chat completion under the run's `traces/model_responses/` directory. Each JSON file contains the example ID and the full response, including `reasoning_content` when the API supplies it. Truncated or invalid JSON completions still produce a trace.
 
 ## Parse Pipelines
 

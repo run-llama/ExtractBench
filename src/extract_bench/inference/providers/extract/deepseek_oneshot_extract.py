@@ -32,6 +32,7 @@ from extract_bench.inference.providers.base import (
 )
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.registry import register_provider
+from extract_bench.schemas.pipeline_io import InferenceRequest
 
 _DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 
@@ -97,8 +98,15 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
             usage_dict["cached_input_tokens"] = int(hit or 0)
         return usage_dict
 
-    def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
-        result = super()._call_api(schema, source_path, compact)
+    def _call_api(
+        self,
+        schema: dict[str, Any],
+        source_path: Path | list[str],
+        compact: bool = False,
+        *,
+        request: InferenceRequest | None = None,
+    ) -> dict[str, Any]:
+        result = super()._call_api(schema, source_path, compact, request=request)
         result["_config"].update(
             {
                 "provider": "deepseek",
