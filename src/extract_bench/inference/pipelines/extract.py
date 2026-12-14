@@ -320,7 +320,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         _pipeline_spec(
             pipeline_name="claude_code_extract_opus_4_8_evidence",
             provider_name="claude_code_extract",
-            config={"model": "claude-opus-4-8", "evidence_mode": True},
+            config={"model": "claude-opus-4-8", "bare": True, "evidence_mode": True},
         )
     )
     # Opus 5.5 needs Claude Code CLI 2.1.280 or newer; older releases reject
@@ -336,14 +336,14 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         _pipeline_spec(
             pipeline_name="claude_code_extract_opus_5_5_evidence",
             provider_name="claude_code_extract",
-            config={"model": "claude-opus-5-5", "evidence_mode": True},
+            config={"model": "claude-opus-5-5", "bare": True, "evidence_mode": True},
         )
     )
     register_fn(
         _pipeline_spec(
             pipeline_name="claude_code_extract_sonnet_5_5_evidence",
             provider_name="claude_code_extract",
-            config={"model": "claude-sonnet-5-5", "evidence_mode": True},
+            config={"model": "claude-sonnet-5-5", "bare": True, "evidence_mode": True},
         )
     )
 

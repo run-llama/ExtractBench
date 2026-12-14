@@ -21,14 +21,23 @@ from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
 
 
-def test_evidence_pipeline_configs_match_measured_agent_settings() -> None:
+def test_claude_code_evidence_runs_use_the_same_bare_mode_as_plain_runs(tmp_path: Path) -> None:
+    specs: list[PipelineSpec] = []
+    register_extract_pipelines(specs.append)
+    for spec in specs:
+        if spec.provider_name == "claude_code_extract":
+            provider = ClaudeCodeExtractProvider(spec.provider_name, spec.config)
+            prompt = provider._build_prompt({"type": "object"}, "input.pdf")
+            command = provider._build_cmd(prompt, tmp_path / "mcp.json")
+            assert "--bare" in command, spec.pipeline_name
+            if spec.pipeline_name.endswith("_evidence"):
+                assert agent_evidence_instruction() in prompt, spec.pipeline_name
+
+
+def test_codex_evidence_pipeline_configs_match_measured_agent_settings() -> None:
     specs: list[PipelineSpec] = []
     register_extract_pipelines(specs.append)
     by_name = {spec.pipeline_name: spec for spec in specs}
-
-    claude = by_name["claude_code_extract_opus_4_8_evidence"]
-    assert claude.provider_name == "claude_code_extract"
-    assert claude.config == {"model": "claude-opus-4-8", "evidence_mode": True}
 
     for name, model in (
         ("codex_code_extract_gpt_5_5_low_evidence", "gpt-5.5"),
