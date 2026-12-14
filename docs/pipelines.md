@@ -127,7 +127,9 @@ uv run extract-bench run claude_code_extract_opus_5_5_evidence \
   --dataset pro --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-Opus 5.5 requires CLI 2.1.280 or newer. The non-evidence Opus pipelines use `--bare`, which requires `ANTHROPIC_API_KEY` or a configured `apiKeyHelper`; a logged-in Claude session alone is insufficient. The evidence variants do not enable `--bare` and can also use a logged-in session. Cost comes from the CLI's `total_cost_usd`.
+All future Claude Code benchmarks use [`--bare`](https://code.claude.com/docs/en/headless) for both plain extraction and extraction with citations. This skips automatic discovery of local instructions, skills and hooks. Claude can still read PDFs and run shell commands. For a custom run, set `"bare": false` in the pipeline config to opt out.
+
+Set `ANTHROPIC_API_KEY` or configure an `apiKeyHelper`. A logged-in Claude session alone is insufficient in bare mode. Opus 5.5 requires CLI 2.1.280 or newer. Cost comes from the CLI's `total_cost_usd`.
 
 #### Codex CLI
 
