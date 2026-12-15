@@ -83,6 +83,8 @@ Pro has no `--test` subset. To try a pipeline on a smaller slice, run a single c
 | `codex_code_extract_gpt_6_1_sol_low_evidence` | Codex GPT-6.1 Sol |
 | `reducto_deep_extract` | Reducto Deep |
 | `datalab_extract_accurate` | Datalab Accurate |
+| `datalab_extract_balanced` | Datalab Balanced |
+| `datalab_extract_fast` | Datalab Fast |
 | `llamaextract_cost_effective` | LlamaExtract Cost Effective |
 | `codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt` | Codex GPT-6 Luna |
 
@@ -90,12 +92,12 @@ See [pipelines.md](pipelines.md) for registered configurations.
 
 ## Cost of a full run
 
-Costs use each provider's official listed price. The totals below sum recorded document costs for the published runs; unreported usage is excluded.
+Costs use each provider's official list price. For 2,622 pages, [Datalab’s extraction rates](https://www.datalab.to/pricing) are $2, $7.50 and $15 per 1,000 pages for Fast, Balanced and Accurate, respectively. The totals exclude discounts and unreported usage.
 
 | Category | One full run | Examples |
 |---|---:|---|
 | LlamaExtract | $26 – $333 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$333 |
-| Specialized APIs | $157 – $285 | Reducto Deep ~$157, Extend Operator ~$259, Pulse Effort ~$265, Datalab Accurate ~$285 |
+| Specialized APIs | $5 – $265 | Datalab Fast ~$5, Datalab Balanced ~$20, Datalab Accurate ~$39, Reducto Deep ~$157, Extend Operator ~$259, Pulse Effort ~$265 |
 | Coding agents | $9 – $471 | Codex GPT-6 Luna ~$9, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
 
 The leaderboard reports the unweighted mean of each document's cost divided by its page count, pooling documents across challenges for the overall mean. Per-system rates are in [leaderboard-pro.csv](../leaderboard-pro.csv) (`Cost_Per_Page`, in dollars per page). The optional `Grounding_Added_Cost_Per_Page` and `Confidence_Added_Cost_Per_Page` columns use the [same cost conventions as ExtractBench](extractbench.md#optional-feature-costs).
@@ -108,10 +110,12 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 |---|---|---|
 | % Perfect | `Perfect_Documents` | `Perfect_Documents_No_Time_Limit` |
 | Value F1 | `Value_F1` | `Value_F1_No_Time_Limit` |
+| Value precision | `Value_Precision` | `Value_Precision_No_Time_Limit` |
+| Value recall | `Value_Recall` | `Value_Recall_No_Time_Limit` |
 | Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
 | Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
 
-Report `Latency_S_Per_Doc` as the mean wall-clock seconds across all attempted documents in the subset, including measured failed requests and attempts beyond the 30-minute score cutoff. Leave the field blank when any attempt lacks timing. Pool the timed documents for the overall mean when all six subsets have complete timing. Both score views use the same latency.
+Report mean wall-clock seconds per document in `Latency_S_Per_Doc` for each challenge and `all`. Use the [shared ExtractBench latency convention](../README.md#leaderboards).
 
 Score columns above are percentages. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
