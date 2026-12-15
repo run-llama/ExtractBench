@@ -44,6 +44,7 @@ def test_poll_retains_optional_service_telemetry(monkeypatch, telemetry):
                 "extract_result": {"amount": 12},
                 "metadata": {"usage": {"num_pages_extracted": 1}},
                 "extract_metadata": {"parse_job_id": "parse-1"},
+                "usage": {"extract_credits": 0, "parse_credits": 0},
                 **telemetry,
             },
         )
@@ -94,6 +95,7 @@ def test_registered_max_request_preserves_billed_model_cost_or_unknown(
     pipeline = get_pipeline("llamaextract_agentic_plus_max_effort")
     source = tmp_path / "document.txt"
     source.write_text("A synthetic invoice", encoding="utf-8")
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
     submitted = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -193,30 +195,41 @@ def test_reused_parse_bill_is_counted_once_across_extract_jobs(id_in_response: b
 
 
 @pytest.mark.parametrize(
-    ("effort_config", "billed_pages", "expected_cost"),
+    ("effort_config", "billed_pages", "late_credits", "expected_cost"),
     [
-        pytest.param({}, 6, 0.4, id="fixed-rate"),
-        pytest.param({"effort": "max"}, 6, None, id="max-effort"),
-        pytest.param({}, None, None, id="unreported-billed-pages"),
+        pytest.param({}, 6, None, 0.4, id="fixed-rate"),
+        pytest.param({"effort": "max"}, 6, None, None, id="max-effort"),
+        pytest.param({}, None, None, None, id="unreported-billed-pages"),
+        pytest.param({"effort": "max"}, 6, 800, 1.025, id="late-max-overage"),
     ],
 )
-def test_fixed_rate_extract_cost_reaches_runner_when_only_parse_credits_are_reported(
+def test_runner_uses_late_extract_charge_before_estimating_fixed_rates(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     effort_config: dict[str, str],
     billed_pages: int | None,
+    late_credits: int | None,
     expected_cost: float | None,
 ) -> None:
     from extract_bench.evaluation.stats import build_operational_stats
     from extract_bench.inference.cost_contract import COST_COMPLETE, COST_IS_ESTIMATE, COST_USD
     from extract_bench.inference.runner import InferenceRunner
 
+    monkeypatch.setattr(module.time, "sleep", lambda _: None)
+    refreshes = 0
+
     def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal refreshes
         if request.url.path == "/api/v1/beta/files":
             return httpx.Response(200, json={"id": "file-1"})
         if request.method == "POST" and request.url.path == "/api/v2/extract":
             return httpx.Response(200, json={"id": "job-1"})
-        assert request.url.path == "/api/v2/extract/job-1"
+        assert request.method == "GET" and request.url.path == "/api/v2/extract/job-1"
+        if request.url.params.get_list("expand") == ["usage"]:
+            refreshes += 1
+            if refreshes == 1:
+                raise httpx.ReadTimeout("Billing temporarily unavailable")
+            return httpx.Response(200, json={"usage": {"extract_credits": late_credits, "parse_credits": None}})
         return httpx.Response(
             200,
             json={
@@ -252,10 +265,29 @@ def test_fixed_rate_extract_cost_reaches_runner_when_only_parse_credits_are_repo
     finally:
         runner.shutdown()
 
+    if late_credits is not None:
+        assert refreshes == 2
+        assert raw.raw_output["data"] == {"amount": 12}
+        assert raw.completed_at == datetime.fromisoformat(raw.raw_output["poll_completed_at"])
     assert stats[COST_COMPLETE] == float(expected_cost is not None)
     if expected_cost is None:
         assert COST_USD not in stats
         assert COST_IS_ESTIMATE not in stats
     else:
         assert stats[COST_USD] == pytest.approx(expected_cost)
-        assert stats[COST_IS_ESTIMATE] == 1
+        if late_credits is None:
+            assert stats[COST_IS_ESTIMATE] == 1
+        else:
+            assert COST_IS_ESTIMATE not in stats
+
+
+def test_supplied_parse_does_not_wait_for_separately_billed_credits() -> None:
+    provider = module.LlamaExtractV2Provider("llamaextract_v2", {"api_key": "offline"})
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert "metadata" in request.url.params.get_list("expand")
+        return httpx.Response(200, json={"status": "COMPLETED", "usage": {"extract_credits": 0}})
+
+    with httpx.Client(base_url="https://example.test", transport=httpx.MockTransport(handler)) as client:
+        result = provider._poll_job(client, "job-1", {}, parse_job_id="parse-shared")
+    assert result["usage"] == {"extract_credits": 0}

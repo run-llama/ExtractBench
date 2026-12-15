@@ -53,14 +53,15 @@ uv run extract-bench run <pipeline_name>
 | `extend_extract_operator` | Extend | Operator extraction (`baseVersion: 0.2.0`, `parse_performance` `2.5.0`) on the 2026-02-09 API with word-level citations; cost from the run's reported usage (`EXTEND_API_KEY`) |
 | `sarvam_extract_basic` / `sarvam_extract_advanced` | Sarvam Extract | Document AI Extract API (`/doc-ai/v1/job/extract`), job-poll; Basic reads page by page, Advanced adds a whole-document pass; page citations with boxes and confidence; flat per-page price (`SARVAM_API_KEY`) |
 | `landingai_extract` | LandingAI ADE | |
-| `pageindex_extract_standard` / `pageindex_extract_pro` / `pageindex_extract_max` | PageIndex Page Extract | Standard, Pro or Max tier; the PDF sent with its extraction job; page citations; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
+| `pageindex_page_extract_2` | PageIndex Page Extract 2 | `page-extract-2` model (no tiers); the PDF sent with its extraction job; page/box citations and confidence scores; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
+| `pageindex_extract_standard` / `pageindex_extract_pro` / `pageindex_extract_max` | PageIndex Page Extract 1 | Standard, Pro or Max tier; the PDF sent with its extraction job; page citations; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
 | `landingai_ade_v2_extract` | LandingAI ADE v2 | DPT-3 Pro parse (`dpt-3-pro-20261111`) and v2 extract (`extract-20261111`) as async jobs at the standard tier; word-level citations from extraction ranges (atomic grounding) (`LANDING_AI_API_KEY`) |
 | `parseur_extract_v3_vision` | Parseur | AI Vision engine v3; no citations (`PARSEUR_API_KEY`) |
 | `parseur_extract_v4` | Parseur | AI engine v4, with citations enabled (FieldLocations) (`PARSEUR_API_KEY`) |
 | `datalab_extract_turbo` | Datalab Turbo | Image-only extraction; no parsing, citations, or confidence scores |
-| `datalab_extract_fast` | Datalab Fast | Fast extraction with source citations; a separate, free confidence step runs afterward |
-| `datalab_extract_balanced` | Datalab Balanced | Balanced extraction with source citations and inline field verification |
-| `datalab_extract_accurate` | Datalab Accurate | Accurate extraction with source citations and inline field verification |
+| `datalab_extract_fast` | Datalab Lumen Extract Flash | Fast mode with source citations and inline per-field confidence from 0 to 1 |
+| `datalab_extract_balanced` | Datalab Lumen Extract | Balanced mode with source citations and inline per-field confidence from 0 to 1 |
+| `datalab_extract_accurate` | Datalab Lumen Extract | Accurate mode with source citations and inline per-field confidence from 0 to 1 |
 | `pulse_schema_non_effort` / `pulse_schema_effort` | Pulse | Pulse API v2: `/parse` with Ultra 2 and word boxes, then `/extract` with effort low/high (`PULSE_API_KEY`) |
 | `lift_extract` | Self-hosted lift SDK | requires `LIFT_ENDPOINT_URL` |
 | `qwen3_6_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.6-35B-A3B-FP8, json_object mode; requires `QWEN35_SERVER_URL` |
@@ -82,6 +83,12 @@ uv run extract-bench run <pipeline_name>
 | `gemma4_12b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-12B, json_object mode; requires `GEMMA4_12B_SERVER_URL` |
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
+
+Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
+
+After a size rejection, adapters use any reported output headroom before reducing the input. Depending on the input format they can compact or prune very large schemas, downscale images, or drop trailing pages. Two-stage pipelines reuse parsed text and can shorten the final remaining page. NuExtract3 drops trailing pages to fit image or context limits. The raw result records input reductions.
+
+The runner controls transient retries, including rate limits. All attempts share the document deadline.
 
 ## Parse Pipelines
 
@@ -121,7 +128,9 @@ uv run extract-bench run claude_code_extract_opus_5_5_evidence \
   --dataset pro --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-Opus 5.5 requires CLI 2.1.280 or newer. The non-evidence Opus pipelines use `--bare`, which requires `ANTHROPIC_API_KEY` or a configured `apiKeyHelper`; a logged-in Claude session alone is insufficient. The evidence variants do not enable `--bare` and can also use a logged-in session. Cost comes from the CLI's `total_cost_usd`.
+All future Claude Code benchmarks use [`--bare`](https://code.claude.com/docs/en/headless) for both plain extraction and extraction with citations. This skips automatic discovery of local instructions, skills and hooks. Claude can still read PDFs and run shell commands. For a custom run, set `"bare": false` in the pipeline config to opt out.
+
+Set `ANTHROPIC_API_KEY` or configure an `apiKeyHelper`. A logged-in Claude session alone is insufficient in bare mode. Opus 5.5 requires CLI 2.1.280 or newer. Cost comes from the CLI's `total_cost_usd`.
 
 #### Codex CLI
 

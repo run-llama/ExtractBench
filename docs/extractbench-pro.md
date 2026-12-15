@@ -52,9 +52,9 @@ Every document is synthetic: its values are fictional and fixed before the page 
 
 Grounding F1 (box level) and page-level grounding F1 are computed on the 81 documents with verified ground-truth evidence. Value F1 and % Perfect use all 100 documents.
 
-Evaluation reports emit `@30m` and `@3h` metric families, with unsuffixed official metrics aliasing `@30m`. The published leaderboard’s historical **no time limit** columns are uncapped and differ from the explicit `@3h` window.
+The Pro CSV and evaluation reports use two scoring windows. The website calls `@30m` **30-minute limit** and `@3h` **No time limit**. The three-hour window matches the execution deadline. In evaluation reports, unsuffixed metrics alias `@30m`.
 
-Both leaderboard views use the same runs and document denominators. The **30-minute limit** view gives zero to documents taking longer than 1,800 seconds. The **no time limit** view scores all completed outputs regardless of elapsed time. Failed extractions, including attempts that timed out without a usable output, score zero in both views. Removing the scoring cutoff does not recover an output from a terminated attempt. Costs are shared between the two views.
+Both windows use the same runs and document denominators. Outputs completed exactly at the cutoff count. Failed extractions and outputs that arrive after the cutoff score zero for extraction and grounding. Costs and measured latency are shared across windows.
 
 ## Local layout
 
@@ -83,6 +83,8 @@ Pro has no `--test` subset. To try a pipeline on a smaller slice, run a single c
 | `codex_code_extract_gpt_6_1_sol_low_evidence` | Codex GPT-6.1 Sol |
 | `reducto_deep_extract` | Reducto Deep |
 | `datalab_extract_accurate` | Datalab Accurate |
+| `datalab_extract_balanced` | Datalab Balanced |
+| `datalab_extract_fast` | Datalab Fast |
 | `llamaextract_cost_effective` | LlamaExtract Cost Effective |
 | `codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt` | Codex GPT-6 Luna |
 
@@ -90,12 +92,12 @@ See [pipelines.md](pipelines.md) for registered configurations.
 
 ## Cost of a full run
 
-Costs use each provider's official listed price. The totals below sum recorded document costs for the published runs; unreported usage is excluded.
+Costs use each provider's official list price. For 2,622 pages, [Datalab’s extraction rates](https://www.datalab.to/pricing) are $2, $7.50 and $15 per 1,000 pages for Fast, Balanced and Accurate, respectively. The totals exclude discounts and unreported usage.
 
 | Category | One full run | Examples |
 |---|---:|---|
-| LlamaExtract | $26 – $333 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$333 |
-| Specialized APIs | $157 – $285 | Reducto Deep ~$157, Extend Operator ~$202, Pulse Effort ~$265, Datalab Accurate ~$285 |
+| LlamaExtract | $26 – $301 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$301 |
+| Specialized APIs | $5 – $265 | Datalab Fast ~$5, Datalab Balanced ~$20, Datalab Accurate ~$39, Reducto Deep ~$157, Extend Operator ~$202, Pulse Effort ~$265 |
 | Coding agents | $9 – $471 | Codex GPT-6 Luna ~$9, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
 
 The leaderboard reports the unweighted mean of each document's cost divided by its page count, pooling documents across challenges for the overall mean. Per-system rates are in [leaderboard-pro.csv](../leaderboard-pro.csv) (`Cost_Per_Page`, in dollars per page). The optional `Grounding_Added_Cost_Per_Page` and `Confidence_Added_Cost_Per_Page` columns use the [same cost conventions as ExtractBench](extractbench.md#optional-feature-costs).
@@ -106,11 +108,19 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 
 | Metric | 30-minute limit | No time limit |
 |---|---|---|
-| % Perfect | `Perfect_Documents` | `Perfect_Documents_No_Time_Limit` |
-| Value F1 | `Value_F1` | `Value_F1_No_Time_Limit` |
-| Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
-| Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
+| % Perfect | `Perfect_Documents@30m` | `Perfect_Documents@3h` |
+| Value F1 | `Value_F1@30m` | `Value_F1@3h` |
+| Value precision | `Value_Precision@30m` | `Value_Precision@3h` |
+| Value recall | `Value_Recall@30m` | `Value_Recall@3h` |
+| Grounding F1 | `Word_Grounding@30m` | `Word_Grounding@3h` |
+| Page-level grounding F1 | `Page_Grounding@30m` | `Page_Grounding@3h` |
+| Confidence coverage | `Confidence_Coverage@30m` | `Confidence_Coverage@3h` |
+| Confidence AUGRC | `Confidence_AUGRC@30m` | `Confidence_AUGRC@3h` |
 
-Score columns above are percentages. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
+Report mean wall-clock seconds per document in `Latency_S_Per_Doc` for each challenge and `all`. Use the [shared ExtractBench latency convention](../README.md#leaderboards).
+
+All scores in the table are percentages except AUGRC, which is a raw fraction. Compute [confidence metrics](extractbench.md#confidence-metrics) separately for each row and time limit. Pool cells only from outputs completed within the corresponding window. Leave unreported or undefined metrics blank.
+
+Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
 Inference runs use a three-hour execution limit per document. Job-status polling defaults to three seconds, with backoff for rate limits and transient errors.

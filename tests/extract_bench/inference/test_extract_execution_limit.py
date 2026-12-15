@@ -327,3 +327,52 @@ def test_completion_winning_the_watchdog_race_does_not_cancel_prediction(
         provider.cancel.assert_not_called()
     finally:
         runner.shutdown()
+
+
+@pytest.mark.parametrize("endpoint", ["finished", "cancelled", "expired"])
+def test_failed_request_records_latency_including_retries_and_cancellation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    endpoint: str,
+) -> None:
+    from extract_bench.inference.limits import ExecutionBudget
+    from extract_bench.inference.runner import RunSummary
+
+    clock = [1000.0]
+    monkeypatch.setattr("time.monotonic", lambda: clock[0])
+    pipeline = PipelineSpec(pipeline_name="test", provider_name="test", product_type=ProductType.EXTRACT)
+    provider = Mock()
+    request = InferenceRequest(example_id="doc", source_file_path="unused.pdf", product_type=ProductType.EXTRACT)
+    runner = InferenceRunner(provider=provider, pipeline=pipeline, output_dir=tmp_path, use_rich=False)
+
+    def fail(*args: object) -> None:
+        clock[0] += 2.5
+        raise ProviderPermanentError("vendor failure")
+
+    provider.run_inference.side_effect = fail
+    try:
+        for _ in range(2):
+            with pytest.raises(ProviderPermanentError, match="vendor failure"):
+                runner._run_provider_inference(request)
+            clock[0] += 1
+        expected_ms = 6000.0
+        budget = runner._execution_budgets["doc"]
+        if endpoint == "cancelled":
+            expected_ms = 7000.0
+            with budget.activate():
+                budget.cancel()
+                clock[0] += 10
+        elif endpoint == "expired":
+            clock[0] = budget.deadline + 1
+            expected_ms = (clock[0] - 1000) * 1000
+            with pytest.raises(TimeoutError, match="deadline exceeded"):
+                runner._run_provider_inference(request)
+        summary = RunSummary()
+        summary.errors.append({"example_id": "doc", "error": "vendor failure"})
+        runner._attach_error_costs(summary)
+        assert summary.errors[0]["latency_ms"] == pytest.approx(expected_ms)
+        assert summary.errors[0]["execution_timeout_s"] == runner.per_file_timeout
+        assert summary.errors[0]["_attempt_accounting"]["cost_complete"] is False
+        assert ExecutionBudget().failure_metadata().get("latency_ms") is None
+    finally:
+        runner.shutdown()

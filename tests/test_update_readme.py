@@ -16,8 +16,9 @@ def test_unranked_winner_cannot_take_rank_or_best_score_emphasis(
         "Short",
         "Medium",
         "Long",
-        "Perfect_Documents",
-        "Value_F1",
+        "Perfect_Documents@30m",
+        "Value_F1@30m",
+        "Word_Grounding@30m",
         *(
             f"{prefix}{suffix}"
             for prefix in ("Word_Grounding", "Page_Grounding")
@@ -32,6 +33,11 @@ def test_unranked_winner_cannot_take_rank_or_best_score_emphasis(
             "Challenge": "all",
             "Cost_Per_Page": "0.01",
             "Confidence_AUGRC": "0",
+            "Confidence_AUGRC@30m": "0",
+            "Confidence_AUGRC@3h": "0.25",
+            "Perfect_Documents@3h": "99",
+            "Value_F1@3h": "99",
+            "Word_Grounding@3h": "99",
             **dict.fromkeys(score_columns, score),
         }
         for name, included, score in (("Excluded winner", "false", "100"), ("Ranked system", "true", "90"))
@@ -57,7 +63,7 @@ def test_unranked_winner_cannot_take_rank_or_best_score_emphasis(
     assert rendered.count("| 0 | 1.00¢ |") == 2
     assert "Excluded winner" not in rendered
     assert rendered.count("Top 1 of 1 ranked systems") == 3
-    assert "| 1 | Ranked system | Coding Agents | **90**" in rendered
+    assert "| 1 | Ranked system | Coding Agents | **90** | **90** | **90** | 0 | 1.00¢ |" in rendered
     assert '<td align="right">1</td><td>Ranked system</td><td align="right"><strong>90</strong>' in rendered
     monkeypatch.setattr(sys, "argv", ["update_readme.py", "--check"])
     main()

@@ -1,4 +1,4 @@
-"""Fast extraction keeps its result when optional confidence polling fails."""
+"""Datalab inline confidence and historical score normalization."""
 
 import asyncio
 import json
@@ -15,13 +15,10 @@ from aiohttp import web
 from datalab_sdk import AsyncDatalabClient
 
 from extract_bench.inference.cost_contract import (
-    COMPLETE,
     COMPONENT_ID,
-    COST_ACCOUNTING,
     COST_COMPONENT_EVENT,
     COST_PER_PAGE_USD,
     COST_USD,
-    KNOWN_COST_USD,
 )
 from extract_bench.inference.limits import ExecutionBudget
 from extract_bench.inference.pipelines import get_pipeline
@@ -29,30 +26,22 @@ from extract_bench.inference.providers.extract import datalab
 
 
 @pytest.mark.parametrize(
-    "outcome",
+    ("mode", "parse_mode", "billed_cents"),
     [
-        "scores",
-        "ready",
-        "turbo",
-        "balanced",
-        "accurate",
-        "override",
-        "no_cost",
-        "delayed",
-        "pending_deadline",
-        "http_error",
-        "invalid",
-        "failed",
-        "cancelled",
-        "deadline",
-        "signed",
-        "invalid_url",
+        ("fast", None, 1.7),
+        ("balanced", None, 1.7),
+        ("accurate", None, 1.7),
+        ("balanced", "fast", 1.7),
+        ("balanced", None, None),
+        ("turbo", None, None),
     ],
 )
-def test_extraction_survives_optional_scoring_with_separate_timing(
+def test_completed_extraction_returns_inline_scores_without_extra_requests(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    outcome: str,
+    mode: str,
+    parse_mode: str | None,
+    billed_cents: float | None,
 ) -> None:
     async def run() -> None:
         schema = {
@@ -77,28 +66,17 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
         clock = {"now": 0.0}
         monkeypatch.setattr(datalab, "time", SimpleNamespace(perf_counter=lambda: clock["now"]))
         budget = ExecutionBudget(30)
-        initial = {
-            "success": True,
-            "status": "complete",
-            "page_count": 1,
-            "cost_breakdown": None if outcome in ("turbo", "no_cost") else {"final_cost_cents": 1.7},
-            "extraction_schema_json": '{"total":10}',
-            "extraction_score_average": None,
-            "extraction_scoring_status": "partial",
-        }
-        scored = {
-            **initial,
-            "extraction_schema_json": '{"total":10,"total_score":{"score":3}}',
-            "extraction_score_average": 3,
-        }
+        payload: dict = {"total": 10}
+        if mode != "turbo":
+            payload["total_meta"] = {"confidence": 0.8123}
 
         async def submit(request: web.Request) -> web.Response:
             form = await request.post()
             submitted_schemas.append(json.loads(form["page_schema"]))
             assert form["extraction_mode"] == pipeline.config["extraction_mode"]
             assert form["citation_granularity"] == "phrase"
-            if outcome == "override":
-                assert form["mode"] == "fast"
+            if parse_mode is not None:
+                assert form["mode"] == parse_mode
             else:
                 assert "mode" not in form
             calls["submit"] += 1
@@ -106,41 +84,22 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
 
         async def poll(request: web.Request) -> web.Response:
             calls["poll"] += 1
-            clock["now"] += 2.0 if calls["poll"] == 1 else 5.0
-            if outcome == "ready":
-                return web.json_response(scored)
-            if calls["poll"] == 1 or (outcome == "delayed" and calls["poll"] < 66):
-                return web.json_response(initial)
-            if outcome == "pending_deadline":
-                if calls["poll"] == 4:
-                    budget.deadline = 0
-                return web.json_response(initial)
-            if outcome == "http_error":
-                return web.json_response({"error": "unavailable"}, status=503)
-            if outcome == "invalid":
-                return web.json_response([])
-            if outcome == "failed":
-                return web.json_response(
-                    {**initial, "extraction_schema_json": None, "extraction_scoring_status": "failed"},
-                )
-            if outcome == "cancelled":
-                budget.cancel()
-            if outcome == "deadline":
-                budget.deadline = 0
-            if outcome == "invalid_url":
-                return web.json_response({"status": "complete", "result_url": {}})
-            if outcome == "signed":
-                return web.json_response({"status": "complete", "result_url": f"{base_url}/signed"})
-            return web.json_response(scored)
-
-        async def download(request: web.Request) -> web.Response:
-            assert "X-API-Key" not in request.headers
-            return web.json_response(scored)
+            clock["now"] += 2.0
+            if calls["poll"] > 1:
+                return web.json_response({}, status=503)
+            return web.json_response(
+                {
+                    "success": True,
+                    "status": "complete",
+                    "page_count": 1,
+                    "cost_breakdown": None if billed_cents is None else {"final_cost_cents": billed_cents},
+                    "extraction_schema_json": json.dumps(payload),
+                },
+            )
 
         app = web.Application()
         app.router.add_post("/api/v1/extract", submit)
         app.router.add_get("/api/v1/extract/job", poll)
-        app.router.add_get("/signed", download)
         runner = web.AppRunner(app)
         await runner.setup()
         site = web.TCPSite(runner, "127.0.0.1", 0)
@@ -153,72 +112,35 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
         )
         source = tmp_path / "doc.pdf"
         source.write_bytes(b"%PDF-1.4 local test")
-        extraction_mode = {
-            "turbo": "turbo",
-            "balanced": "balanced",
-            "accurate": "accurate",
-            "override": "balanced",
-            "no_cost": "balanced",
-        }.get(outcome, "fast")
-        pipeline = get_pipeline(f"datalab_extract_{extraction_mode}")
-        config = {**pipeline.config, "api_key": "local-test", "poll_interval": 0.001}
-        if outcome == "override":
-            config["parse_mode"] = "fast"
-        provider = datalab.DatalabExtractProvider(
-            "datalab_extract",
-            config,
-        )
+        pipeline = get_pipeline(f"datalab_extract_{mode}")
+        config = {**pipeline.config, "api_key": "local-test", "poll_interval": 0.001, "parse_mode": parse_mode}
+        provider = datalab.DatalabExtractProvider("datalab_extract", config)
         try:
-            if outcome in ("invalid", "invalid_url"):
-                with budget.activate(), pytest.raises(datalab.ProviderPermanentError) as caught:
-                    await budget.run_async(provider._extract_pdf_async(str(source), schema))
-                assert caught.value.debug_payload[COST_ACCOUNTING] == {KNOWN_COST_USD: 0.017, COMPLETE: True}
-                return
             with budget.activate():
                 result = await budget.run_async(provider._extract_pdf_async(str(source), schema))
             assert schema == original
             expected = deepcopy(original)
-            if extraction_mode == "fast":
+            if mode == "fast":
                 expected["$defs"]["Row"]["items"] = {"anyOf": [{"type": "string"}, {"type": "null"}], "maxLength": 12}
             assert submitted_schemas == [expected]
-            assert json.loads(result["extraction_schema_json"])["total"] == 10
             assert result["_config"]["citation_granularity"] == "phrase"
-            assert calls["submit"] == 1
+            assert calls == {"submit": 1, "poll": 1}
             assert result["extraction_latency_ms"] == 2000
-            expected_polls = (
-                1 if extraction_mode != "fast" else {"ready": 1, "delayed": 66, "pending_deadline": 4}.get(outcome, 2)
-            )
-            assert calls["poll"] == expected_polls
-            if outcome == "no_cost":
-                assert COST_USD not in result
-            elif outcome == "turbo":
+            if mode == "turbo":
                 assert result["parse_cost_usd"] == 0
                 assert result[COST_USD] == pytest.approx(0.006)
+            elif billed_cents is None:
+                assert COST_USD not in result
             else:
                 assert result[COST_USD] == pytest.approx(0.017)
                 assert result[COST_PER_PAGE_USD] == pytest.approx(0.017)
-            if outcome not in ("turbo", "override"):
+            if mode != "turbo" and parse_mode is None:
                 assert "datalab_pricing" not in result
-            if extraction_mode != "fast":
-                assert "confidence_wait_ms" not in result
-                assert datalab._build_field_citations(json.loads(result["extraction_schema_json"]), {}) == []
-                return
-            assert result["confidence_wait_ms"] == (expected_polls - 1) * 5000
-            if outcome in ("scores", "signed", "ready", "delayed"):
-                assert result["_confidence_polling"]["status"] == "scores_ready"
-                citations = datalab._build_field_citations(json.loads(result["extraction_schema_json"]), {})
-                assert [(citation.field_path, citation.confidence, citation.bbox) for citation in citations] == [
-                    ("total", 0.5, None)
-                ]
-            elif outcome == "failed":
-                assert result["_confidence_polling"]["status"] == "scoring_failed"
-                assert result["extraction_scoring_status"] == "failed"
-                assert json.loads(result["extraction_schema_json"]) == {"total": 10}
-            else:
-                assert result["_confidence_polling"]["status"] in {
-                    "poll_error",
-                    "deadline_exceeded",
-                }
+            extracted = json.loads(result["extraction_schema_json"])
+            assert datalab._strip_citation_and_score_keys(extracted) == {"total": 10}
+            citations = datalab._build_field_citations(extracted, {})
+            expected_scores = [] if mode == "turbo" else [("total", 0.8123)]
+            assert [(c.field_path, c.confidence) for c in citations] == expected_scores
         finally:
             await runner.cleanup()
 
@@ -283,6 +205,38 @@ def _meta_sidecar() -> dict:
         "citations": ["/page/0/Table/7"],
         "verification": {"status": "PASS", "feedback": "ok"},
     }
+
+
+def test_inline_confidence_preserves_probabilities_on_nested_and_scalar_array_paths() -> None:
+    payload = {
+        "rows": [
+            {
+                "total": 10,
+                "total_meta": {"confidence": 0.8123},
+                "total_citations": [{"block": "b", "score": 1.0}],
+                "tags": ["A", "B"],
+                "tags_meta": {"items": [{"confidence": 0}, {"confidence": 1}]},
+            },
+        ],
+    }
+
+    citations = datalab._build_field_citations(payload, {})
+
+    assert [(c.field_path, c.confidence) for c in citations] == [
+        ("rows[0].total", 0.8123),
+        ("rows[0].tags[0]", 0.0),
+        ("rows[0].tags[1]", 1.0),
+    ]
+    assert all(c.metadata["confidence_semantics"] == "continuous_0_1" for c in citations)
+
+
+@pytest.mark.parametrize("invalid", [None, True, "0.5", -0.1, 1.1, float("nan"), float("inf")])
+def test_invalid_inline_confidence_leaves_the_field_unscored(invalid: object) -> None:
+    payload = {"total": 10, "total_meta": {"confidence": invalid}, "total_citations": ["b"]}
+
+    (citation,) = datalab._build_field_citations(payload, {})
+
+    assert citation.confidence is None
 
 
 def test_fast_scores_are_normalized_on_bracket_array_paths_without_citations() -> None:

@@ -38,6 +38,12 @@ SCHEMA = {
 RESULT = {"invoice_number": "A-1", "rows": [{"item": "x", "amount": 1}, {"item": "y", "amount": 2}]}
 PDF = b"%PDF-1.4\n"
 CONFIGURATION = {"data_schema": SCHEMA, "tier": "standard", "cite_sources": True}
+V2_CONFIGURATION = {
+    "data_schema": SCHEMA,
+    "model": "page-extract-2",
+    "cite_sources": "box",
+    "confidence_scores": True,
+}
 
 CREATE = ("POST", f"{API_URL}/extract")
 POLL = ("GET", f"{API_URL}/extract/job_1")
@@ -122,11 +128,33 @@ def _request(tmp_path: Path) -> tuple[PipelineSpec, InferenceRequest]:
     return pipeline, request
 
 
+def test_registered_page_extract_2_pipeline() -> None:
+    pipeline = get_pipeline("pageindex_page_extract_2")
+    assert pipeline.provider_name == "pageindex"
+    assert pipeline.config == {
+        "model": "page-extract-2",
+        "cite_sources": "box",
+        "confidence_scores": True,
+    }
+
+
 @pytest.mark.parametrize("tier", ["standard", "pro", "max"])
 def test_registered_pipeline(tier: str) -> None:
     pipeline = get_pipeline(f"pageindex_extract_{tier}")
     assert pipeline.provider_name == "pageindex"
     assert pipeline.config == {"tier": tier}
+
+
+def test_empty_model_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PAGEINDEX_API_KEY", "k")
+    with pytest.raises(ProviderConfigError, match="model must be a non-empty string"):
+        PageIndexExtractProvider("pageindex", {"model": ""})
+
+
+def test_tier_and_model_together_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PAGEINDEX_API_KEY", "k")
+    with pytest.raises(ProviderConfigError, match="Cannot specify both 'tier' and 'model'"):
+        PageIndexExtractProvider("pageindex", {"tier": "standard", "model": "page-extract-2"})
 
 
 def test_unknown_tier_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -293,13 +321,80 @@ def test_citations_follow_pointers_and_skip_what_they_cannot_place() -> None:
 def test_a_value_cited_on_its_own_keeps_its_page_over_its_items() -> None:
     data = {"rows": [{"name": "a", "total": 3}], "phone": None}
     metadata = {
-        "/rows/0/name": {"page": 4},  # listed before its item: order does not matter
-        "/rows/0": {"page": 2},
-        "/phone": {"page": 1},  # a null is cited too
+        "/rows/0/name": {"page": 4, "box": [0.1, 0.2, 0.35, 0.25], "confidence": 0.91},
+        "/rows/0": {"page": 2, "box": [0.05, 0.15, 0.95, 0.3], "confidence": 0.5},  # container box/conf not smeared
+        "/phone": {"page": 1},  # a null is cited too, without a box
     }
     citations = _citations(data, metadata)
-    assert sorted((c.field_path, c.page) for c in citations) == [
-        ("phone", 1),
-        ("rows[0].name", 4),
-        ("rows[0].total", 2),
+    assert sorted((c.field_path, c.page, c.bbox, c.confidence) for c in citations) == [
+        ("phone", 1, None, None),
+        ("rows[0].name", 4, [0.1, 0.2, 0.25, 0.05], 0.91),
+        ("rows[0].total", 2, None, None),
     ]
+
+
+def test_citations_keep_pageless_confidence_and_filter_invalid_values() -> None:
+    data = {"rows": [{"a": 1, "b": 2}], "derived": 99, "bad_box": "x", "bad_types": "y"}
+    metadata = {
+        "/rows/0": {"page": 3},
+        "/rows/0/a": {"confidence": 0.82},  # inherits row page and keeps own confidence
+        "/rows/0/b": {"box": [0.1, 0.2, 0.3, 0.4], "confidence": 0.75},  # inherits row page + own box & conf
+        "/derived": {"confidence": 0.64},  # no page at all, still emits confidence-only citation
+        "/bad_box": {"page": 1, "box": [0.5, 0.2, 0.4, 0.3], "confidence": 1.25},  # invalid box dropped, conf clamped
+        "/bad_types": {"page": True, "box": [0.1, 0.2, 0.3, 0.4], "confidence": False},  # bools rejected -> omitted
+    }
+    citations = _citations(data, metadata)
+    by_path = {c.field_path: (c.page, c.bbox, c.confidence) for c in citations}
+    assert by_path == {
+        "rows[0].a": (3, None, 0.82),
+        "rows[0].b": (3, [0.1, 0.2, 0.2, 0.2], 0.75),
+        "derived": (None, None, 0.64),
+        "bad_box": (1, None, 1.0),
+    }
+
+
+def test_v2_sends_model_box_and_confidence_without_tier(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PAGEINDEX_API_KEY", "k")
+    prov = PageIndexExtractProvider(
+        "pageindex",
+        {"model": "page-extract-2", "cite_sources": "box", "confidence_scores": True, "poll_interval": 0},
+    )
+    fake = _FakeSession()
+    v2_job = _FakeResponse(
+        200,
+        {
+            "id": "job_1",
+            "status": "completed",
+            "doc_id": None,
+            "configuration": {"model": "page-extract-2", "cite_sources": "box", "confidence_scores": True},
+            "extract_result": RESULT,
+            "extract_metadata": {
+                "field_metadata": {
+                    "/invoice_number": {"confidence": 0.77},
+                    "/rows/1": {"page": 4},
+                    "/rows/1/item": {"page": 4, "box": [0.1, 0.2, 0.3, 0.25], "confidence": 0.92},
+                    "/rows/1/amount": {"page": 4, "box": [0.7, 0.2, 0.8, 0.25], "confidence": 0.95},
+                }
+            },
+            "usage": {"pages": 12, "credits": 60},
+        },
+    )
+    fake.script[POLL] = [v2_job]
+    prov._session = fake  # type: ignore[assignment]
+
+    raw = prov.run_inference(*_request(tmp_path))
+    sent_conf = json.loads(fake.sent[0]["data"]["configuration"])
+    assert sent_conf == V2_CONFIGURATION
+    assert "tier" not in sent_conf
+    assert raw.raw_output["model"] == "page-extract-2"
+    assert "tier" not in raw.raw_output
+    assert raw.raw_output["cost_usd"] == pytest.approx(0.60)
+    assert raw.raw_output["cost_per_page_usd"] == pytest.approx(0.05)
+
+    normalized = prov.normalize(type(raw).model_validate_json(raw.model_dump_json()))
+    by_path = {c.field_path: (c.page, c.bbox, c.confidence) for c in normalized.output.field_citations}
+    assert by_path == {
+        "invoice_number": (None, None, 0.77),
+        "rows[1].item": (4, [0.1, 0.2, 0.2, 0.05], 0.92),
+        "rows[1].amount": (4, [0.7, 0.2, 0.1, 0.05], 0.95),
+    }
