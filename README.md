@@ -55,16 +55,16 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 
 | Rank | Provider | Category | Overall | Short | Medium | Long | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|---:|
-| 1 | PageIndex Page Extract (Max) | Specialized APIs | **98.16** | **98.34** | **97.68** | **98.20** | — | 10.00¢ |
+| 1 | PageIndex Page Extract (Max) | Specialized APIs | **98.16** | **98.34** | <u>97.68</u> | **98.20** | — | 10.00¢ |
 | 2 | LlamaExtract Agentic Plus | LlamaExtract | <u>97.93</u> | <u>98.21</u> | 97.42 | 96.90 | 0.007808 | 7.50¢ |
 | 3 | PageIndex Page Extract (Pro) | Specialized APIs | 97.65 | 98.06 | 96.66 | 97.31 | — | 5.00¢ |
-| 4 | PageIndex Page Extract (Standard) | Specialized APIs | 97.62 | 97.78 | 97.18 | <u>97.85</u> | — | 3.00¢ |
-| 5 | LlamaExtract Agentic | LlamaExtract | 97.41 | 97.27 | <u>97.66</u> | 97.79 | 0.007687 | 3.12¢ |
-| 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 6.35¢ |
-| 7 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007888 | 10.50¢ |
-| 8 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
-| 9 | Datalab Balanced | Specialized APIs | 96.40 | 96.77 | 95.55 | 95.90 | 0.009257 | 8.61¢ |
-| 10 | Datalab Accurate | Specialized APIs | 96.34 | 96.86 | 95.07 | 96.09 | 0.009562 | 9.10¢ |
+| 4 | PageIndex Page Extract (Standard) | Specialized APIs | 97.62 | 97.78 | 97.18 | 97.85 | — | 3.00¢ |
+| 5 | Datalab Accurate | Specialized APIs | 97.59 | 97.52 | **97.69** | <u>97.93</u> | 0.0009026 | 1.50¢ |
+| 6 | LlamaExtract Agentic | LlamaExtract | 97.41 | 97.27 | 97.66 | 97.79 | 0.007687 | 3.12¢ |
+| 7 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 6.35¢ |
+| 8 | Datalab Balanced | Specialized APIs | 97.16 | 97.21 | 97.20 | 96.33 | 0.01245 | 0.75¢ |
+| 9 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007888 | 10.50¢ |
+| 10 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
 
 Top 10 of 67 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
@@ -101,18 +101,18 @@ Rows are ordered by % Perfect, then Value F1, then lower cost.
 
 | Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|
-| 1 | Codex GPT-6 Astra | Coding Agents | **58** | **94.53** | **70.97** | — | 95.20¢ |
-| 2 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | <u>56</u> | <u>92.71</u> | <u>66.20</u> | — | 36.60¢ |
-| 3 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
-| 4 | Datalab Accurate | Specialized APIs | 42 | 80.16 | 42.44 | 0.05833 | 7.34¢ |
+| 1 | Datalab Accurate | Specialized APIs | **66** | 92.63 | 52.14 | 0.04844 | 1.50¢ |
+| 2 | Codex GPT-6 Astra | Coding Agents | <u>58</u> | **94.53** | **70.97** | — | 95.20¢ |
+| 3 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 56 | <u>92.71</u> | <u>66.20</u> | — | 36.60¢ |
+| 4 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
 | 5 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
-| 6 | LlamaExtract Agentic Plus | LlamaExtract | 38 | 77.70 | 60.39 | — | 7.50¢ |
-| 7 | Extend Operator | Specialized APIs | 34 | 73.87 | 57.75 | — | 9.88¢ |
-| 8 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | 40.47 | — | 19.98¢ |
-| 9 | Gemini CLI (Gemini 4 Argon Medium) | Coding Agents | 30 | 42.98 | 33.90 | — | 36.16¢ |
-| 10 | Codex GPT-6.1 Terra Medium | Coding Agents | 27 | 74.19 | 60.16 | — | 4.06¢ |
+| 6 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
+| 7 | LlamaExtract Agentic Plus | LlamaExtract | 38 | 77.70 | 60.39 | — | 7.50¢ |
+| 8 | Extend Operator | Specialized APIs | 34 | 73.87 | 57.75 | — | 9.88¢ |
+| 9 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | 40.47 | — | 19.98¢ |
+| 10 | Gemini CLI (Gemini 4 Argon Medium) | Coding Agents | 30 | 42.98 | 33.90 | — | 36.16¢ |
 
-Top 10 of 19 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
+Top 10 of 21 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
 <!-- PRO_LEADERBOARD:END -->
 
 ### Submitting results
