@@ -1,8 +1,8 @@
 # Isolated coding agents
 
-The `--isolated_image` option runs one document per Docker container with a
-separate model proxy. CodeBuddy Code and pi support this option for streaming
-Chat Completions. OpenAI Codex and Muse Code use Responses. Claude Code
+The `--isolated_image` option runs one document per Docker container. Concurrent
+attempts of the same harness share a trusted proxy container. CodeBuddy Code
+and pi use streaming Chat Completions. OpenAI Codex and Muse Code use Responses. Claude Code
 uses Messages. Other providers reject the flag. Omitting it
 keeps local CLI execution available.
 
@@ -90,10 +90,14 @@ uv run --locked extract-bench run pi_extract_hy4_vision_evidence \
 Isolated results go under `<output_dir>/isolated/<pipeline>/`. The controller
 records the local image ID, CLI version and proxy image in `_agent.json`.
 Reuse that directory to resume the same configuration. Choose a fresh
-`--output_dir` to change the image or CLI. Each concurrent document uses two
-containers and two temporary Docker networks. Set concurrency to fit the
-local Docker address pool. Report isolated runs separately since setup and
-teardown contribute to latency.
+`--output_dir` when changing the image, CLI or proxy topology.
+
+For N concurrent documents, the harness uses N agent containers,
+one proxy container, N private internal networks and one outbound network.
+The first active listener starts the proxy container
+and the last one removes it. Separate runner processes each own their proxy.
+Choose concurrency to fit the local Docker address pool. Report isolated
+runs separately since setup and teardown contribute to latency.
 
 ## Inspect one attempt
 
@@ -111,7 +115,9 @@ a unique `*.requests.jsonl` journal. Group its rows by `request_id`.
 - HTTP 429 rejections are counted separately. A 200 stream ending without
   usage remains unresolved even when no output was observed. The proxy
   blocks further calls on that attempt if a request lacks usage outside
-  an explicit HTTP 429. Sibling documents have separate proxies.
+  an explicit HTTP 429. Each document has a separate
+  listener process, credential, journal, spend limit and stop flag. Losing
+  the shared container interrupts all attached documents.
 
 The journal retains observed spend on failure. List cost
 can differ from the provider invoice. In-flight calls and missing counters
@@ -129,7 +135,12 @@ document, schema and CLI configuration. Set the CLI endpoint to
 The agent gets a read-only staging mount and an internal network. The
 controller copies named regular output files from the stopped container.
 
-The trusted proxy joins that network and a separate outbound network.
+The controller attaches the shared proxy to the document's private network
+and starts one listener with `docker exec`. The first argument to the adapter
+is that interface's IPv4 address with prefix length. Bind to that address
+on port 8080 and accept clients only from its subnet. The network selects
+the listener independently of any ID or headers supplied by the agent.
+Concurrent attempts must use the same trusted adapter script.
 Reuse `chat_proxy` for compatible endpoints. For a different protocol,
 provide a `Proxy` with a standalone Python script and its configuration.
 It receives one JSON line on stdin, binds only the internal address and

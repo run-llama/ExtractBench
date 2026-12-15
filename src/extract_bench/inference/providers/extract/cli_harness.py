@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.runtime import IsolatedAgent
+from extract_bench.inference.agents.runtime import IsolatedAgent, ProxyHost
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -54,6 +54,7 @@ class CliHarness:
         self.env = dict(env) if env is not None else {}
         # Matches the whole `--version` output; group 1 is the exact version.
         self.version_pattern = version_pattern or _VERSION_OUTPUT
+        self._proxy_host = ProxyHost()
         self._probes: dict[str, _Probe] = {}
         self._lock = threading.Lock()
 
@@ -76,7 +77,7 @@ class CliHarness:
     ) -> tuple[Mapping[str, Any], IsolatedAgent | None, Path | None]:
         if image is None:
             return self.prepare(pipeline, request), None, None
-        isolated = IsolatedAgent(image, request.artifact_dir)
+        isolated = IsolatedAgent(image, request.artifact_dir, host=self._proxy_host)
         return self.prepare(pipeline, request, isolated=isolated), isolated, isolated.journal
 
     def prepare(

@@ -2,6 +2,10 @@
 
 import json
 import os
+import threading
+from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -61,8 +65,6 @@ def test_agent_sees_one_document_and_only_the_local_model_route(
     monkeypatch.setenv("HOST_ONLY_VARIABLE", "private")
     work = tmp_path / "work"
     work.mkdir()
-    (work / "input.pdf").write_bytes(b"synthetic")
-    (work / "other.pdf").write_bytes(b"private")
     sidecar = tmp_path / "adapter.py"
     sidecar.write_text(
         """import json, socket, sys
@@ -71,10 +73,11 @@ class Reply(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b'{"ok":true}')
-assert json.loads(sys.stdin.readline())["key"] == "fixture-secret"
-with HTTPServer((socket.gethostbyname("model-gateway"),8080),Reply) as server:
-    print(json.dumps({"phase":"ready"}),flush=True)
+        self.wfile.write(config["marker"].encode())
+config = json.loads(sys.stdin.readline())
+assert config["key"] == "fixture-secret"
+with HTTPServer((sys.argv[1].split("/")[0],8080),Reply) as server:
+    print(json.dumps({"phase":"ready","host":socket.gethostname(),"address":sys.argv[1]}),flush=True)
     server.handle_request()
     sys.stdin.read()
 """,
@@ -94,20 +97,53 @@ assert not any(row.split()[1]=="00000000" for row in pathlib.Path("/proc/net/rou
 with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as response:
     pathlib.Path("output.json").write_bytes(response.read())
 """
-    runner = IsolatedAgent(image, tmp_path)
-    rc, stderr = runner.run(
-        proxy=Proxy(sidecar, {"key": "fixture-secret"}),
-        cmd=["python", "-c", command],
-        env={},
-        prompt="prompt",
-        workdir=work,
-        inputs=["input.pdf"],
-        home_files={},
-        outputs=["output.json"],
-        lines=[],
-    )
-    assert rc == 0, stderr
-    assert json.loads((work / "output.json").read_text(encoding="utf-8")) == {"ok": True}
+    host = runtime.ProxyHost()
+    first = IsolatedAgent(image, tmp_path, host=host)
+    second = IsolatedAgent(image, tmp_path, host=host)
+    first_done = threading.Event()
+    both_ready = threading.Barrier(2, timeout=60)
+    listen = host.listen
+
+    @contextmanager
+    def overlap(proxy: Proxy, network: str, journal: Path, budget: runtime.ExecutionBudget) -> Generator[None]:
+        with listen(proxy, network, journal, budget):
+            both_ready.wait()
+            if network == second.name:
+                assert first_done.wait(timeout=60)
+            yield
+
+    monkeypatch.setattr(host, "listen", overlap)
+
+    def run(agent: IsolatedAgent, marker: str) -> None:
+        job = work / marker
+        job.mkdir()
+        (job / "input.pdf").write_bytes(b"synthetic")
+        (job / "other.pdf").write_bytes(b"private")
+        rc, stderr = agent.run(
+            proxy=Proxy(sidecar, {"key": "fixture-secret", "marker": marker}),
+            cmd=["python", "-c", command],
+            env={},
+            prompt="prompt",
+            workdir=job,
+            inputs=["input.pdf"],
+            home_files={},
+            outputs=["output.json"],
+            lines=[],
+        )
+        assert rc == 0, stderr
+        assert (job / "output.json").read_text(encoding="utf-8") == marker
+
+    # The second listener has to remain reachable after the first detaches.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        later = pool.submit(run, second, "later")
+        try:
+            run(first, "first")
+        finally:
+            first_done.set()
+        later.result()
+    a, b = (json.loads(agent.journal.read_text(encoding="utf-8")) for agent in (first, second))
+    assert a["host"] == b["host"]
+    assert a["address"] != b["address"]
 
 
 def test_same_tag_cannot_resume_with_different_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

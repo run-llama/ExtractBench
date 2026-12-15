@@ -1,13 +1,15 @@
-"""One fresh CLI container, internal network and trusted sidecar per attempt."""
+"""Per-attempt CLI containers and network listeners on a shared proxy host."""
 
 from __future__ import annotations
 
 import io
 import json
 import os
+import select
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Generator, Mapping, Sequence
@@ -113,40 +115,135 @@ def _output(container: str, name: str, destination: Path) -> None:
         destination.write_bytes(source.read())
 
 
+class ProxyHost:
+    """Share the trusted container across overlapping attempts of one harness."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._users = 0
+        self._lifetime = ExitStack()
+        self._name = ""
+        self._script: Path | None = None
+
+    @contextmanager
+    def _lease(self, script: Path, budget: ExecutionBudget) -> Generator[str]:
+        # Serialize the first start and last teardown only. Calls and drains run
+        # independently, including when one attempt is cancelled.
+        with self._lock:
+            budget.remaining()
+            if self._users == 0:
+                self._name = self._lifetime.enter_context(_proxy_container(script, budget))
+                self._script = script
+            elif self._script != script:
+                raise ProviderConfigError("Concurrent attempts must use the same trusted proxy adapter")
+            self._users += 1
+        try:
+            yield self._name
+        finally:
+            with self._lock:
+                self._users -= 1
+                if self._users == 0:
+                    self._lifetime.close()
+
+    @contextmanager
+    def listen(
+        self,
+        proxy: Proxy,
+        network: str,
+        journal: Path,
+        budget: ExecutionBudget,
+    ) -> Generator[None]:
+        with self._lease(proxy.script.resolve(), budget) as name, ExitStack() as cleanup:
+            _docker("network", "connect", "--alias", "model-gateway", network, name)
+            cleanup.callback(_remove, "network", "disconnect", network, name)
+            # The alias exists on every internal bridge. Only the controller
+            # knows which interface belongs to this attempt.
+            interface = json.loads(
+                _docker(
+                    "inspect",
+                    "--format",
+                    '{{json (index .NetworkSettings.Networks "' + network + '")}}',
+                    name,
+                )
+            )
+            address = f"{interface['IPAddress']}/{interface['IPPrefixLen']}"
+            with _listener(name, address, proxy.config, journal, budget):
+                yield
+
+
 @contextmanager
-def _sidecar(
-    proxy: Proxy,
-    network: str,
+def _proxy_container(script: Path, budget: ExecutionBudget) -> Generator[str]:
+    name = "extract-proxy-" + uuid.uuid4().hex
+    outbound = name + "-out"
+    with ExitStack() as cleanup:
+        _docker("network", "create", outbound)
+        cleanup.callback(_remove, "network", "rm", outbound)
+        # Keep PID 1 attached to controller stdin so EOF also ends the host
+        # if the controller disappears. Only the trusted adapter is mounted.
+        command = [
+            "docker",
+            "run",
+            "--rm",
+            "-i",
+            "--name",
+            name,
+            *_CONTAINER,
+            "--read-only",
+            "--network",
+            outbound,
+            "--mount",
+            f"type=bind,src={script},dst=/proxy.py,readonly",
+            "--entrypoint",
+            "python",
+            PROXY_IMAGE,
+            "-I",
+            "-u",
+            "-c",
+            "import sys; print('ready'); sys.stdin.read()",
+        ]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+            assert proc.stdin is not None and proc.stdout is not None
+            try:
+                readable, _, _ = select.select([proc.stdout], [], [], min(30, budget.remaining()))
+                if len(readable) == 0 or proc.stdout.readline() != b"ready\n":
+                    raise ProviderConfigError("Shared proxy container failed to start")
+                yield name
+            finally:
+                proc.stdin.close()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    _remove("rm", "-f", name)
+
+
+@contextmanager
+def _listener(
+    name: str,
+    address: str,
+    config: Mapping[str, Any],
     journal: Path,
     budget: ExecutionBudget,
 ) -> Generator[None]:
-    name = network + "-proxy"
+    # Each docker exec owns its own pipes, request counters, credential and
+    # stop flag. Bound the remote process even if the local Docker client dies.
     command = [
         "docker",
-        "run",
-        "--rm",
+        "exec",
         "-i",
-        "--name",
         name,
-        *_CONTAINER,
-        "--read-only",
-        "--network",
-        network + "-out",
-        "--network",
-        f"name={network},alias=model-gateway",
-        "--mount",
-        f"type=bind,src={proxy.script.resolve()},dst=/proxy.py,readonly",
-        "--entrypoint",
+        "timeout",
+        "--kill-after=2",
+        str(budget.remaining()),
         "python",
-        PROXY_IMAGE,
         "-I",
         "-u",
         "/proxy.py",
+        address,
     ]
     with journal.open("xb") as output, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output) as proc:
         assert proc.stdin is not None
         try:
-            proc.stdin.write(json.dumps(proxy.config, allow_nan=False).encode() + b"\n")
+            proc.stdin.write(json.dumps(config, allow_nan=False).encode() + b"\n")
             proc.stdin.flush()
             deadline = time.monotonic() + min(30, budget.remaining())
             with journal.open("rb") as stream:
@@ -166,7 +263,8 @@ def _sidecar(
                 raise ProviderPermanentError("Model proxy exited before reconciliation")
         finally:
             if proc.poll() is None:
-                _remove("rm", "-f", name)
+                proc.stdin.close()
+                proc.kill()
 
 
 @contextmanager
@@ -193,7 +291,7 @@ def pin_image(directory: Path, image: str, version: str) -> str:
     image_id = resolve_image(image)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "_agent.json"
-    pin = {"image_id": image_id, "harness_version": version, "proxy_image": PROXY_IMAGE}
+    pin = {"image_id": image_id, "harness_version": version, "proxy_image": PROXY_IMAGE, "proxy_mode": "shared"}
     try:
         with path.open("x", encoding="utf-8") as stream:
             json.dump(pin, stream)
@@ -206,9 +304,10 @@ def pin_image(directory: Path, image: str, version: str) -> str:
 class IsolatedAgent:
     """Staging, transport and lifetime are independent of the agent's prompt and CLI dialect."""
 
-    def __init__(self, image: str, artifact_dir: str | Path | None) -> None:
+    def __init__(self, image: str, artifact_dir: str | Path | None, *, host: ProxyHost | None = None) -> None:
         if artifact_dir is None:
             raise ProviderConfigError("Isolated agents require an artifact directory for request accounting")
+        self.host = ProxyHost() if host is None else host
         self.budget = execution_budget()
         self.image = resolve_image(image)
         self.name = "extract-agent-" + uuid.uuid4().hex
@@ -265,15 +364,15 @@ class IsolatedAgent:
             for path in [tmp, *tmp.rglob("*")]:
                 path.chmod(0o755 if path.is_dir() else 0o644)
 
-            for suffix, options in (
-                ("", ["--internal", "--opt", "com.docker.network.bridge.gateway_mode_ipv4=isolated"]),
-                ("-out", []),
-            ):
-                network = self.name + suffix
-                _docker("network", "create", *options, network)
-                cleanup.callback(_remove, "network", "rm", network)
-            # The sidecar alone joins both networks. The agent never receives
-            # the Docker socket, the provider key or the controller environment.
+            _docker(
+                "network",
+                "create",
+                "--internal",
+                "--opt",
+                "com.docker.network.bridge.gateway_mode_ipv4=isolated",
+                self.name,
+            )
+            cleanup.callback(_remove, "network", "rm", self.name)
             _docker(
                 "create",
                 "-i",
@@ -298,7 +397,7 @@ class IsolatedAgent:
                 *cmd,
             )
             cleanup.callback(_remove, "rm", "-f", self.name)
-            with _sidecar(proxy, self.name, self.journal, self.budget):
+            with self.host.listen(proxy, self.name, self.journal, self.budget):
                 with subprocess.Popen(
                     ["docker", "start", "-ai", self.name],
                     stdin=subprocess.PIPE,

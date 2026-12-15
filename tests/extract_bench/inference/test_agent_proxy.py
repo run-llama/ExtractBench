@@ -8,6 +8,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from ipaddress import IPv4Network
 from typing import Any
 
 import pytest
@@ -134,6 +135,17 @@ def events(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
     raw = capsys.readouterr().out
     assert "PRIVATE_" not in raw and "fixture-key" not in raw
     return [json.loads(line) for line in raw.splitlines()]
+
+
+def test_wrong_network_cannot_consume_another_attempts_budget(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relay, _ = proxy
+    relay.clients = IPv4Network("192.0.2.0/24")
+    with pytest.raises((ConnectionError, http.client.RemoteDisconnected)):
+        request(relay, "metered")
+    assert events(capsys) == []
 
 
 def test_only_fixed_route_and_model_are_billed_once_at_cached_rates(

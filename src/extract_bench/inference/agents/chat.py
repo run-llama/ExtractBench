@@ -5,7 +5,6 @@ from __future__ import annotations
 import http.client
 import json
 import re
-import socket
 import sys
 import threading
 import time
@@ -13,6 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, cast
 from urllib.parse import urlsplit
 
@@ -182,6 +182,8 @@ class Gateway(ThreadingHTTPServer):
     daemon_threads = False
 
     def __init__(self, address: tuple[str, int], config: dict[str, Any]) -> None:
+        interface = IPv4Interface(address[0])
+        self.clients = interface.network
         self.endpoint = urlsplit(config["url"])
         if (
             self.endpoint.scheme != "https"
@@ -206,7 +208,11 @@ class Gateway(ThreadingHTTPServer):
         self.spent = Decimal(0)
         self.lock = threading.Lock()
         self.stopped = threading.Event()
-        super().__init__(address, Handler)
+        super().__init__((str(interface.ip), address[1]), Handler)
+
+    def verify_request(self, request: Any, client_address: tuple[str, int]) -> bool:
+        # Reject traffic from any other network attached to this container.
+        return IPv4Address(client_address[0]) in self.clients
 
     def upstream(self) -> http.client.HTTPConnection:
         return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, timeout=300)
@@ -384,7 +390,7 @@ class Handler(BaseHTTPRequestHandler):
             reason = str(exc) if isinstance(exc, StreamError) else type(exc).__name__
             self.close_connection = True
         finally:
-            # A gap affects only this document's sidecar. Bound exposure even
+            # A gap affects only this document's listener. Bound exposure even
             # when a client automatically retries requests without usage.
             if status in {401, 402, 403} or (not charged and status != 429) or reason == "unexpected_model":
                 gateway.stopped.set()
@@ -407,7 +413,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def main() -> None:
     config = json.loads(sys.stdin.readline())
-    with Gateway((socket.gethostbyname("model-gateway"), 8080), config) as gateway:
+    with Gateway((sys.argv[1], 8080), config) as gateway:
         gateway.record(
             "",
             "ready",
