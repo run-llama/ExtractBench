@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -21,10 +22,10 @@ def completion() -> SimpleNamespace:
     )
 
 
-def test_deepseek_one_shot_requests_full_non_thinking_output_window(tmp_path: Path) -> None:
+def test_deepseek_one_shot_requests_full_non_thinking_output_window(tmp_path: Path, chat_stream: Any) -> None:
     pipeline = get_pipeline("deepseek_v4_1_flash_extract_oneshot_structured_output_file")
     provider = DeepSeekOneshotExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
-    api = Mock(return_value=completion())
+    api = Mock(return_value=chat_stream(completion()))
     provider._client.chat.completions.create = api
     image = tmp_path / "page.png"
     image.write_bytes(b"page")
@@ -35,7 +36,9 @@ def test_deepseek_one_shot_requests_full_non_thinking_output_window(tmp_path: Pa
 
 
 @pytest.mark.parametrize("prompt_tokens", [900_000, 1_048_576])
-def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(tmp_path: Path, prompt_tokens: int) -> None:
+def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(
+    tmp_path: Path, prompt_tokens: int, chat_stream
+) -> None:
     import httpx
     from openai import BadRequestError
 
@@ -48,7 +51,7 @@ def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(tmp_path: Pat
     error = BadRequestError(
         message, response=httpx.Response(400, request=httpx.Request("POST", "http://test")), body=None
     )
-    api = Mock(side_effect=[error, completion()])
+    api = Mock(side_effect=[error, chat_stream(completion())])
     provider._client.chat.completions.create = api
     image = tmp_path / "page.png"
     image.write_bytes(b"page")
@@ -68,10 +71,10 @@ def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(tmp_path: Pat
     "pipeline_name",
     [name for name in list_pipelines() if get_pipeline(name).provider_name == "vllm_extract"],
 )
-def test_registered_vllm_pipeline_leaves_output_budget_to_server(pipeline_name: str) -> None:
+def test_registered_vllm_pipeline_leaves_output_budget_to_server(pipeline_name: str, chat_stream: Any) -> None:
     pipeline = get_pipeline(pipeline_name)
     provider = VLLMExtractProvider(pipeline.provider_name, {**pipeline.config, "server_url": "http://unused"})
-    api = Mock(return_value=completion())
+    api = Mock(return_value=chat_stream(completion()))
     provider._client.chat.completions.create = api
 
     provider._call_api_fitting_context({}, ["Zm9v"] * 17)
@@ -84,10 +87,11 @@ def test_registered_vllm_pipeline_leaves_output_budget_to_server(pipeline_name: 
 def test_capped_retry_preserves_prompt_and_uses_last_available_token(
     qualifier: str,
     expected_budget: int | None,
+    chat_stream: Any,
 ) -> None:
     provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test", "max_tokens": 512})
     error = RuntimeError(f"maximum context length is 4096 tokens and your prompt contains {qualifier}4095 input tokens")
-    api = Mock(side_effect=[error, completion()])
+    api = Mock(side_effect=[error, chat_stream(completion())])
     provider._client.chat.completions.create = api
 
     provider._call_api_fitting_context({}, ["Zm9v"] * 17)
@@ -98,13 +102,13 @@ def test_capped_retry_preserves_prompt_and_uses_last_available_token(
     assert retry["messages"] == first["messages"]
 
 
-def test_vllm_reduces_rejected_input_and_credits_first_short_completion() -> None:
+def test_vllm_reduces_rejected_input_and_credits_first_short_completion(chat_stream) -> None:
     provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test"})
     error = RuntimeError("maximum context length is 4096 tokens, prompt contains at least 4097 input tokens")
     response = completion()
     response.choices[0].finish_reason = "length"
     response.choices[0].message.content = '{"a":"A",'
-    api = Mock(side_effect=[error, response])
+    api = Mock(side_effect=[error, chat_stream(response)])
     provider._client.chat.completions.create = api
     schema = {"type": "object", "properties": {"a": {"type": "string"}, "b": {"type": "string"}}}
 
@@ -136,9 +140,9 @@ def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_
             return httpx.Response(200, json={"count": 300_000, "max_model_len": 1_048_576})
         return httpx.Response(
             200,
-            json={
-                "choices": [{"message": {"role": "assistant", "content": "{}"}, "finish_reason": "stop"}],
-            },
+            headers={"Content-Type": "text/event-stream"},
+            text='data: {"id":"mock","choices":[{"index":0,"delta":{"content":"{}"},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n",
         )
 
     spec = get_pipeline("glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file")
@@ -164,7 +168,7 @@ def test_deepinfra_counts_same_multimodal_prompt_when_overflow_omits_counts(tmp_
 
 @pytest.mark.parametrize("content", ['{"name":"A"}', '{"name":"A",'])
 @pytest.mark.parametrize("adapter", ["vllm", "kimi"])
-def test_length_stop_credits_original_response_without_a_retry(content: str, adapter: str) -> None:
+def test_length_stop_credits_original_response_without_a_retry(content: str, adapter: str, chat_stream: Any) -> None:
     if adapter == "vllm":
         provider = VLLMExtractProvider("vllm_extract", {"server_url": "http://unused", "model": "test"})
         generate = provider._call_api_fitting_context
@@ -176,7 +180,7 @@ def test_length_stop_credits_original_response_without_a_retry(content: str, ada
     response = completion()
     response.choices[0].finish_reason = "length"
     response.choices[0].message.content = content
-    api = Mock(return_value=response)
+    api = Mock(return_value=chat_stream(response))
     provider._client.chat.completions.create = api
     raw = generate({}, ["a"])
     assert raw["data"] == {"name": "A"}
@@ -224,7 +228,7 @@ def test_hosted_pdf_retries_page_limit_then_stops_on_first_partial_answer(tmp_pa
     assert raw["num_pages"] == 3
 
 
-def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path) -> None:
+def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, chat_stream: Any) -> None:
     from extract_bench.inference.limits import ExecutionBudget
     from extract_bench.inference.providers.extract.deepseek_extract import DeepSeekExtractProvider
     from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText, render_paged_markdown
@@ -236,7 +240,7 @@ def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path) -> N
     text = render_paged_markdown([(1, "alpha"), (2, "beta")])
     parse = Mock(return_value=ParsedDocumentText(text, 2, 0.5))
     provider._parse_text_source.parse = parse
-    api = Mock(side_effect=[RuntimeError("Input token count exceeds the maximum"), completion()])
+    api = Mock(side_effect=[RuntimeError("Input token count exceeds the maximum"), chat_stream(completion())])
     provider._client.chat.completions.create = api
     with ExecutionBudget(30).activate():
         raw = provider.run_inference(

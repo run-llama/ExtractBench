@@ -49,6 +49,7 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
     """One-shot DeepSeek-V4.1-Flash extraction over rendered page images."""
 
     DEFAULT_MODEL = "deepseek-flash"
+    _request_stream_usage = True
     # Non-thinking mode defaults to 8K when the request omits max_tokens.
     # https://api-docs.deepseek.com/api/create-chat-completion/
     DEFAULT_MAX_TOKENS = 393_216

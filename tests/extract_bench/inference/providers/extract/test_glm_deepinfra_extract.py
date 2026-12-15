@@ -25,6 +25,7 @@ from extract_bench.schemas.pipeline_io import InferenceRequest
 def test_pdf_rasterization_preserves_every_page_in_order(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    chat_stream: Any,
 ) -> None:
     provider = GLMDeepInfraExtractProvider("glm_deepinfra_extract", {"api_key": "k", "dpi": 144})
     pdf = tmp_path / "document.pdf"
@@ -38,9 +39,11 @@ def test_pdf_rasterization_preserves_every_page_in_order(
     monkeypatch.setattr("pdf2image.convert_from_path", fake_convert)
 
     api = Mock(
-        return_value=SimpleNamespace(
-            choices=[SimpleNamespace(message=SimpleNamespace(content="{}"), finish_reason="stop")],
-            usage=None,
+        return_value=chat_stream(
+            SimpleNamespace(
+                choices=[SimpleNamespace(message=SimpleNamespace(content="{}"), finish_reason="stop")],
+                usage=None,
+            )
         )
     )
     provider._client.chat.completions.create = api
@@ -64,7 +67,7 @@ def test_pdf_rasterization_preserves_every_page_in_order(
     assert pixels == [(255, 255, 255), (0, 0, 0)]
 
 
-def test_chat_request_includes_image_and_schema_and_decodes_json(tmp_path: Path) -> None:
+def test_chat_request_includes_image_and_schema_and_decodes_json(tmp_path: Path, chat_stream: Any) -> None:
     provider = GLMDeepInfraExtractProvider("glm_deepinfra_extract", {"api_key": "k"})
     image = tmp_path / "document.png"
     Image.new("RGB", (4, 4), "white").save(image)
@@ -72,19 +75,21 @@ def test_chat_request_includes_image_and_schema_and_decodes_json(tmp_path: Path)
 
     def fake_create(**kwargs: Any) -> Any:
         calls.append(kwargs)
-        return SimpleNamespace(
-            choices=[
-                SimpleNamespace(
-                    finish_reason="stop",
-                    message=SimpleNamespace(content=json.dumps({"invoice_number": "INV-001"})),
-                )
-            ],
-            usage=SimpleNamespace(
-                prompt_tokens=100,
-                completion_tokens=20,
-                total_tokens=120,
-                prompt_tokens_details=SimpleNamespace(cached_tokens=10),
-            ),
+        return chat_stream(
+            SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        finish_reason="stop",
+                        message=SimpleNamespace(content=json.dumps({"invoice_number": "INV-001"})),
+                    )
+                ],
+                usage=SimpleNamespace(
+                    prompt_tokens=100,
+                    completion_tokens=20,
+                    total_tokens=120,
+                    prompt_tokens_details=SimpleNamespace(cached_tokens=10),
+                ),
+            )
         )
 
     provider._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))

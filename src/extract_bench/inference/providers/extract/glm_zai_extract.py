@@ -38,6 +38,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.chat_stream import read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -163,6 +164,9 @@ class GLMZaiExtractProvider(Provider):
             return [self._build_file_block(source)]
         return [{"type": "image_url", "image_url": {"url": f"data:image/png;base64,{page}"}} for page in source]
 
+    # z.ai sends usage in its stream without the OpenAI stream_options field.
+    _request_stream_usage = False
+
     def _extra_request_kwargs(self) -> dict[str, Any]:
         """Vendor-specific request kwargs merged into the chat-completions call.
 
@@ -215,7 +219,7 @@ class GLMZaiExtractProvider(Provider):
         budget = execution_budget()
         kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
         try:
-            response = self._client.chat.completions.create(**kwargs)
+            response = read_chat_stream(self._client, budget, include_usage=self._request_stream_usage, **kwargs)
         except BadRequestError as exc:
             if self._max_tokens is None:
                 raise
@@ -224,7 +228,7 @@ class GLMZaiExtractProvider(Provider):
                 raise
             kwargs["max_tokens"] = remaining
             kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
-            response = self._client.chat.completions.create(**kwargs)
+            response = read_chat_stream(self._client, budget, include_usage=self._request_stream_usage, **kwargs)
         usage = self._extract_usage(response)
         cost_usd = self._estimate_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
         response_id = getattr(response, "id", None)
@@ -235,12 +239,11 @@ class GLMZaiExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
-            choice = response.choices[0]
-            finish_reason = getattr(choice, "finish_reason", None)
-            content = getattr(choice.message, "content", "") or ""
             return {
                 **accounting,
-                **parse_model_json(content, finish_reason, usage=usage),
+                **parse_model_json(
+                    response.content, response.finish_reason, usage=usage, stream_evidence=response.evidence()
+                ),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -376,6 +379,8 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
     DEFAULT_MODEL = _DEEPINFRA_GLM_5_3_FLASH_MODEL
     # max_output_tokens from https://api.deepinfra.com/models/zai-org/GLM-5.3-Flash
     DEFAULT_MAX_TOKENS = 1_048_576
+
+    _request_stream_usage = True
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         cfg = dict(base_config or {})

@@ -2,9 +2,12 @@
 
 import json
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from extract_bench.inference.providers.base import ProviderPermanentError
+
+STREAM_INTERRUPTED = "stream_interrupted"
 
 
 def _scan_json_structure(s: str) -> tuple[bool, list[str]]:
@@ -153,9 +156,14 @@ def parse_model_json(
     *,
     original: str | None = None,
     usage: dict[str, Any] | None = None,
+    stream_evidence: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Recover values from one completion without issuing another request."""
-    evidence = {"content": content if original is None else original, "finish_reason": finish_reason}
+    evidence = {
+        **(stream_evidence or {}),
+        "content": content if original is None else original,
+        "finish_reason": finish_reason,
+    }
     repaired = False
     try:
         data = json.loads(content)
@@ -173,5 +181,5 @@ def parse_model_json(
         "json_repaired": repaired,
         "truncated": repaired
         or deep_pruned > 0
-        or finish_reason in {"length", "max_tokens", "MAX_TOKENS", "max_output_tokens"},
+        or finish_reason in {"length", "max_tokens", "MAX_TOKENS", "max_output_tokens", STREAM_INTERRUPTED},
     }

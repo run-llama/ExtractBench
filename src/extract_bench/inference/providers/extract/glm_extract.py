@@ -24,6 +24,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.chat_stream import read_chat_stream
 from extract_bench.inference.providers.extract.codex_deepseek_extract import (
     _GLM_5_2_MODEL,
     _GLM_API_BASE_URL,
@@ -132,8 +133,9 @@ class GLMExtractProvider(Provider):
         if self._reasoning_effort:
             kwargs["reasoning_effort"] = self._reasoning_effort
 
-        kwargs["timeout"] = min(self._api_timeout_s, execution_budget().remaining())
-        response = self._client.chat.completions.create(**kwargs)
+        budget = execution_budget()
+        kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
+        response = read_chat_stream(self._client, budget, include_usage=False, **kwargs)
         usage = self._extract_usage(response)
         cost_usd = (
             self._estimate_extract_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
@@ -146,12 +148,11 @@ class GLMExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
-            choice = response.choices[0]
-            finish_reason = getattr(choice, "finish_reason", None)
-            content = getattr(choice.message, "content", "") or ""
             return {
                 **accounting,
-                **parse_model_json(content, finish_reason, usage=usage),
+                **parse_model_json(
+                    response.content, response.finish_reason, usage=usage, stream_evidence=response.evidence()
+                ),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {

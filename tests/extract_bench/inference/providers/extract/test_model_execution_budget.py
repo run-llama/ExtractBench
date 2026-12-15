@@ -3,6 +3,7 @@
 import asyncio
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
@@ -71,17 +72,21 @@ def test_gemini_uses_remaining_milliseconds_and_blocks_cancelled_request(monkeyp
 
 
 @pytest.mark.parametrize("cancel_generation", [False, True])
-def test_vllm_recovery_cannot_restart_budget(monkeypatch: pytest.MonkeyPatch, cancel_generation: bool) -> None:
+def test_vllm_recovery_cannot_restart_budget(
+    monkeypatch: pytest.MonkeyPatch, cancel_generation: bool, chat_stream
+) -> None:
     client = Mock()
     budget = ExecutionBudget(2)
 
-    def generate(**kwargs: object) -> SimpleNamespace:
+    def generate(**kwargs: object) -> Any:
         if cancel_generation:
             budget.cancel()
             raise RuntimeError("maximum context length is 8192 tokens, prompt contains 8191 input tokens")
-        return SimpleNamespace(
-            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))],
-            usage=None,
+        return chat_stream(
+            SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))],
+                usage=None,
+            )
         )
 
     client.chat.completions.create.side_effect = generate

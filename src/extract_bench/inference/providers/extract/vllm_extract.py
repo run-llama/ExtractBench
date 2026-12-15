@@ -22,6 +22,8 @@ from typing import Any
 
 from openai import OpenAI
 
+from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
+from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, EXTRACT_COST_USD, USAGE
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
@@ -29,6 +31,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.chat_stream import ChatStreamResult, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -172,7 +175,7 @@ class VLLMExtractProvider(Provider):
         page_images: list[str],
         max_tokens: int | None,
         compact_schema: bool,
-    ) -> Any:
+    ) -> ChatStreamResult:
         # Build the request as a dict[str, Any] and splat it in: the OpenAI SDK's
         # typed create() overloads reject our list/dict message+response_format
         # shapes under strict mypy, and passing **kwargs sidesteps that (same
@@ -188,21 +191,34 @@ class VLLMExtractProvider(Provider):
         }
         if max_tokens is not None:
             kwargs["max_tokens"] = max_tokens
-        return self._client.chat.completions.create(
-            **kwargs,
-            timeout=min(self._timeout_s, execution_budget().remaining()),
-        )
+        budget = execution_budget()
+        return read_chat_stream(self._client, budget, **kwargs, timeout=min(self._timeout_s, budget.remaining()))
 
-    def _parse_response(self, response: Any, max_tokens: int | None) -> dict[str, Any]:
-        choice = response.choices[0]
-        finish_reason = getattr(choice, "finish_reason", None)
-        original = getattr(choice.message, "content", "") or ""
+    def _parse_response(self, response: ChatStreamResult, max_tokens: int | None) -> dict[str, Any]:
+        original = response.content
         content = _THINK_RE.sub("", original, count=1)
         usage = self._extract_usage(response)
+        cost_usd = None
+        if "input_tokens" in usage or "output_tokens" in usage:
+            cost_usd = (
+                usage.get("input_tokens", 0) / 1_000_000 * self._input_price_per_1m
+                + usage.get("output_tokens", 0) / 1_000_000 * self._output_price_per_1m
+            )
+        accounting = record_response_cost(
+            cost_usd,
+            usage,
+            complete="input_tokens" in usage and "output_tokens" in usage,
+            component_id=f"{self.provider_name}/{response.id}" if response.id is not None else None,
+        )
+        with preserve_cost_on_error({**accounting, USAGE: usage}):
+            parsed = parse_model_json(
+                content, response.finish_reason, original=original, usage=usage, stream_evidence=response.evidence()
+            )
         return {
-            **parse_model_json(content, finish_reason, original=original, usage=usage),
+            **accounting,
+            **parsed,
             "model": self._model,
-            "usage": usage,
+            USAGE: usage,
             "_config": {
                 "provider": "vllm_extract",
                 "server_url": self._server_url,
@@ -223,15 +239,18 @@ class VLLMExtractProvider(Provider):
     def _extract_usage(response: Any) -> dict[str, int]:
         usage = getattr(response, "usage", None)
         if usage is None:
-            return {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
-        input_tokens = getattr(usage, "prompt_tokens", None) or getattr(usage, "input_tokens", None) or 0
-        output_tokens = getattr(usage, "completion_tokens", None) or getattr(usage, "output_tokens", None) or 0
-        total_tokens = getattr(usage, "total_tokens", None) or input_tokens + output_tokens
-        return {
-            "input_tokens": int(input_tokens),
-            "output_tokens": int(output_tokens),
-            "total_tokens": int(total_tokens),
-        }
+            return {}
+        input_tokens = getattr(usage, "prompt_tokens", None)
+        if input_tokens is None:
+            input_tokens = getattr(usage, "input_tokens", None)
+        output_tokens = getattr(usage, "completion_tokens", None)
+        if output_tokens is None:
+            output_tokens = getattr(usage, "output_tokens", None)
+        total_tokens = getattr(usage, "total_tokens", None)
+        if total_tokens is None and input_tokens is not None and output_tokens is not None:
+            total_tokens = input_tokens + output_tokens
+        counters = {"input_tokens": input_tokens, "output_tokens": output_tokens, "total_tokens": total_tokens}
+        return {key: value for key, value in counters.items() if value is not None}
 
     _CTX_LIMIT_RE = re.compile(r"maximum (?:context|model) length is (\d+)", re.IGNORECASE)
     _CTX_INPUT_RE = re.compile(
@@ -301,21 +320,14 @@ class VLLMExtractProvider(Provider):
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
-        usage = raw_output["usage"]
-        input_tokens = int(usage.get("input_tokens", 0) or 0)
-        output_tokens = int(usage.get("output_tokens", 0) or 0)
-        extract_cost_usd = (
-            input_tokens / 1_000_000 * self._input_price_per_1m + output_tokens / 1_000_000 * self._output_price_per_1m
-        )
-        cost_usd = extract_cost_usd
+        cost_usd = raw_output[COST_USD]
         num_pages = page_count(file_path)
-
-        raw_output["extract_cost_usd"] = extract_cost_usd
-        raw_output["cost_usd"] = cost_usd
-        raw_output["cost_exceeded_budget"] = self._max_cost_usd is not None and cost_usd > self._max_cost_usd
+        raw_output[EXTRACT_COST_USD] = cost_usd
+        raw_output["cost_exceeded_budget"] = (
+            self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
+        )
         raw_output["num_pages"] = num_pages
-        if num_pages > 0:
-            raw_output["cost_per_page_usd"] = cost_usd / num_pages
+        raw_output[COST_PER_PAGE_USD] = cost_usd / num_pages if num_pages > 0 and cost_usd is not None else None
 
         return RawInferenceResult(
             request=request,
