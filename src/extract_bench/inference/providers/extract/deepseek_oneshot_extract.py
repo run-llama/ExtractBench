@@ -30,6 +30,7 @@ from extract_bench.inference.cost_contract import (
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
 )
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.registry import register_provider
 
@@ -49,7 +50,6 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
     """One-shot DeepSeek-V4.1-Flash extraction over rendered page images."""
 
     DEFAULT_MODEL = "deepseek-flash"
-    _request_stream_usage = True
     # Non-thinking mode defaults to 8K when the request omits max_tokens.
     # https://api-docs.deepseek.com/api/create-chat-completion/
     DEFAULT_MAX_TOKENS = 393_216
@@ -83,7 +83,10 @@ class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
     def _extra_request_kwargs(self) -> dict[str, Any]:
-        return {"extra_body": {"thinking": {"type": self._thinking}}}
+        return {
+            "extra_body": {"thinking": {"type": self._thinking}},
+            "stream_options": STREAM_USAGE_OPTIONS,
+        }
 
     @staticmethod
     def _extract_usage(response: Any) -> dict[str, int]:

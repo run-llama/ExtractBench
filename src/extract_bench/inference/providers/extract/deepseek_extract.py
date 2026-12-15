@@ -29,7 +29,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.chat_stream import read_chat_stream
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -140,6 +140,7 @@ class DeepSeekExtractProvider(Provider):
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": 0,
+            "stream_options": STREAM_USAGE_OPTIONS,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {"role": "user", "content": self._build_prompt(document_text, schema, compact)},

@@ -135,7 +135,7 @@ class GLMExtractProvider(Provider):
 
         budget = execution_budget()
         kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
-        response = read_chat_stream(self._client, budget, include_usage=False, **kwargs)
+        response = read_chat_stream(self._client, budget, **kwargs)
         usage = self._extract_usage(response)
         cost_usd = (
             self._estimate_extract_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None

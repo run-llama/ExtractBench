@@ -41,7 +41,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.chat_stream import read_chat_stream
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -151,6 +151,7 @@ class KimiExtractProvider(Provider):
             "model": self._model,
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
+            "stream_options": STREAM_USAGE_OPTIONS,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {"role": "user", "content": self._build_user_content(page_images, schema, compact)},
