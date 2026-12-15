@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 from urllib.parse import urlsplit
 
 PATH = "/v1/chat/completions"
@@ -132,6 +132,26 @@ class Stream:
                 else:
                     self.other += 1
 
+    def has_output(self, event: dict[str, Any]) -> bool:
+        if self.content + self.reasoning + self.tools > 0:
+            return True
+        kind = event.get("type")
+        if kind == "content_block_delta":
+            delta = event.get("delta", {})
+            return any(delta.get(k) for k in ("text", "thinking", "partial_json"))
+        if kind == "content_block_start":
+            return bool(event.get("content_block", {}).get("type") == "tool_use")
+        if kind == "response.output_item.added":
+            return bool(event.get("item", {}).get("type") == "function_call")
+        if kind in ("response.completed", "response.incomplete"):
+            return len(event.get("response", {}).get("output", [])) > 0
+        return (
+            isinstance(kind, str)
+            and kind.startswith("response.")
+            and kind.endswith(".delta")
+            and bool(event.get("delta"))
+        )
+
     def native(self, path: str, event: dict[str, Any], model: str, rates: dict[str, float]) -> dict[str, Any] | None:
         """Responses reports a final bill. Messages splits cumulative usage across start and delta."""
         kind = event["type"]
@@ -184,6 +204,7 @@ class Gateway(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], config: dict[str, Any]) -> None:
         interface = IPv4Interface(address[0])
         self.clients = interface.network
+        self.wire: BinaryIO | None = None
         self.endpoint = urlsplit(config["url"])
         if (
             self.endpoint.scheme != "https"
@@ -216,6 +237,20 @@ class Gateway(ThreadingHTTPServer):
 
     def upstream(self) -> http.client.HTTPConnection:
         return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, timeout=300)
+
+    def capture(self, call: str, kind: str, payload: bytes, elapsed_ms: float) -> None:
+        """Frame private JSON separately from the accounting journal on the controller pipe."""
+        if self.wire is None:
+            return
+        # Only parsed model traffic goes into the trace. Never include HTTP headers,
+        # raw error bodies or the credential even if a provider echoes it.
+        if self.key.encode() in payload:
+            payload = b'{"redacted":true}'
+        with self.lock:
+            meta = {"request_id": call, "time": datetime.now(UTC).isoformat(), "kind": kind, "elapsed_ms": elapsed_ms}
+            line = json.dumps(meta).encode()[:-1] + b',"body":' + payload + b"}\n"
+            self.wire.write(b"@" + line)
+            self.wire.flush()
 
     def record(self, request_id: str, phase: str, **fields: Any) -> None:
         with self.lock:
@@ -314,7 +349,10 @@ class Handler(BaseHTTPRequestHandler):
             headers["Authorization"] = f"Bearer {gateway.key}"
         upstream = gateway.upstream()
         call = uuid.uuid4().hex
+        encoded = json.dumps(body).encode()
+        gateway.capture(call, "request", encoded, 0)
         started = time.monotonic()
+        headers_ms = first_event_ms = first_output_ms = None
         stream = Stream()
         charged = False
         status = None
@@ -325,10 +363,11 @@ class Handler(BaseHTTPRequestHandler):
             upstream.request(
                 "POST",
                 gateway.endpoint.path,
-                body=json.dumps(body).encode(),
+                body=encoded,
                 headers=headers,
             )
             response = upstream.getresponse()
+            headers_ms = (time.monotonic() - started) * 1000
             status = response.status
             request_id = provider_id(response.getheader("x-request-id") or response.getheader("x-tc-requestid"))
             if status != 200:
@@ -347,8 +386,12 @@ class Handler(BaseHTTPRequestHandler):
                 stream.client_disconnected = True
             for line in response:
                 if line.startswith(b"data:"):
+                    elapsed = (time.monotonic() - started) * 1000
+                    if first_event_ms is None:
+                        first_event_ms = elapsed
                     payload = line[5:].strip()
                     if payload == b"[DONE]" and gateway.route == PATH:
+                        gateway.capture(call, "done", b'"[DONE]"', elapsed)
                         stream.done = True
                         if not charged:
                             if stream.content + stream.reasoning + stream.tools > 0:
@@ -361,9 +404,12 @@ class Handler(BaseHTTPRequestHandler):
                     event = json.loads(payload)
                     if not isinstance(event, dict) or "error" in event:
                         raise StreamError("upstream_event_error")
+                    gateway.capture(call, "event", payload, elapsed)
                     if event.get("model", gateway.model) != gateway.model:
                         raise StreamError("unexpected_model")
                     stream.observe(event)
+                    if first_output_ms is None and stream.has_output(event):
+                        first_output_ms = elapsed
                     if gateway.route != PATH:
                         bill = stream.native(gateway.route, event, gateway.model, gateway.rates)
                         if bill is not None:
@@ -399,7 +445,10 @@ class Handler(BaseHTTPRequestHandler):
                 "end",
                 upstream_status=status,
                 provider_request_id=request_id,
-                elapsed_ms=round((time.monotonic() - started) * 1000),
+                elapsed_ms=(time.monotonic() - started) * 1000,
+                headers_ms=headers_ms,
+                first_event_ms=first_event_ms,
+                first_output_ms=first_output_ms,
                 reason=reason,
                 stream=stream.result(),
             )
@@ -414,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     config = json.loads(sys.stdin.readline())
     with Gateway((sys.argv[1], 8080), config) as gateway:
+        gateway.wire = sys.stdout.buffer
         gateway.record(
             "",
             "ready",

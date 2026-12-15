@@ -119,6 +119,25 @@ a unique `*.requests.jsonl` journal. Group its rows by `request_id`.
   listener process, credential, journal, spend limit and stop flag. Losing
   the shared container interrupts all attached documents.
 
+The isolated proxy measures offsets from the upstream call with a monotonic
+clock. `headers_ms`, `first_event_ms`, `first_output_ms` and `elapsed_ms`
+cover headers, the first SSE data line, the first observable model output
+(including reasoning and tool calls), and the end of the call. Unobserved
+milestones are null. Streaming can batch tokens, so these timings cannot
+identify when the provider generated an individual token.
+
+Keep the separate `*.wire.jsonl.gz` file private. It can contain complete
+documents, prompts, model responses and tool results. The controller writes
+it with mode 0600. Join on `request_id` for the forwarded JSON request,
+parsed model events and Chat Completions termination marker. Each row has
+UTC time and elapsed milliseconds. HTTP headers and diagnostic error
+bodies are excluded. Omit these files from public submissions.
+
+Codex translators for DeepSeek and GLM store one private file per upstream
+call in a `codex-*` attempt directory. These providers return a single
+JSON response to the translator. Header and total duration are available,
+with no upstream token stream to time.
+
 The journal retains observed spend on failure. List cost
 can differ from the provider invoice. In-flight calls and missing counters
 can exceed an observed spending limit.

@@ -5,14 +5,18 @@ from __future__ import annotations
 import json
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from openai import OpenAI
+import httpx
+from openai import DefaultHttpxClient, OpenAI
 
+from extract_bench.inference.agents.runtime import private_trace
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.inference.providers.extract.codex_code_extract import CodexCodeExtractProvider
 from extract_bench.inference.providers.extract.deepseek_extract import (
@@ -244,6 +248,7 @@ class _DeepSeekResponsesProxy:
         context_window: int = 272000,
         comp_hash: str = "deepseek-proxy",
     ):
+        self.trace_dir: Path | None = None
         self.api_key = api_key
         self.base_url = base_url
         self.model = model
@@ -270,7 +275,13 @@ class _DeepSeekResponsesProxy:
         port = int(address[1])
         return f"http://127.0.0.1:{port}/v1"
 
-    def start(self) -> None:
+    def start(self, request: InferenceRequest, pipeline: PipelineSpec) -> None:
+        if request.artifact_dir is not None:
+            self.trace_dir = Path(request.artifact_dir) / ("codex-" + uuid.uuid4().hex)
+            self.trace_dir.mkdir(parents=True)
+            (self.trace_dir / "attempt.json").write_text(
+                json.dumps({"example_id": request.example_id, "pipeline": pipeline.pipeline_name}), encoding="utf-8"
+            )
         proxy = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -376,11 +387,43 @@ class _DeepSeekResponsesProxy:
         if self.reasoning_effort:
             kwargs["reasoning_effort"] = self.reasoning_effort
 
-        client = OpenAI(api_key=self.api_key, base_url=self.base_url, timeout=self.timeout_s, max_retries=0)
-        try:
-            return client.chat.completions.create(**kwargs)
-        finally:
-            client.close()
+        # This translator waits for one complete JSON response before streaming
+        # to Codex. Time the upstream exchange, including rejected requests.
+        trace: dict[str, Any] = {"request_id": uuid.uuid4().hex}
+        started = time.monotonic()
+
+        def sending(request: httpx.Request) -> None:
+            nonlocal started
+            trace["request"] = json.loads(request.content)
+            trace["time"] = datetime.now(UTC).isoformat()
+            started = time.monotonic()
+
+        def received(response: httpx.Response) -> None:
+            trace["headers_ms"] = (time.monotonic() - started) * 1000
+            trace["upstream_status"] = response.status_code
+
+        hooks: dict[str, Any] = {"request": [sending], "response": [received]} if self.trace_dir is not None else {}
+        with OpenAI(
+            api_key=self.api_key,
+            base_url=self.base_url,
+            timeout=self.timeout_s,
+            max_retries=0,
+            http_client=DefaultHttpxClient(event_hooks=hooks),
+        ) as client:
+            try:
+                raw = client.chat.completions.with_raw_response.create(**kwargs)
+                trace["elapsed_ms"] = (time.monotonic() - started) * 1000
+                if self.trace_dir is not None:
+                    trace["response"] = raw.http_response.json()
+                return raw.parse()
+            finally:
+                if self.trace_dir is not None:
+                    trace.setdefault("elapsed_ms", (time.monotonic() - started) * 1000)
+                    for key in ("request", "response"):
+                        if self.api_key in json.dumps(trace.get(key)):
+                            trace[key] = {"redacted": True}
+                    with private_trace(self.trace_dir / (trace["request_id"] + ".wire.jsonl.gz")) as output:
+                        output.write(json.dumps(trace).encode() + b"\n")
 
     def _send_sse_response(self, handler: BaseHTTPRequestHandler, chat_response: Any) -> None:
         usage = _usage_from_chat_response(chat_response)
@@ -748,7 +791,7 @@ class CodexDeepSeekExtractProvider(CodexCodeExtractProvider):
             if self._uses_fireworks
             else "DeepSeek model exposed through a local Codex Responses proxy.",
         )
-        proxy.start()
+        proxy.start(request, pipeline)
         try:
             self._thread_state.proxy_url = proxy.url
             raw = self._run_metered(pipeline, request, meter=proxy.usage.snapshot)
@@ -872,7 +915,7 @@ class CodexGLMExtractProvider(CodexCodeExtractProvider):
             context_window=1_040_000,
             comp_hash="glm-5-2-proxy",
         )
-        proxy.start()
+        proxy.start(request, pipeline)
         try:
             self._thread_state.proxy_url = proxy.url
             raw = self._run_metered(pipeline, request, meter=proxy.usage.snapshot)

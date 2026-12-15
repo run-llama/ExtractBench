@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import io
 import json
 import os
@@ -13,10 +14,11 @@ import threading
 import time
 import uuid
 from collections.abc import Generator, Mapping, Sequence
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from extract_bench.inference.agents.ledger import record_agent_cost
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
@@ -216,6 +218,44 @@ def _proxy_container(script: Path, budget: ExecutionBudget) -> Generator[str]:
                     _remove("rm", "-f", name)
 
 
+def wire_path(journal: Path) -> Path:
+    return journal.with_suffix(".wire.jsonl.gz")
+
+
+@contextmanager
+def private_trace(path: Path) -> Generator[gzip.GzipFile]:
+    with (
+        os.fdopen(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as raw,
+        gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) as wire,
+    ):
+        yield wire
+
+
+def _drain(source: IO[bytes], journal: Path) -> None:
+    """Keep document contents in a private compressed file, separate from spend telemetry."""
+    with source, journal.open("xb", buffering=0) as ledger, private_trace(wire_path(journal)) as wire:
+        for line in source:
+            if line.startswith(b"@"):
+                wire.write(line[1:])
+            else:
+                ledger.write(line)
+                wire.flush()
+
+
+@contextmanager
+def _capture(command: list[str], journal: Path) -> Generator[subprocess.Popen[bytes]]:
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as proc:
+        assert proc.stdout is not None
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            drain = worker.submit(_drain, proc.stdout, journal)
+            try:
+                yield proc
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                drain.result()
+
+
 @contextmanager
 def _listener(
     name: str,
@@ -240,12 +280,16 @@ def _listener(
         "/proxy.py",
         address,
     ]
-    with journal.open("xb") as output, subprocess.Popen(command, stdin=subprocess.PIPE, stdout=output) as proc:
+    with _capture(command, journal) as proc:
         assert proc.stdin is not None
         try:
             proc.stdin.write(json.dumps(config, allow_nan=False).encode() + b"\n")
             proc.stdin.flush()
             deadline = time.monotonic() + min(30, budget.remaining())
+            while not journal.exists():
+                if proc.poll() is not None or time.monotonic() >= deadline:
+                    raise ProviderConfigError("Model proxy failed to create its journal")
+                budget.wait(0.05)
             with journal.open("rb") as stream:
                 while True:
                     if proc.poll() is not None or time.monotonic() >= deadline:

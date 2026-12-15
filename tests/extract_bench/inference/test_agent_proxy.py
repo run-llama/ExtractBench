@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import gzip
 import http.client
+import io
 import json
 import socket
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from ipaddress import IPv4Network
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 from extract_bench.inference.agents.chat import MESSAGES, PATH, RESPONSES, Gateway
 from extract_bench.inference.agents.ledger import reconcile
+from extract_bench.inference.agents.runtime import _drain, wire_path
 
 _MODEL = "synthetic-model"
 
@@ -252,3 +256,64 @@ def test_muse_tier_depends_on_one_request_including_cache_hits(
     gateway.request_tier = (8, premium)
     assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
     assert reconcile(events(capsys), None)["observed_usd"] == pytest.approx(3 * normal)
+
+
+def test_unmetered_output_has_private_trace_and_independent_timeline(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+) -> None:
+    relay, _ = proxy
+    wire = io.BytesIO()
+    relay.wire = wire
+    request(relay, "output")
+    journal = tmp_path / "attempt.requests.jsonl"
+    _drain(io.BytesIO(wire.getvalue() + capsys.readouterr().out.encode()), journal)
+    metadata = journal.read_bytes()
+    assert b"PRIVATE_DATA" not in metadata
+    end = json.loads(metadata.splitlines()[-1])
+    path = wire_path(journal)
+    assert path.stat().st_mode & 0o077 == 0
+    traffic = gzip.decompress(path.read_bytes())
+    assert b"fixture-key" not in traffic and b"Bearer fake" not in traffic
+    frames = [json.loads(line) for line in traffic.splitlines()]
+    assert {row["request_id"] for row in frames} == {end["request_id"]}
+    assert frames[0]["body"]["stream_options"]["include_usage"] is True
+    assert frames[1]["body"]["choices"][0]["delta"]["content"] == "PRIVATE_DATA"
+    assert frames[-1]["body"] == "[DONE]"
+    assert end["headers_ms"] <= end["first_event_ms"] <= end["first_output_ms"] == frames[1]["elapsed_ms"]
+    assert frames[1]["elapsed_ms"] <= frames[-1]["elapsed_ms"] <= end["elapsed_ms"]
+
+
+def test_codex_translator_captures_translated_upstream_body_and_timing(tmp_path: Path) -> None:
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import _DeepSeekResponsesProxy
+
+    class Completion(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            self.rfile.read(int(self.headers["Content-Length"]))
+            self.send_response(200)
+            self.send_header("content-type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"id":"mock","choices":[{"message":{"role":"assistant","content":"hello"}}]}')
+
+    with HTTPServer(("127.0.0.1", 0), Completion) as server:
+        threading.Thread(target=server.handle_request, daemon=True).start()
+        proxy = _DeepSeekResponsesProxy(
+            api_key="fixture-key",
+            base_url=f"http://127.0.0.1:{server.server_port}",
+            model=_MODEL,
+            pricing=(0, 0, 0),
+            timeout_s=5,
+            max_tokens=None,
+            thinking_type="enabled",
+        )
+        proxy.trace_dir = tmp_path
+        proxy._call_deepseek({"input": "test"})
+    (path,) = tmp_path.glob("*.wire.jsonl.gz")
+    data = gzip.decompress(path.read_bytes())
+    assert b"fixture-key" not in data
+    row = json.loads(data)
+    assert row["request"]["messages"][0]["content"] == "test"
+    assert row["request"]["thinking"]["type"] == "enabled"
+    assert row["response"]["choices"][0]["message"]["content"] == "hello"
+    assert row["headers_ms"] <= row["elapsed_ms"]

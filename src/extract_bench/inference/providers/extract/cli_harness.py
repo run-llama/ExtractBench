@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.runtime import IsolatedAgent, ProxyHost
+from extract_bench.inference.agents.runtime import IsolatedAgent, ProxyHost, wire_path
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -105,7 +105,9 @@ class CliHarness:
         try:
             self._persist(path, record)
             if isolated is not None:
-                record.update(image_id=isolated.image, journal=isolated.journal.name)
+                record.update(
+                    image_id=isolated.image, journal=isolated.journal.name, wire_trace=wire_path(isolated.journal).name
+                )
                 self._persist(path, record)
                 found = isolated.probe(self.executable)
                 match = self.version_pattern.fullmatch(found)
