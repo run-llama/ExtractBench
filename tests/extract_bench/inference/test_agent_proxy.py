@@ -286,6 +286,7 @@ def test_unmetered_output_has_private_trace_and_independent_timeline(
 
 
 def test_codex_translator_captures_translated_upstream_body_and_timing(tmp_path: Path) -> None:
+    pytest.importorskip("openai")
     from extract_bench.inference.providers.extract.codex_deepseek_extract import _DeepSeekResponsesProxy
 
     class Completion(BaseHTTPRequestHandler):
