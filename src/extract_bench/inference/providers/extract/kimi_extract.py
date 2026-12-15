@@ -41,6 +41,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -150,6 +151,7 @@ class KimiExtractProvider(Provider):
             "model": self._model,
             "temperature": self._temperature,
             "max_tokens": self._max_tokens,
+            "stream_options": STREAM_USAGE_OPTIONS,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {"role": "user", "content": self._build_user_content(page_images, schema, compact)},
@@ -158,8 +160,9 @@ class KimiExtractProvider(Provider):
         }
         if self._reasoning_effort:
             kwargs["reasoning_effort"] = self._reasoning_effort
-        kwargs["timeout"] = min(self._timeout_s, execution_budget().remaining())
-        response = self._client.chat.completions.create(**kwargs)
+        budget = execution_budget()
+        kwargs["timeout"] = min(self._timeout_s, budget.remaining())
+        response = read_chat_stream(self._client, budget, **kwargs)
 
         usage = self._extract_usage(response)
         cost_usd = (
@@ -173,14 +176,11 @@ class KimiExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
-            choice = response.choices[0]
-            finish_reason = getattr(choice, "finish_reason", None)
-            content = getattr(choice.message, "content", "") or ""
-
             parsed = parse_model_json(
-                content,
-                finish_reason,
+                response.content,
+                response.finish_reason,
                 usage=usage,
+                stream_evidence=response.evidence(),
             )
             return {
                 **accounting,

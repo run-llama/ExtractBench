@@ -38,6 +38,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -166,9 +167,7 @@ class GLMZaiExtractProvider(Provider):
     def _extra_request_kwargs(self) -> dict[str, Any]:
         """Vendor-specific request kwargs merged into the chat-completions call.
 
-        Empty for z.ai; subclasses on other OpenAI-compatible vendors use it for
-        off-spec parameters (e.g. DeepSeek's ``thinking`` toggle, which the SDK
-        only passes through ``extra_body``).
+        z.ai sends usage in its stream without an explicit request option.
         """
         return {}
 
@@ -215,7 +214,7 @@ class GLMZaiExtractProvider(Provider):
         budget = execution_budget()
         kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
         try:
-            response = self._client.chat.completions.create(**kwargs)
+            response = read_chat_stream(self._client, budget, **kwargs)
         except BadRequestError as exc:
             if self._max_tokens is None:
                 raise
@@ -224,7 +223,7 @@ class GLMZaiExtractProvider(Provider):
                 raise
             kwargs["max_tokens"] = remaining
             kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
-            response = self._client.chat.completions.create(**kwargs)
+            response = read_chat_stream(self._client, budget, **kwargs)
         usage = self._extract_usage(response)
         cost_usd = self._estimate_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
         response_id = getattr(response, "id", None)
@@ -235,12 +234,11 @@ class GLMZaiExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
-            choice = response.choices[0]
-            finish_reason = getattr(choice, "finish_reason", None)
-            content = getattr(choice.message, "content", "") or ""
             return {
                 **accounting,
-                **parse_model_json(content, finish_reason, usage=usage),
+                **parse_model_json(
+                    response.content, response.finish_reason, usage=usage, stream_evidence=response.evidence()
+                ),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -392,6 +390,9 @@ class GLMDeepInfraExtractProvider(GLMZaiExtractProvider):
         self._dpi = int(self.base_config.get("dpi", 150))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
+
+    def _extra_request_kwargs(self) -> dict[str, Any]:
+        return {"stream_options": STREAM_USAGE_OPTIONS}
 
     def _context_headroom(
         self,

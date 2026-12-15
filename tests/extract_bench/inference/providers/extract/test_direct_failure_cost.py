@@ -33,8 +33,14 @@ from extract_bench.inference.providers.extract.kimi_extract import KimiExtractPr
 from extract_bench.inference.providers.extract.openai_responses import OpenAIResponsesExtractProvider
 
 
-def _use_response(provider: Any, response: NS) -> Mock:
-    api = Mock(return_value=response)
+def _use_response(provider: Any, response: NS, chat_stream: Any) -> Mock:
+    api = Mock(
+        return_value=chat_stream(response)
+        if isinstance(
+            provider, (GLMZaiExtractProvider, GLMExtractProvider, DeepSeekExtractProvider, KimiExtractProvider)
+        )
+        else response
+    )
     provider._client = NS(
         messages=NS(create=api),
         responses=NS(create=api),
@@ -73,7 +79,9 @@ def _request(provider_class: type[Provider], provider: Any, schema: dict[str, An
         DeepSeekExtractProvider,
     ],
 )
-def test_truncated_answer_keeps_completed_fields_from_one_call(provider_class: type[Provider]) -> None:
+def test_truncated_answer_keeps_completed_fields_from_one_call(
+    provider_class: type[Provider], chat_stream: Any
+) -> None:
     provider = provider_class("test", {"api_key": "test"})
     content = '{"first":"retained","second":'
     response = NS(
@@ -87,7 +95,7 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(provider_class: t
         usage=None,
         usage_metadata=None,
     )
-    api = _use_response(provider, response)
+    api = _use_response(provider, response, chat_stream)
     result = _request(provider_class, provider, {"type": "object", "properties": {"first": {"type": "string"}}})
     assert result["data"] == {"first": "retained"}
     assert result["truncated"] and result["json_repaired"]
@@ -112,6 +120,7 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(provider_class: t
 def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
     provider_class: type[Provider],
     reported_tokens: int | None,
+    chat_stream: Any,
 ) -> None:
     provider = provider_class("test", {"api_key": "test", "input_price_per_1m": 1, "output_price_per_1m": 1})
     response = NS(
@@ -135,7 +144,7 @@ def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
         if reported_tokens is None
         else NS(prompt_token_count=reported_tokens, candidates_token_count=0),
     )
-    api = _use_response(provider, response)
+    api = _use_response(provider, response, chat_stream)
     events = []
     schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
     with bind_provider_event_sink(lambda event, payload: events.append((event, payload))):
@@ -304,10 +313,10 @@ def test_empty_parse_retains_bill_before_any_extraction_starts(
     assert snapshot[COMPLETE] is (parse_cost is not None)
 
 
-def test_deepseek_scores_wrong_keys_from_first_completion() -> None:
+def test_deepseek_scores_wrong_keys_from_first_completion(chat_stream) -> None:
     provider = DeepSeekOneshotExtractProvider("test", {"api_key": "test"})
     response = NS(choices=[NS(finish_reason="stop", message=NS(content='{"type":"json_object"}'))])
-    api = _use_response(provider, response)
+    api = _use_response(provider, response, chat_stream)
     raw = _request(
         DeepSeekOneshotExtractProvider, provider, {"type": "object", "properties": {"amount": {"type": "number"}}}
     )

@@ -29,6 +29,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -139,6 +140,7 @@ class DeepSeekExtractProvider(Provider):
         kwargs: dict[str, Any] = {
             "model": self._model,
             "temperature": 0,
+            "stream_options": STREAM_USAGE_OPTIONS,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {"role": "user", "content": self._build_prompt(document_text, schema, compact)},
@@ -152,7 +154,8 @@ class DeepSeekExtractProvider(Provider):
         if self._reasoning_effort:
             kwargs["reasoning_effort"] = self._reasoning_effort
 
-        response = self._client.chat.completions.create(**kwargs, timeout=execution_budget().remaining())
+        budget = execution_budget()
+        response = read_chat_stream(self._client, budget, **kwargs, timeout=budget.remaining())
         usage = self._extract_usage(response)
         cost_usd = (
             self._estimate_extract_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
@@ -165,12 +168,11 @@ class DeepSeekExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
-            choice = response.choices[0]
-            finish_reason = getattr(choice, "finish_reason", None)
-            content = getattr(choice.message, "content", "") or ""
             return {
                 **accounting,
-                **parse_model_json(content, finish_reason, usage=usage),
+                **parse_model_json(
+                    response.content, response.finish_reason, usage=usage, stream_evidence=response.evidence()
+                ),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
