@@ -3,8 +3,9 @@
 Page Extract takes a JSON Schema and returns JSON that fits it. The provider sends
 the PDF with the schema, unmodified, in one request that starts an extraction job
 (``POST /extract`` with ``file``), and polls the job.
-``cite_sources`` asks the extraction to record the page each value was read from;
-the job is billed by the page either way.
+``cite_sources`` asks the extraction to record the page (and, on Page Extract 2,
+bounding box) each value was read from; ``confidence_scores`` adds a per-value 0-1
+score. The job is billed by the page.
 API reference: https://pageindex.ai/docs/api-reference/extract
 
 Environment: ``PAGEINDEX_API_KEY``.
@@ -13,6 +14,7 @@ Environment: ``PAGEINDEX_API_KEY``.
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime
 from pathlib import Path
@@ -51,6 +53,7 @@ from extract_bench.schemas.product import ProductType
 
 API_URL = "https://api.pageindex.ai"
 API_KEY_ENV = "PAGEINDEX_API_KEY"
+DEFAULT_MODEL = "page-extract-2"
 TIERS = ("standard", "pro", "max")
 USD_PER_CREDIT = 0.01  # usage.credits: one credit is one US cent
 HTTP_TIMEOUT_S = 120.0
@@ -67,19 +70,39 @@ class _ApiError(Exception):
         self.status = status
 
 
+def _coco_bbox(raw: Any) -> list[float] | None:
+    """Convert Page Extract's normalized ``[left, top, right, bottom]`` box to COCO ``[x, y, w, h]``."""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    if not all(not isinstance(v, bool) and isinstance(v, (int, float)) and math.isfinite(v) for v in raw):
+        return None
+    left, top, right, bottom = (float(v) for v in raw)
+    if not (0.0 <= left < right <= 1.0 and 0.0 <= top < bottom <= 1.0):
+        return None
+    return [round(left, 6), round(top, 6), round(right - left, 6), round(bottom - top, 6)]
+
+
+def _confidence(raw: Any) -> float | None:
+    """Validate and clamp a 0..1 confidence score, rejecting booleans and non-finite floats."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not math.isfinite(raw):
+        return None
+    return max(0.0, min(1.0, float(raw)))
+
+
 def _citations(extracted: Any, field_metadata: Any) -> list[FieldCitation]:
-    """Page citations from ``{"/rows/0": {"page": 3}, "/rows/0/name": {"page": 4}}``.
+    """Citations from ``{"/rows/0": {"page": 3}, "/rows/0/name": {"page": 4, "box": [...], "confidence": 0.9}}``.
 
     The scorer reads pages on scalar fields, so a list item's page is given to each
-    scalar in that item. Page Extract also cites values one by one; a pointer to the
-    value itself is more specific than its item's and wins, so each field has one page.
+    scalar in that item; a pointer to the value itself is more specific and wins.
+    A box and a confidence are a value's own: only its own pointer carries them.
+    Values with only a confidence (no page) still emit a confidence-bearing citation.
     """
     if not isinstance(field_metadata, dict):
         return []
     pages: dict[str, tuple[int, int]] = {}  # field path -> (depth of the pointer, page)
+    own: dict[str, dict[str, Any]] = {}  # field path -> the value's own entry
     for pointer, meta in field_metadata.items():
-        page = meta.get("page") if isinstance(meta, dict) else None
-        if not isinstance(pointer, str) or not isinstance(page, int) or page < 1:
+        if not isinstance(pointer, str) or not isinstance(meta, dict):
             continue
         node, tokens = extracted, []
         for raw in pointer.split("/")[1:]:
@@ -92,11 +115,32 @@ def _citations(extracted: Any, field_metadata: Any) -> list[FieldCitation]:
                 break
             tokens.append(token)
         else:
-            for path in _scalar_paths(node, tokens):
-                field_path = format_field_path(path)
-                if len(tokens) >= pages.get(field_path, (-1, 0))[0]:
-                    pages[field_path] = (len(tokens), page)
-    return [FieldCitation(field_path=path, page=page, source="pageindex") for path, (_, page) in pages.items()]
+            page = meta.get("page")
+            if not isinstance(page, bool) and isinstance(page, int) and page >= 1:
+                for path in _scalar_paths(node, tokens):
+                    field_path = format_field_path(path)
+                    if len(tokens) >= pages.get(field_path, (-1, 0))[0]:
+                        pages[field_path] = (len(tokens), page)
+            if not isinstance(node, (dict, list)):
+                own[format_field_path(tokens)] = meta
+    citations: list[FieldCitation] = []
+    for field_path in [*pages, *(p for p in own if p not in pages)]:
+        meta = own.get(field_path, {})
+        page = pages.get(field_path, (0, None))[1]
+        bbox = _coco_bbox(meta.get("box")) if page else None
+        confidence = _confidence(meta.get("confidence"))
+        if page is None and confidence is None:
+            continue
+        citations.append(
+            FieldCitation(
+                field_path=field_path,
+                page=page,
+                bbox=bbox,
+                confidence=confidence,
+                source="pageindex",
+            )
+        )
+    return citations
 
 
 def _scalar_paths(node: Any, path: list[str]) -> list[list[str]]:
@@ -111,7 +155,12 @@ def _scalar_paths(node: Any, path: list[str]) -> list[list[str]]:
 class PageIndexExtractProvider(Provider):
     """Page Extract over its public REST API.
 
-    Config keys (``base_config``): ``tier`` (``standard``, ``pro`` or ``max``) and ``poll_interval``.
+    Config keys (``base_config``):
+    - Page Extract 2 (default): ``model`` (default ``page-extract-2``),
+      ``cite_sources`` (default ``"box"``), ``confidence_scores`` (default ``True``).
+    - Page Extract 1: ``tier`` (``standard``, ``pro`` or ``max``),
+      ``cite_sources`` (default ``True``).
+    - Common: ``poll_interval``.
     """
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
@@ -119,9 +168,26 @@ class PageIndexExtractProvider(Provider):
         api_key = os.getenv(API_KEY_ENV)
         if not api_key:
             raise ProviderConfigError(f"{API_KEY_ENV} environment variable is required for the pageindex provider.")
-        self._tier = self.base_config.get("tier", "standard")
-        if self._tier not in TIERS:
-            raise ProviderConfigError(f"tier must be one of {TIERS}, got {self._tier!r}")
+        has_tier = "tier" in self.base_config
+        has_model = "model" in self.base_config
+        if has_tier and has_model:
+            raise ProviderConfigError("Cannot specify both 'tier' and 'model' for the pageindex provider.")
+        self._tier: str | None
+        self._model: str | None
+        if has_tier:
+            self._tier = self.base_config["tier"]
+            if self._tier not in TIERS:
+                raise ProviderConfigError(f"tier must be one of {TIERS}, got {self._tier!r}")
+            self._model = None
+            self._cite_sources: bool | str = self.base_config.get("cite_sources", True)
+            self._confidence_scores: bool = bool(self.base_config.get("confidence_scores", False))
+        else:
+            self._tier = None
+            self._model = self.base_config.get("model", DEFAULT_MODEL)
+            if not isinstance(self._model, str) or not self._model.strip():
+                raise ProviderConfigError(f"model must be a non-empty string, got {self._model!r}")
+            self._cite_sources = self.base_config.get("cite_sources", "box")
+            self._confidence_scores = bool(self.base_config.get("confidence_scores", True))
         self._session = requests.Session()
         self._session.headers.update({"Authorization": f"Bearer {api_key}"})
         self._started: dict[str, datetime] = {}  # example_id -> first attempt's start
@@ -144,7 +210,14 @@ class PageIndexExtractProvider(Provider):
         )
 
     def _start_job(self, file_path: Path, schema: dict[str, Any]) -> dict[str, Any]:
-        configuration = {"data_schema": schema, "tier": self._tier, "cite_sources": True}
+        configuration: dict[str, Any] = {"data_schema": schema}
+        if self._tier is not None:
+            configuration["tier"] = self._tier
+        else:
+            configuration["model"] = self._model
+        configuration["cite_sources"] = self._cite_sources
+        if self._confidence_scores:
+            configuration["confidence_scores"] = True
         try:
             return self._request(
                 "POST",
@@ -237,7 +310,7 @@ class PageIndexExtractProvider(Provider):
         record_response_cost(cost, job["usage"], component_id=f"pageindex/extract/{job['id']}")
         raw_output = {
             "job": job,
-            "tier": self._tier,
+            **({"tier": self._tier} if self._tier is not None else {"model": self._model}),
             "num_pages": pages,
             COST_USD: cost,
             RAW_COST_COMPLETE: True,
