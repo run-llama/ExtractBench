@@ -3,7 +3,7 @@
 import json
 import math
 import warnings
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -161,3 +161,30 @@ def build_operational_stats(inference_result: InferenceResult) -> list[RunStat]:
             stats.append(RunStat(name=key, value=float(value), unit=unit))
 
     return stats
+
+
+def build_failure_stats(
+    raw: Mapping[str, Any],
+    *,
+    stats: Sequence[RunStat] = (),
+) -> list[RunStat]:
+    """Use saved operational stats first, then append recorded failure timing.
+
+    Supplied billing takes precedence over the error snapshot independently of
+    supplied timing. Invalid recorded latency fails explicitly; absent legacy
+    timing stays missing.
+    """
+    result = list(stats)
+    if not any(stat.name in COST_STAT_NAMES for stat in result):
+        result.extend(build_cost_stats(raw))
+    latency_ms = raw.get("latency_ms")
+    if latency_ms is not None and all(stat.name != "latency_ms" for stat in result):
+        if (
+            isinstance(latency_ms, bool)
+            or not isinstance(latency_ms, (int, float))
+            or not math.isfinite(latency_ms)
+            or latency_ms < 0
+        ):
+            raise ValueError("latency_ms must be a finite nonnegative number")
+        result.append(RunStat(name="latency_ms", value=latency_ms, unit="ms"))
+    return result

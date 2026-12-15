@@ -6,6 +6,10 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ## [Unreleased](https://github.com/run-llama/ExtractBench/compare/v1.2.0...main)
 
+### Changed
+
+- Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
+
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 
 This release includes the scorer used for the ExtractBench v1.2 leaderboard. Auxiliary metrics are available with `--auxiliary-metrics`.

@@ -117,10 +117,8 @@ class ClaudeCodeExtractProvider(Provider):
             env=CLAUDE_UPDATE_ENV,
         )
         self._extra_flags: list[str] = list(self.base_config.get("extra_flags", []))
-        # --bare: minimal mode — skip hooks/plugins/auto-memory and CLAUDE.md
-        # auto-discovery for a clean, reproducible benchmark run (the faithful
-        # `no_skill` flag set). Auth becomes strictly ANTHROPIC_API_KEY/apiKeyHelper.
-        self._bare: bool = bool(self.base_config.get("bare", False))
+        # Keep local hooks, skills and CLAUDE.md out of benchmark runs.
+        self._bare: bool = bool(self.base_config.get("bare", True))
         # --effort: thinking/effort level (low|medium|high|xhigh|max). Sonnet runs
         # unbounded extended thinking at the CLI default and never converges on dense
         # docs within the wall-clock timeout; "low" makes it converge. None → omit

@@ -185,3 +185,26 @@ def test_datalab_total_failure_penalizes_only_eligible_documents(tmp_path: Path)
         assert metric.value == 0.0
         assert diagnostics[case.test_id]["datalab_field_matching_f1@3h"].value == 0.0
         assert "datalab_field_matching_accuracy" not in diagnostics[rules_only.test_id]
+
+
+@pytest.mark.parametrize("latency_ms", [None, 0, 2500])
+def test_failed_prediction_keeps_recorded_latency_without_fabricating_legacy_timing(
+    tmp_path: Path, latency_ms: int | None
+) -> None:
+    runner = EvaluationRunner(output_dir=tmp_path)
+    case = _extract_test_case("short/doc")
+    entry = {"example_id": case.test_id, "error": "failed after paid work", "cost_usd": 0.25}
+    if latency_ms is not None:
+        entry["latency_ms"] = latency_ms
+    rows = runner._synthesize_failure_results(
+        failure_entries=[entry],
+        evaluated_result_keys=set(),
+        test_cases_dict={case.test_id: case},
+        successful_results=[],
+        pipeline_name="pipeline",
+        product_type="extract",
+    )
+    stats = {stat.name: stat.value for stat in rows[0].stats}
+    assert stats.get("latency_ms") == latency_ms
+    assert stats["cost_usd"] == 0.25
+    assert rows[0].metrics[0].value == 0

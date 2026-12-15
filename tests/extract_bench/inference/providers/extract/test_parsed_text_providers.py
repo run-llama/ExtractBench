@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
@@ -30,6 +31,7 @@ def test_parsed_text_provider_sends_numbered_pages_and_preserves_both_stage_cost
     module: ModuleType,
     provider_class: type[deepseek_extract.DeepSeekExtractProvider | glm_extract.GLMExtractProvider],
     provider_name: str,
+    chat_stream: Any,
 ) -> None:
     source = tmp_path / "invoice.pdf"
     source.write_bytes(b"document fixture")
@@ -47,9 +49,11 @@ def test_parsed_text_provider_sends_numbered_pages_and_preserves_both_stage_cost
     )
     monkeypatch.setattr(llamaparse, "LlamaParseProvider", Mock(return_value=parse))
     complete = Mock(
-        return_value=SimpleNamespace(
-            choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"total":42}'))],
-            usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=200),
+        return_value=chat_stream(
+            SimpleNamespace(
+                choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"total":42}'))],
+                usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=200),
+            )
         )
     )
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))

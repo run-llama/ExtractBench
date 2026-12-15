@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import base64
 import copy
-import json
 import os
+import re
 from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
@@ -39,11 +39,13 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     page_count,
     pricing_for_model,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_size_error, is_transient
 from extract_bench.inference.providers.extract.parsed_text_source import (
     ParsedDocumentText,
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -155,7 +157,9 @@ class AnthropicDirectExtractProvider(Provider):
         self._all_properties_required: bool = bool(self.base_config.get("all_properties_required", True))
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
-        self._max_tokens: int = int(self.base_config.get("max_tokens", 8192))
+        # The Messages API requires max_tokens. Haiku 4.5 supports 64,000 output tokens.
+        default_output = 64_000 if self._model == self.DEFAULT_MODEL else 8192
+        self._max_tokens: int = int(self.base_config.get("max_tokens", default_output))
         self._thinking = self.base_config.get("thinking")
         self._effort = self.base_config.get("effort")
 
@@ -305,20 +309,35 @@ class AnthropicDirectExtractProvider(Provider):
             content, use_pdf_beta = self._message_content(source_path)
         else:
             raise ProviderPermanentError("_call_api requires source_path or document_text")
-        remaining = execution_budget().remaining()
-        kwargs = {
+        budget = execution_budget()
+        kwargs: dict[str, Any] = {
             "model": self._model,
             "max_tokens": self._max_tokens,
             "system": self._system_prompt,
-            "timeout": httpx.Timeout(remaining, connect=min(5.0, remaining)),
             "messages": [{"role": "user", "content": content}],
             "output_config": self._output_config(schema),
             **self._extra_kwargs(),
         }
+        messages = self._client.beta.messages if use_pdf_beta else self._client.messages
         if use_pdf_beta:
-            response = self._client.beta.messages.create(betas=["pdfs-2024-09-25"], **kwargs)
-        else:
-            response = self._client.messages.create(**kwargs)
+            kwargs["betas"] = ["pdfs-2024-09-25"]
+
+        def send() -> Any:
+            remaining = budget.remaining()
+            return messages.create(timeout=httpx.Timeout(remaining, connect=min(5.0, remaining)), **kwargs)
+
+        try:
+            response = send()
+        except Exception as exc:
+            # A combined input + output rejection can leave room for a shorter answer.
+            counts = re.search(r"(\d+) \+ (\d+) > (\d+)", str(exc))
+            if not is_size_error(exc) or counts is None or int(counts[2]) != self._max_tokens:
+                raise
+            available = int(counts[3]) - int(counts[1])
+            if not 0 < available < self._max_tokens:
+                raise
+            kwargs["max_tokens"] = available
+            response = send()
 
         usage = self._usage_from_response(response)
         cost_usd = self._estimate_extract_cost_usd(usage)
@@ -331,24 +350,18 @@ class AnthropicDirectExtractProvider(Provider):
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             stop_reason = getattr(response, "stop_reason", None)
-            if stop_reason in {"refusal", "max_tokens"}:
+            if stop_reason == "refusal":
                 raise ProviderPermanentError(f"Anthropic extraction stopped before schema output: {stop_reason}")
 
             parsed_output = getattr(response, "parsed_output", None)
             if parsed_output is not None:
-                data = parsed_output
+                parsed = {"data": parsed_output, "finish_reason": stop_reason}
             else:
                 raw_text = self._text_from_response(response)
-                try:
-                    data = json.loads(raw_text)
-                except json.JSONDecodeError as e:
-                    raise ProviderPermanentError(
-                        f"Model returned non-JSON output despite structured-output request: {e}"
-                    ) from e
-
+                parsed = parse_model_json(raw_text, stop_reason, usage=usage)
             return {
                 **accounting,
-                "data": data,
+                **parsed,
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -356,7 +369,7 @@ class AnthropicDirectExtractProvider(Provider):
                     "all_properties_required": self._all_properties_required,
                     "strict": self._strict,
                     "schema_name": self._schema_name,
-                    "max_tokens": self._max_tokens,
+                    "max_tokens": kwargs["max_tokens"],
                     "thinking": self._thinking,
                     "effort": self._effort,
                     "input_price_per_1m": self._input_price_per_1m,
@@ -386,9 +399,17 @@ class AnthropicDirectExtractProvider(Provider):
         try:
             if self._parse_text_source is not None:
                 parsed_doc = self._parse_text_source.parse(request)
-                raw_output = self._call_api(schema, document_text=parsed_doc.text)
+                raw_output = fit_input(
+                    schema,
+                    parsed_doc.text,
+                    lambda fields, text, _: self._call_api(fields, document_text=text),
+                )
             else:
-                raw_output = self._call_api(schema, source_path=file_path)
+                raw_output = fit_input(
+                    schema,
+                    file_path,
+                    lambda fields, path, _: self._call_api(fields, source_path=path),
+                )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:
                 parsed_doc.add_error_cost(error)
@@ -406,19 +427,7 @@ class AnthropicDirectExtractProvider(Provider):
                     "This schema is too large for Haiku direct extract; consider migrating to "
                     f"tool-use input schemas. Original error: {e}"
                 ) from e
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "529",
-                "429",
-                "rate limit",
-                "rate_limit",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during Anthropic extraction: {e}") from e
             raise ProviderPermanentError(f"Error during Anthropic extraction: {e}") from e
 

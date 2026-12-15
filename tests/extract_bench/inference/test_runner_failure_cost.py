@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from extract_bench.evaluation.runner import EvaluationRunner
-from extract_bench.evaluation.stats import build_cost_stats, build_operational_stats
+from extract_bench.evaluation.stats import build_cost_stats, build_failure_stats, build_operational_stats
 from extract_bench.inference import runner as runner_module
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
@@ -40,6 +40,7 @@ from extract_bench.inference.cost_contract import (
 from extract_bench.inference.events import emit_provider_event
 from extract_bench.inference.providers.base import Provider, ProviderPermanentError, ProviderTransientError
 from extract_bench.inference.runner import InferenceRunner, RunSummary
+from extract_bench.schemas.evaluation import RunStat
 from extract_bench.schemas.extract_output import ExtractOutput
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import EXECUTION_TIMEOUT_S, InferenceRequest, InferenceResult, RawInferenceResult
@@ -586,3 +587,15 @@ def test_partial_component_coverage_survives_usage_order_and_terminal_failure(
         assert accounting[ATTEMPTS][0][COMPONENTS]["codegen"][USAGE][UNREPORTED_CALLS] == 1
     finally:
         runner.shutdown()
+
+
+def test_saved_latency_without_a_bill_marks_failure_cost_incomplete() -> None:
+    timing = RunStat(name="latency_ms", value=2500, unit="ms")
+    stats = build_failure_stats({}, stats=[timing])
+    assert {stat.name: stat.value for stat in stats} == {"latency_ms": 2500, COST_COMPLETE: 0}
+
+
+@pytest.mark.parametrize("latency", [True, -1, float("nan")])
+def test_failure_stats_reject_invalid_measured_latency(latency: object) -> None:
+    with pytest.raises(ValueError, match="latency_ms"):
+        build_failure_stats({"latency_ms": latency})

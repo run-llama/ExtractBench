@@ -229,12 +229,14 @@ class PiExtractProvider(Provider):
     DEFAULT_WIRE_API = "openai-completions"
     DEFAULT_PROVIDER_LABEL = "openai-compatible"
     DEFAULT_MAX_COST_USD = 5.00
-    DEFAULT_MAX_TOKENS = 32_000
-    DEFAULT_CONTEXT_WINDOW = 1_000_000
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
-        missing = [key for key in ("model", "base_url", *_PRICE_KEYS) if key not in self.base_config]
+        missing = [
+            key
+            for key in ("model", "base_url", "max_tokens", "context_window", *_PRICE_KEYS)
+            if key not in self.base_config
+        ]
         if missing:
             raise ProviderConfigError(f"pi_extract requires pipeline config keys: {', '.join(missing)}")
         self._model: str = self.base_config["model"]
@@ -246,8 +248,8 @@ class PiExtractProvider(Provider):
         self._api_key_env: str = str(self.base_config.get("api_key_env") or "PI_EXTRACT_API_KEY")
         self._api_key: str = self.base_config.get("api_key") or os.getenv(self._api_key_env) or _API_KEY_PLACEHOLDER
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd", self.DEFAULT_MAX_COST_USD)
-        self._max_tokens: int = int(self.base_config.get("max_tokens", self.DEFAULT_MAX_TOKENS))
-        self._context_window: int = int(self.base_config.get("context_window", self.DEFAULT_CONTEXT_WINDOW))
+        self._max_tokens: int = int(self.base_config["max_tokens"])
+        self._context_window: int = int(self.base_config["context_window"])
         self._pi_bin: str = self.base_config.get("pi_bin", "pi")
         self._harness = CliHarness("pi_extract", self._pi_bin, self.base_config.get(HARNESS_VERSION))
 

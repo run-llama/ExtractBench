@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 from collections.abc import Mapping
 from datetime import datetime
@@ -34,11 +33,13 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     page_count,
     pricing_for_model,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
 from extract_bench.inference.providers.extract.parsed_text_source import (
     ParsedDocumentText,
     ParseTextSource,
     create_parse_text_source,
 )
+from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -84,7 +85,7 @@ class GeminiDirectExtractProvider(Provider):
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
-        max_tokens_cfg = self.base_config.get("max_tokens", 65536)
+        max_tokens_cfg = self.base_config.get("max_tokens")
         self._max_tokens: int | None = int(max_tokens_cfg) if max_tokens_cfg is not None else None
         self._thinking_level: str | None = self.base_config.get("thinking_level")
 
@@ -148,10 +149,13 @@ class GeminiDirectExtractProvider(Provider):
 
         for candidate in getattr(response, "candidates", None) or []:
             content = getattr(candidate, "content", None)
-            for part in getattr(content, "parts", None) or []:
-                part_text = getattr(part, "text", None)
-                if isinstance(part_text, str) and part_text:
-                    return part_text
+            parts = [
+                part.text
+                for part in getattr(content, "parts", None) or []
+                if isinstance(getattr(part, "text", None), str) and not getattr(part, "thought", False)
+            ]
+            if len(parts) > 0:
+                return "".join(parts)
         return ""
 
     @staticmethod
@@ -232,23 +236,10 @@ class GeminiDirectExtractProvider(Provider):
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             finish_reason = self._finish_reason(response)
-            if finish_reason == "MAX_TOKENS":
-                raise ProviderPermanentError(
-                    "Gemini hit the provider/model output-token ceiling before completing the JSON response."
-                )
-
-            raw_text = self._extract_text(response)
-            try:
-                data = json.loads(raw_text)
-            except json.JSONDecodeError as e:
-                raise ProviderPermanentError(
-                    "Model returned non-JSON output despite structured-output request "
-                    f"(finish_reason={finish_reason}): {e}"
-                ) from e
-
+            content = self._extract_text(response)
             return {
                 **accounting,
-                "data": data,
+                **parse_model_json(content, finish_reason, usage=usage),
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -285,28 +276,23 @@ class GeminiDirectExtractProvider(Provider):
         try:
             if self._parse_text_source is not None:
                 parsed_doc = self._parse_text_source.parse(request)
-                raw_output = self._call_api(schema, document_text=parsed_doc.text)
+                raw_output = fit_input(
+                    schema,
+                    parsed_doc.text,
+                    lambda fields, text, _: self._call_api(fields, document_text=text),
+                )
             else:
-                raw_output = self._call_api(schema, source_path=file_path)
+                raw_output = fit_input(
+                    schema,
+                    file_path,
+                    lambda fields, path, _: self._call_api(fields, source_path=path),
+                )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:
                 parsed_doc.add_error_cost(error)
             raise
         except Exception as e:
-            error_str = str(e).lower()
-            transient_keywords = (
-                "timeout",
-                "network",
-                "connection",
-                "503",
-                "502",
-                "504",
-                "429",
-                "rate limit",
-                "rate_limit",
-                "resource_exhausted",
-            )
-            if any(keyword in error_str for keyword in transient_keywords):
+            if is_transient(e):
                 raise ProviderTransientError(f"Transient error during Gemini extraction: {e}") from e
             raise ProviderPermanentError(f"Error during Gemini extraction: {e}") from e
 
