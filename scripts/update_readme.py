@@ -165,13 +165,13 @@ def pro_table(rows: list[dict[str, str]]) -> str:
     ranked = sorted(
         overall,
         key=lambda row: (
-            -float(row["Perfect_Documents"]),
-            -float(row["Value_F1"]),
+            -float(row["Perfect_Documents@30m"]),
+            -float(row["Value_F1@30m"]),
             float(row["Cost_Per_Page"]) if row["Cost_Per_Page"] != "" else float("inf"),
             row["Provider"],
         ),
     )[:TOP_N]
-    columns = ("Perfect_Documents", "Value_F1", "Word_Grounding")
+    columns = ("Perfect_Documents@30m", "Value_F1@30m", "Word_Grounding@30m")
     ranks = column_ranks(overall, columns)
     body = table(
         "| Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |",
@@ -183,14 +183,14 @@ def pro_table(rows: list[dict[str, str]]) -> str:
                 row["Category"],
                 *(
                     fmt_ranked(
-                        f"{float(row[column]):.0f}" if column == "Perfect_Documents" else row[column],
+                        f"{float(row[column]):.0f}" if column == "Perfect_Documents@30m" else row[column],
                         ranks[column].get(float(row[column])),
                     )
                     if row[column] != ""
                     else "—"
                     for column in columns
                 ),
-                fmt_augrc(row["Confidence_AUGRC"]),
+                fmt_augrc(row["Confidence_AUGRC@30m"]),
                 fmt_cost(row["Cost_Per_Page"]),
             ]
             for index, row in enumerate(ranked, 1)
@@ -198,7 +198,7 @@ def pro_table(rows: list[dict[str, str]]) -> str:
     )
     return (
         f"{body}\n\nTop {len(ranked)} of {len(overall)} ranked systems — "
-        "all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there."
+        "all results in [leaderboard-pro.csv](leaderboard-pro.csv). The CSV includes both `@30m` and `@3h` scores."
     )
 
 
@@ -233,7 +233,7 @@ def main() -> None:
     readme = replace_block(
         readme,
         "PRO_LEADERBOARD",
-        "Rows are ordered by % Perfect, then Value F1, then lower cost.\n\n" + pro_table(pro_rows),
+        "The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cost.\n\n" + pro_table(pro_rows),
     )
     if args.check:
         if readme != original:

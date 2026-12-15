@@ -52,9 +52,9 @@ Every document is synthetic: its values are fictional and fixed before the page 
 
 Grounding F1 (box level) and page-level grounding F1 are computed on the 81 documents with verified ground-truth evidence. Value F1 and % Perfect use all 100 documents.
 
-Evaluation reports emit `@30m` and `@3h` metric families, with unsuffixed official metrics aliasing `@30m`. The published leaderboard’s historical **no time limit** columns are uncapped and differ from the explicit `@3h` window.
+The Pro CSV and evaluation reports use two scoring windows. The website calls `@30m` **30-minute limit** and `@3h` **No time limit**. The three-hour window matches the execution deadline. In evaluation reports, unsuffixed metrics alias `@30m`.
 
-Both leaderboard views use the same runs and document denominators. The **30-minute limit** view gives zero to documents taking longer than 1,800 seconds. The **no time limit** view scores all completed outputs regardless of elapsed time. Failed extractions, including attempts that timed out without a usable output, score zero in both views. Removing the scoring cutoff does not recover an output from a terminated attempt. Costs are shared between the two views.
+Both windows use the same runs and document denominators. Outputs completed exactly at the cutoff count. Failed extractions and outputs that arrive after the cutoff score zero for extraction and grounding. Costs and measured latency are shared across windows.
 
 ## Local layout
 
@@ -108,18 +108,18 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 
 | Metric | 30-minute limit | No time limit |
 |---|---|---|
-| % Perfect | `Perfect_Documents` | `Perfect_Documents_No_Time_Limit` |
-| Value F1 | `Value_F1` | `Value_F1_No_Time_Limit` |
-| Value precision | `Value_Precision` | `Value_Precision_No_Time_Limit` |
-| Value recall | `Value_Recall` | `Value_Recall_No_Time_Limit` |
-| Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
-| Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
-| Confidence coverage | `Confidence_Coverage` | `Confidence_Coverage_No_Time_Limit` |
-| Confidence AUGRC | `Confidence_AUGRC` | `Confidence_AUGRC_No_Time_Limit` |
+| % Perfect | `Perfect_Documents@30m` | `Perfect_Documents@3h` |
+| Value F1 | `Value_F1@30m` | `Value_F1@3h` |
+| Value precision | `Value_Precision@30m` | `Value_Precision@3h` |
+| Value recall | `Value_Recall@30m` | `Value_Recall@3h` |
+| Grounding F1 | `Word_Grounding@30m` | `Word_Grounding@3h` |
+| Page-level grounding F1 | `Page_Grounding@30m` | `Page_Grounding@3h` |
+| Confidence coverage | `Confidence_Coverage@30m` | `Confidence_Coverage@3h` |
+| Confidence AUGRC | `Confidence_AUGRC@30m` | `Confidence_AUGRC@3h` |
 
 Report mean wall-clock seconds per document in `Latency_S_Per_Doc` for each challenge and `all`. Use the [shared ExtractBench latency convention](../README.md#leaderboards).
 
-All scores in the table are percentages except AUGRC, which is a raw fraction. Compute [confidence metrics](extractbench.md#confidence-metrics) separately for each row and time limit. Pool cells from outputs completed within 30 minutes for the limited view and from all completed outputs for the unlimited view. Leave unreported or undefined metrics blank.
+All scores in the table are percentages except AUGRC, which is a raw fraction. Compute [confidence metrics](extractbench.md#confidence-metrics) separately for each row and time limit. Pool cells only from outputs completed within the corresponding window. Leave unreported or undefined metrics blank.
 
 Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
