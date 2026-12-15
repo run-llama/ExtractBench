@@ -33,6 +33,10 @@ from extract_bench.inference.providers.extract import datalab
     [
         "scores",
         "ready",
+        "inline",
+        "partial_then_inline",
+        "complete_without_average",
+        "unscored",
         "turbo",
         "balanced",
         "accurate",
@@ -107,6 +111,17 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
         async def poll(request: web.Request) -> web.Response:
             calls["poll"] += 1
             clock["now"] += 2.0 if calls["poll"] == 1 else 5.0
+            if outcome in ("inline", "complete_without_average", "unscored") or (
+                outcome == "partial_then_inline" and calls["poll"] > 1
+            ):
+                if calls["poll"] > (2 if outcome == "partial_then_inline" else 1):
+                    return web.json_response({}, status=503)
+                response = {**initial, "extraction_scoring_status": None}
+                if outcome == "complete_without_average":
+                    response["extraction_scoring_status"] = "complete"
+                elif outcome != "unscored":
+                    response["extraction_schema_json"] = '{"total":10,"total_meta":{"confidence":0.8123}}'
+                return web.json_response(response)
             if outcome == "ready":
                 return web.json_response(scored)
             if calls["poll"] == 1 or (outcome == "delayed" and calls["poll"] < 66):
@@ -185,9 +200,10 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
             assert result["_config"]["citation_granularity"] == "phrase"
             assert calls["submit"] == 1
             assert result["extraction_latency_ms"] == 2000
-            expected_polls = (
-                1 if extraction_mode != "fast" else {"ready": 1, "delayed": 66, "pending_deadline": 4}.get(outcome, 2)
-            )
+            if extraction_mode != "fast" or outcome in ("ready", "inline", "complete_without_average", "unscored"):
+                expected_polls = 1
+            else:
+                expected_polls = {"delayed": 66, "pending_deadline": 4}.get(outcome, 2)
             assert calls["poll"] == expected_polls
             if outcome == "no_cost":
                 assert COST_USD not in result
@@ -210,6 +226,13 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
                 assert [(citation.field_path, citation.confidence, citation.bbox) for citation in citations] == [
                     ("total", 0.5, None)
                 ]
+            elif outcome in ("inline", "partial_then_inline", "unscored", "complete_without_average"):
+                citations = datalab._build_field_citations(json.loads(result["extraction_schema_json"]), {})
+                if outcome in ("inline", "partial_then_inline"):
+                    assert [(c.field_path, c.confidence) for c in citations] == [("total", 0.8123)]
+                    assert result.get("extraction_scoring_status") is None
+                else:
+                    assert citations == []
             elif outcome == "failed":
                 assert result["_confidence_polling"]["status"] == "scoring_failed"
                 assert result["extraction_scoring_status"] == "failed"
@@ -283,6 +306,38 @@ def _meta_sidecar() -> dict:
         "citations": ["/page/0/Table/7"],
         "verification": {"status": "PASS", "feedback": "ok"},
     }
+
+
+def test_inline_confidence_preserves_probabilities_on_nested_and_scalar_array_paths() -> None:
+    payload = {
+        "rows": [
+            {
+                "total": 10,
+                "total_meta": {"confidence": 0.8123},
+                "total_citations": [{"block": "b", "score": 1.0}],
+                "tags": ["A", "B"],
+                "tags_meta": {"items": [{"confidence": 0}, {"confidence": 1}]},
+            },
+        ],
+    }
+
+    citations = datalab._build_field_citations(payload, {})
+
+    assert [(c.field_path, c.confidence) for c in citations] == [
+        ("rows[0].total", 0.8123),
+        ("rows[0].tags[0]", 0.0),
+        ("rows[0].tags[1]", 1.0),
+    ]
+    assert all(c.metadata["confidence_semantics"] == "continuous_0_1" for c in citations)
+
+
+@pytest.mark.parametrize("invalid", [None, True, "0.5", -0.1, 1.1, float("nan"), float("inf")])
+def test_invalid_inline_confidence_leaves_the_field_unscored(invalid: object) -> None:
+    payload = {"total": 10, "total_meta": {"confidence": invalid}, "total_citations": ["b"]}
+
+    (citation,) = datalab._build_field_citations(payload, {})
+
+    assert citation.confidence is None
 
 
 def test_fast_scores_are_normalized_on_bracket_array_paths_without_citations() -> None:

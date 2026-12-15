@@ -58,9 +58,9 @@ uv run extract-bench run <pipeline_name>
 | `parseur_extract_v3_vision` | Parseur | AI Vision engine v3; no citations (`PARSEUR_API_KEY`) |
 | `parseur_extract_v4` | Parseur | AI engine v4, with citations enabled (FieldLocations) (`PARSEUR_API_KEY`) |
 | `datalab_extract_turbo` | Datalab Turbo | Image-only extraction; no parsing, citations, or confidence scores |
-| `datalab_extract_fast` | Datalab Fast | Fast extraction with source citations; a separate, free confidence step runs afterward |
-| `datalab_extract_balanced` | Datalab Balanced | Balanced extraction with source citations and inline field verification |
-| `datalab_extract_accurate` | Datalab Accurate | Accurate extraction with source citations and inline field verification |
+| `datalab_extract_fast` | Datalab Lumen Extract Flash | Fast mode with source citations and inline per-field confidence from 0 to 1 |
+| `datalab_extract_balanced` | Datalab Lumen Extract | Balanced mode with source citations and inline field verification |
+| `datalab_extract_accurate` | Datalab Lumen Extract | Accurate mode with source citations and inline field verification |
 | `pulse_schema_non_effort` / `pulse_schema_effort` | Pulse | Pulse API v2: `/parse` with Ultra 2 and word boxes, then `/extract` with effort low/high (`PULSE_API_KEY`) |
 | `lift_extract` | Self-hosted lift SDK | requires `LIFT_ENDPOINT_URL` |
 | `qwen3_6_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.6-35B-A3B-FP8, json_object mode; requires `QWEN35_SERVER_URL` |
@@ -82,6 +82,11 @@ uv run extract-bench run <pipeline_name>
 | `gemma4_12b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-12B, json_object mode; requires `GEMMA4_12B_SERVER_URL` |
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
+
+Datalab pipelines use `DATALAB_API_KEY` and select an `extraction_mode` on `/api/v1/extract`.
+Datalab currently routes [balanced and accurate](https://www.datalab.to/blog/introducing-lumen-extract)
+to Lumen Extract and [fast](https://www.datalab.to/blog/introducing-lumen-extract-flash) to Lumen Extract Flash.
+These modes do not pin a model revision. For example, run `uv run extract-bench run datalab_extract_balanced`.
 
 Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
 

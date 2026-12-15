@@ -68,14 +68,27 @@ DATALAB_EXTRACT_COST_PER_PAGE_USD = {
 }
 
 
-ConfidencePollingStatus = Literal["scores_ready", "scoring_failed", "deadline_exceeded", "poll_error"]
+ConfidencePollingStatus = Literal["not_required", "scores_ready", "scoring_failed", "deadline_exceeded", "poll_error"]
 
 
 class ConfidencePollingStatusValues:
+    NOT_REQUIRED: ConfidencePollingStatus = "not_required"
     SCORES_READY: ConfidencePollingStatus = "scores_ready"
     SCORING_FAILED: ConfidencePollingStatus = "scoring_failed"
     DEADLINE_EXCEEDED: ConfidencePollingStatus = "deadline_exceeded"
     POLL_ERROR: ConfidencePollingStatus = "poll_error"
+
+
+def _confidence_polling_status(response: Mapping[str, Any]) -> ConfidencePollingStatus | None:
+    """Only a partial legacy scoring job needs another poll. Flash returns confidence inline."""
+    scoring = response.get("extraction_scoring_status")
+    if scoring == "failed":
+        return ConfidencePollingStatusValues.SCORING_FAILED
+    if scoring == "complete" or response.get("extraction_score_average") is not None:
+        return ConfidencePollingStatusValues.SCORES_READY
+    if scoring == "partial":
+        return None
+    return ConfidencePollingStatusValues.NOT_REQUIRED
 
 
 def _fast_request_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -125,7 +138,7 @@ class DatalabExtractProvider(Provider):
     Submits a document plus JSON schema to ``POST /api/v1/extract`` and polls
     until completion. The completed response contains ``extraction_schema_json``
     (a JSON string of the filled schema, augmented with ``{field}_citations``
-    phrase references and optional ``{field}_score`` confidence objects) and
+    phrase references and ``{field}_meta`` or legacy ``{field}_score`` signals) and
     a ``json`` document tree whose blocks carry pixel ``bbox`` coordinates.
     See https://documentation.datalab.to/docs/recipes/structured-extraction/api-overview .
     """
@@ -141,7 +154,7 @@ class DatalabExtractProvider(Provider):
               ``accurate``. Omit to use Datalab’s default; ``mode`` is a legacy alias.
             - ``extraction_mode``: Extraction mode — ``turbo`` / ``fast`` / ``balanced`` /
               ``accurate``. Turbo skips parsing and returns no citations or scores.
-              Fast mode also waits for optional confidence scores.
+              Fast mode reads inline confidence or waits for partial legacy scores.
             - ``max_pages``: Maximum number of pages to process (optional).
             - ``page_range``: Comma-separated page ranges (e.g. ``"0-2,4"``).
             - ``output_format``: Conversion output format the extract endpoint
@@ -307,23 +320,15 @@ class DatalabExtractProvider(Provider):
         base_url: str,
         component_id: str,
     ) -> dict[str, Any]:
-        """Refresh the completed job through the documented REST result endpoint.
-
-        Fast scores arrive after extraction. A failed or interrupted score wait
-        leaves the completed extraction usable; it never submits another job.
-        """
+        """Keep the completed extraction if optional legacy scoring fails or times out."""
         confidence_started = time.perf_counter()
-        budget = execution_budget()
-        status: ConfidencePollingStatus
         polls = 0
-        request_id = completed.get("request_id")
-        if completed.get("extraction_score_average") is not None:
-            status = ConfidencePollingStatusValues.SCORES_READY
-        elif completed.get("extraction_scoring_status") == "failed":
-            status = ConfidencePollingStatusValues.SCORING_FAILED
-        elif not isinstance(request_id, str) or request_id == "":
-            raise ValueError("Completed Fast extraction is missing its request_id")
-        else:
+        status = _confidence_polling_status(completed)
+        if status is None:
+            budget = execution_budget()
+            request_id = completed.get("request_id")
+            if not isinstance(request_id, str) or request_id == "":
+                raise ValueError("Completed Fast extraction is missing its request_id")
             url = f"{base_url.rstrip('/')}/api/v1/extract/{quote(request_id, safe='')}"
             async with aiohttp.ClientSession() as session:
                 while True:
@@ -364,17 +369,18 @@ class DatalabExtractProvider(Provider):
                             }
                         if refreshed.get("success") is False:
                             raise ValueError("Completed extraction result reports success=false")
-                        if refreshed.get("extraction_scoring_status") == "failed":
-                            completed["extraction_scoring_status"] = refreshed["extraction_scoring_status"]
-                            status = ConfidencePollingStatusValues.SCORING_FAILED
+                        # A refresh can switch to inline scores. Clear the old partial
+                        # marker even when the new result omits the scoring status.
+                        status = _confidence_polling_status(refreshed)
+                        completed["extraction_scoring_status"] = refreshed.get("extraction_scoring_status")
+                        if status == ConfidencePollingStatusValues.SCORING_FAILED:
                             break
                         completed = {
                             **completed,
                             **{key: value for key, value in refreshed.items() if value is not None},
                         }
                         self._record_cost(completed, component_id)
-                        if completed.get("extraction_score_average") is not None:
-                            status = ConfidencePollingStatusValues.SCORES_READY
+                        if status is not None:
                             break
                     except (TimeoutError, asyncio.CancelledError):
                         status = ConfidencePollingStatusValues.DEADLINE_EXCEEDED
@@ -688,7 +694,8 @@ def _build_field_citations(
 ) -> list[FieldCitation]:
     """Read vendor signals from the response, including historical snapshots.
 
-    PASS and FAIL_CITATIONS confirm the value. Value failures score 0.
+    Flash reports continuous confidence on fields and scalar array items.
+    For verification, PASS and FAIL_CITATIONS confirm the value. Value failures score 0.
     Missing or pending verification is unscored. Container signals stay on
     their own paths without propagating to children. Array paths use brackets
     so the evaluator joins citations and confidence to the same value cells.
@@ -887,6 +894,12 @@ def _datalab_field_signal(
     meta_obj: Any,
 ) -> tuple[float | None, dict[str, Any]]:
     if isinstance(meta_obj, Mapping):
+        confidence = meta_obj.get("confidence")
+        if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) and 0 <= confidence <= 1:
+            return float(confidence), {
+                "confidence_semantics": "continuous_0_1",
+                "datalab_meta": dict(meta_obj),
+            }
         verification = meta_obj.get("verification")
         status = verification.get("status") if isinstance(verification, Mapping) else None
         metadata: dict[str, Any] = {
