@@ -101,7 +101,7 @@ Rows are ordered by % Perfect, then Value F1, then lower cost.
 
 | Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|
-| 1 | Extend Operator | Specialized APIs | **65** | 89.65 | 57.41 | — | 25.38¢ |
+| 1 | Extend Operator | Specialized APIs | **65** | 89.02 | 56.24 | — | 25.38¢ |
 | 2 | Codex GPT-6 Astra | Coding Agents | <u>58</u> | **94.53** | **70.97** | — | 95.20¢ |
 | 3 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 56 | <u>92.71</u> | <u>66.20</u> | — | 36.60¢ |
 | 4 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
