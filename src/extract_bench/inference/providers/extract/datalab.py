@@ -17,11 +17,9 @@ from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
-from urllib.parse import quote
+from typing import Any
 from uuid import uuid4
 
-import aiohttp
 from datalab_sdk import AsyncDatalabClient
 from datalab_sdk.models import ExtractOptions
 from pypdf import PdfReader
@@ -66,29 +64,6 @@ DATALAB_EXTRACT_COST_PER_PAGE_USD = {
     "balanced": 0.015,
     "accurate": 0.02,
 }
-
-
-ConfidencePollingStatus = Literal["not_required", "scores_ready", "scoring_failed", "deadline_exceeded", "poll_error"]
-
-
-class ConfidencePollingStatusValues:
-    NOT_REQUIRED: ConfidencePollingStatus = "not_required"
-    SCORES_READY: ConfidencePollingStatus = "scores_ready"
-    SCORING_FAILED: ConfidencePollingStatus = "scoring_failed"
-    DEADLINE_EXCEEDED: ConfidencePollingStatus = "deadline_exceeded"
-    POLL_ERROR: ConfidencePollingStatus = "poll_error"
-
-
-def _confidence_polling_status(response: Mapping[str, Any]) -> ConfidencePollingStatus | None:
-    """Only a partial legacy scoring job needs another poll. Lumen returns confidence inline."""
-    scoring = response.get("extraction_scoring_status")
-    if scoring == "failed":
-        return ConfidencePollingStatusValues.SCORING_FAILED
-    if scoring == "complete" or response.get("extraction_score_average") is not None:
-        return ConfidencePollingStatusValues.SCORES_READY
-    if scoring == "partial":
-        return None
-    return ConfidencePollingStatusValues.NOT_REQUIRED
 
 
 def _fast_request_schema(schema: dict[str, Any]) -> dict[str, Any]:
@@ -233,11 +208,6 @@ class DatalabExtractProvider(Provider):
 
             extraction_latency_ms = (time.perf_counter() - extraction_started) * 1000
             raw_response = dataclasses.asdict(result)
-            # Repeated component IDs replace cumulative charges within an attempt.
-            # The SDK's request_id is optional; a local ID keeps separate calls
-            # distinct when absent. Choose once and reuse through confidence polls.
-            request_id = raw_response.get("request_id")
-            component_id = f"datalab/{request_id if request_id is not None else uuid4().hex}"
             page_count = _coerce_positive_page_count(raw_response.get("page_count")) or pdf_page_count
             if page_count is not None:
                 raw_response["page_count"] = page_count
@@ -248,25 +218,13 @@ class DatalabExtractProvider(Provider):
                     parse_mode=self._parse_mode,
                     extraction_mode=self._extraction_mode,
                 )
-            self._record_cost(raw_response, component_id)
+            self._record_cost(raw_response)
             emit_provider_event(
                 "stage.completed",
                 provider="datalab",
                 stage="extract",
                 raw_output=raw_response,
             )
-            if (
-                raw_response.get("extraction_scoring_status") is not None
-                or raw_response.get("extraction_score_average") is not None
-            ):
-                raw_response = await self._wait_for_confidence(
-                    raw_response,
-                    base_url=client.base_url,
-                    component_id=component_id,
-                )
-
-            # Client-observed time includes upload, parsing, and extraction.
-            # Confidence waiting is measured separately; neither is server compute time.
             raw_response["extraction_latency_ms"] = extraction_latency_ms
             raw_response["_config"] = {
                 "mode": self._parse_mode,
@@ -304,97 +262,20 @@ class DatalabExtractProvider(Provider):
                 debug_payload=debug_payload,
             ) from e
 
-    def _record_cost(self, raw_response: dict[str, Any], component_id: str) -> None:
+    @staticmethod
+    def _record_cost(raw_response: dict[str, Any]) -> None:
         _promote_api_cost_breakdown(raw_response)
         cost = raw_response.get(COST_USD)
         raw_response[RAW_COST_COMPLETE] = cost is not None
         if cost is not None:
+            # Keep separate charges distinct when the SDK omits the request ID.
+            request_id = raw_response.get("request_id")
             usage = raw_response.get("cost_breakdown")
             record_response_cost(
                 cost,
                 usage if usage is not None else {},
-                component_id=component_id,
+                component_id=f"datalab/{request_id if request_id is not None else uuid4().hex}",
             )
-
-    async def _wait_for_confidence(
-        self,
-        completed: dict[str, Any],
-        *,
-        base_url: str,
-        component_id: str,
-    ) -> dict[str, Any]:
-        """Keep the completed extraction if optional legacy scoring fails or times out."""
-        confidence_started = time.perf_counter()
-        polls = 0
-        status = _confidence_polling_status(completed)
-        if status is None:
-            budget = execution_budget()
-            request_id = completed.get("request_id")
-            if not isinstance(request_id, str) or request_id == "":
-                raise ValueError("Completed extraction with partial scoring is missing its request_id")
-            url = f"{base_url.rstrip('/')}/api/v1/extract/{quote(request_id, safe='')}"
-            async with aiohttp.ClientSession() as session:
-                while True:
-                    try:
-                        await budget.run_async(asyncio.sleep(self._poll_interval))
-                        async with session.get(
-                            url,
-                            headers={"X-API-Key": self._api_key},
-                            timeout=aiohttp.ClientTimeout(total=budget.remaining()),
-                            allow_redirects=False,
-                        ) as response:
-                            response.raise_for_status()
-                            refreshed = await response.json()
-                        budget.remaining()
-                        if not isinstance(refreshed, dict):
-                            raise ValueError("Confidence response must be an object")
-                        polls += 1
-                        if refreshed.get("status") != "complete" or refreshed.get("success") is False:
-                            raise ValueError(f"Expected completed extraction, got {refreshed.get('status')!r}")
-                        # Regional results can be signed downloads. Credentials
-                        # belong only on the API request, not on the storage URL.
-                        result_url = refreshed.get("result_url")
-                        if result_url is not None:
-                            if not isinstance(result_url, str) or result_url == "":
-                                raise ValueError("Result URL must be a nonempty string")
-                            async with session.get(
-                                result_url,
-                                timeout=aiohttp.ClientTimeout(total=budget.remaining()),
-                            ) as response:
-                                response.raise_for_status()
-                                downloaded = await response.json()
-                            budget.remaining()
-                            if not isinstance(downloaded, dict):
-                                raise ValueError("Downloaded result must be an object")
-                            refreshed = {
-                                **downloaded,
-                                **{key: value for key, value in refreshed.items() if value is not None},
-                            }
-                        if refreshed.get("success") is False:
-                            raise ValueError("Completed extraction result reports success=false")
-                        # A refresh can switch to inline scores. Clear the old partial
-                        # marker even when the new result omits the scoring status.
-                        status = _confidence_polling_status(refreshed)
-                        completed["extraction_scoring_status"] = refreshed.get("extraction_scoring_status")
-                        if status == ConfidencePollingStatusValues.SCORING_FAILED:
-                            break
-                        completed = {
-                            **completed,
-                            **{key: value for key, value in refreshed.items() if value is not None},
-                        }
-                        self._record_cost(completed, component_id)
-                        if status is not None:
-                            break
-                    except (TimeoutError, asyncio.CancelledError):
-                        status = ConfidencePollingStatusValues.DEADLINE_EXCEEDED
-                        break
-                    except aiohttp.ClientError as error:
-                        completed["_confidence_poll_error"] = type(error).__name__
-                        status = ConfidencePollingStatusValues.POLL_ERROR
-                        break
-        completed["confidence_wait_ms"] = (time.perf_counter() - confidence_started) * 1000
-        completed["_confidence_polling"] = {"status": status, "polls": polls}
-        return completed
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
