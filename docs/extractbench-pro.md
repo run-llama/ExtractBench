@@ -111,6 +111,8 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 | Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
 | Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
 
+When timing is available, report `Latency_S_Per_Doc` as mean wall-clock seconds per document with a completed extraction and recorded duration, and `Latency_Documents` as the number of such documents. Pool timed documents for the overall mean. Both score views use the same timings, including completed extractions that exceed the 30-minute scoring cutoff. Leave the latency fields blank when timing is unavailable.
+
 Score columns above are percentages. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
 Inference runs use a three-hour execution limit per document. Job-status polling defaults to three seconds, with backoff for rate limits and transient errors.
