@@ -6,6 +6,11 @@ and pi use streaming Chat Completions. OpenAI Codex and Muse Code use Responses.
 uses Messages. Other providers reject the flag. Omitting it
 keeps local CLI execution available.
 
+Each document's listener shares one TLS context across its model calls and
+keeps up to two idle HTTP/1.1 connections. Concurrent calls use separate
+sockets. The listener closes sockets on incomplete streams and never retries a POST.
+The CLI may issue another request, which gets a separate journal entry.
+
 ## Cost coverage
 
 The runner keeps the agent report and independent request measurements for
@@ -104,7 +109,8 @@ runs separately since setup and teardown contribute to latency.
 The harness receipt under `traces/` associates the example and image ID with
 a unique `*.requests.jsonl` journal. Group its rows by `request_id`.
 
-- `ready` records the model and list rates. `start` precedes each upstream request.
+- `ready` records the model and list rates. `start` records whether the proxy
+  selected an idle upstream socket (`connection_reused`).
 - `usage` records uncached input, cached input, output tokens and USD for that
   request. Absent cache details count as zero cached tokens. Messages
   combines initial and final cumulative counters. Responses attributes a

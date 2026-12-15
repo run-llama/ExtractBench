@@ -5,6 +5,8 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import select
+import ssl
 import sys
 import threading
 import time
@@ -228,6 +230,9 @@ class Gateway(ThreadingHTTPServer):
         self.limit = config["max_cost_usd"]
         self.spent = Decimal(0)
         self.lock = threading.Lock()
+        self.tls = ssl.create_default_context()
+        self.tls.set_alpn_protocols(["http/1.1"])
+        self._idle: list[http.client.HTTPConnection] = []
         self.stopped = threading.Event()
         super().__init__((str(interface.ip), address[1]), Handler)
 
@@ -236,7 +241,44 @@ class Gateway(ThreadingHTTPServer):
         return IPv4Address(client_address[0]) in self.clients
 
     def upstream(self) -> http.client.HTTPConnection:
-        return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, timeout=300)
+        return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, timeout=300, context=self.tls)
+
+    def acquire(self) -> http.client.HTTPConnection:
+        # Readability before sending a request means an idle peer closed the
+        # socket or sent unexpected data. Never retry a POST after sending it.
+        with self.lock:
+            while len(self._idle) > 0:
+                conn = self._idle.pop()
+                if conn.sock is not None and len(select.select([conn.sock], [], [], 0)[0]) == 0:
+                    return conn
+                conn.close()
+        return self.upstream()
+
+    def release(self, conn: http.client.HTTPConnection, response: http.client.HTTPResponse | None) -> None:
+        if response is not None and conn.sock is not None and not response.will_close:
+            # The last SSE data line precedes the blank line and HTTP chunk
+            # terminator. Only cache a fully consumed response. Bound cleanup
+            # so a missing terminator cannot hold the CLI open for 300 seconds.
+            try:
+                conn.sock.settimeout(0.1)
+                # Read past a possible CRLF to confirm the HTTP body ended.
+                tail = response.read(3)
+                if response.isclosed() and response.length in (None, 0) and tail in (b"", b"\n", b"\r\n"):
+                    conn.sock.settimeout(conn.timeout)
+                    with self.lock:
+                        if len(self._idle) < 2:
+                            self._idle.append(conn)
+                            return
+            except (OSError, http.client.HTTPException):
+                # The final event was already accounted for. Discard this socket.
+                pass
+        conn.close()
+
+    def server_close(self) -> None:
+        super().server_close()
+        for conn in self._idle:
+            conn.close()
+        self._idle.clear()
 
     def capture(self, call: str, kind: str, payload: bytes, elapsed_ms: float) -> None:
         """Frame private JSON separately from the accounting journal on the controller pipe."""
@@ -347,7 +389,6 @@ class Handler(BaseHTTPRequestHandler):
                 headers["anthropic-beta"] = self.headers["anthropic-beta"]
         else:
             headers["Authorization"] = f"Bearer {gateway.key}"
-        upstream = gateway.upstream()
         call = uuid.uuid4().hex
         encoded = json.dumps(body).encode()
         gateway.capture(call, "request", encoded, 0)
@@ -358,7 +399,9 @@ class Handler(BaseHTTPRequestHandler):
         status = None
         request_id = None
         reason = None
-        gateway.record(call, "start", model=gateway.model)
+        upstream = gateway.acquire()
+        reusable = None
+        gateway.record(call, "start", model=gateway.model, connection_reused=upstream.sock is not None)
         try:
             upstream.request(
                 "POST",
@@ -432,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
                     break
             if not stream.done:
                 raise StreamError("incomplete_stream")
+            if charged:
+                reusable = response
         except (OSError, ValueError, TypeError, AttributeError, KeyError, http.client.HTTPException) as exc:
             reason = str(exc) if isinstance(exc, StreamError) else type(exc).__name__
             self.close_connection = True
@@ -452,7 +497,7 @@ class Handler(BaseHTTPRequestHandler):
                 reason=reason,
                 stream=stream.result(),
             )
-            upstream.close()
+            gateway.release(upstream, reusable)
         if stream.done and not stream.client_disconnected:
             try:
                 self.wfile.write(b"data: [DONE]\n\n" if gateway.route == PATH else b"\n")

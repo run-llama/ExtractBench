@@ -9,7 +9,8 @@ import json
 import socket
 import threading
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from ipaddress import IPv4Network
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,26 @@ class Vendor(BaseHTTPRequestHandler):
             assert self.headers["Authorization"] == "Bearer fixture-key"
         if scenario not in (MESSAGES, RESPONSES):
             assert request["stream_options"]["include_usage"] is True
+        if scenario.startswith("keep_alive"):
+            self.server.calls.append(self.client_address)
+            if scenario == "keep_alive_parallel":
+                self.server.overlap.wait(timeout=3)
+            if scenario == "keep_alive_drop":
+                self.close_connection = True
+                return
+            self.protocol_version = "HTTP/1.1"
+            self.close_connection = False
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            chunk = b'data: {"usage":{"prompt_tokens":10,"completion_tokens":2}}\n\ndata: [DONE]\n\n'
+            self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n0\r\n\r\n")
+            if scenario == "keep_alive_retire":
+                self.close_connection = True
+                self.connection.shutdown(socket.SHUT_WR)
+                self.server.retired.set()
+            return
         if scenario == "limited":
             self.send_error(429)
             return
@@ -92,10 +113,13 @@ class Vendor(BaseHTTPRequestHandler):
         self.wfile.write(b"data: [DONE]\n\n")
 
 
-class VendorServer(HTTPServer):
+class VendorServer(ThreadingHTTPServer):
     def __init__(self) -> None:
         super().__init__(("127.0.0.1", 0), Vendor)
         self.release = threading.Event()
+        self.retired = threading.Event()
+        self.overlap = threading.Barrier(2)
+        self.calls: list[tuple[str, int]] = []
 
 
 @pytest.fixture
@@ -318,3 +342,50 @@ def test_codex_translator_captures_translated_upstream_body_and_timing(tmp_path:
     assert row["request"]["thinking"]["type"] == "enabled"
     assert row["response"]["choices"][0]["message"]["content"] == "hello"
     assert row["headers_ms"] <= row["elapsed_ms"]
+
+
+def test_keep_alive_reuses_drained_stream_and_replaces_idle_eof(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relay, vendor = proxy
+    relay.limit = None
+    for scenario in ("keep_alive", "keep_alive_retire", "keep_alive"):
+        assert b"[DONE]" in request(relay, scenario)[1]
+        if scenario == "keep_alive_retire":
+            assert vendor.retired.wait(timeout=3)
+    first, second, third = vendor.calls
+    assert first == second and second != third
+    rows = events(capsys)
+    assert [r["connection_reused"] for r in rows if r["phase"] == "start"] == [False, True, False]
+    assert reconcile(rows, None)["complete"]
+
+
+def test_keep_alive_lost_response_never_replays_paid_post(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relay, vendor = proxy
+    relay.limit = None
+    request(relay, "keep_alive")
+    with pytest.raises(http.client.RemoteDisconnected):
+        request(relay, "keep_alive_drop")
+    assert request(relay, "keep_alive")[0] == 402
+    assert vendor.calls == [vendor.calls[0]] * 2
+    assert reconcile(events(capsys), None)["unresolved"] == 1
+
+
+def test_keep_alive_parallel_calls_get_distinct_sockets(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relay, vendor = proxy
+    relay.limit = None
+    request(relay, "keep_alive")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [pool.submit(request, relay, "keep_alive_parallel") for _ in range(2)]
+        for call in calls:
+            assert b"[DONE]" in call.result()[1]
+    warm, first, second = vendor.calls
+    assert warm in (first, second) and first != second
+    assert reconcile(events(capsys), 3 * 1.262e-6)["agreement"]
