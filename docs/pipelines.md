@@ -83,11 +83,6 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
-Datalab pipelines use `DATALAB_API_KEY` and select an `extraction_mode` on `/api/v1/extract`.
-Datalab currently routes [balanced and accurate](https://www.datalab.to/blog/introducing-lumen-extract)
-to Lumen Extract and [fast](https://www.datalab.to/blog/introducing-lumen-extract-flash) to Lumen Extract Flash.
-These modes do not pin a model revision. For example, run `uv run extract-bench run datalab_extract_balanced`.
-
 Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
 
 After a size rejection, adapters use any reported output headroom before reducing the input. Depending on the input format they can compact or prune very large schemas, downscale images, or drop trailing pages. Two-stage pipelines reuse parsed text and can shorten the final remaining page. NuExtract3 drops trailing pages to fit image or context limits. The raw result records input reductions.
