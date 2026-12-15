@@ -7,6 +7,7 @@ SDK: pip install extend-ai
 import hashlib
 import json
 import os
+import re
 import threading
 from datetime import UTC, datetime
 from importlib.metadata import version
@@ -36,7 +37,10 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.citations import extract_extend_field_citations
+from extract_bench.inference.providers.extract.citations import (
+    extract_extend_field_citations,
+    format_field_path,
+)
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.extract_output import ExtractOutput
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -331,6 +335,36 @@ def _adapt_result_from_extend(
             ]
 
     return data
+
+
+def _restore_adapted_citation_path(
+    path: str | None,
+    primitive_array_paths: dict[str, list[str]],
+    renamed_props: dict[str, dict[str, str]] | None = None,
+) -> str | None:
+    """Undo Extend schema adaptations (wrapped primitive arrays, aliased keys) on citation paths."""
+    if not path:
+        return path
+    renamed_props = renamed_props or {}
+    parts = re.findall(r"[^.\[\]]+|\[\d+\]", path)
+    restored: list[str] = []
+    template = ""
+    for index, part in enumerate(parts):
+        if part.startswith("["):
+            restored.append(part)
+            template += "[items]"
+            continue
+        if (
+            part == "value"
+            and index == len(parts) - 1
+            and template.endswith("[items]")
+            and template.removesuffix("[items]") in primitive_array_paths
+        ):
+            continue
+        original = renamed_props.get(template, {}).get(part, part)
+        restored.append(original)
+        template += ("." if template else "") + original
+    return format_field_path(restored)
 
 
 def _coerce_nonnegative_float(value: Any) -> float | None:
@@ -1130,13 +1164,19 @@ class ExtendProvider(Provider):
 
         advanced_options = raw_result.pipeline.config.get("advancedOptions", {})
         review_agent_enabled = advanced_options.get("reviewAgent", {}).get("enabled") is True
+        field_citations = extract_extend_field_citations(raw_result.raw_output, review_agent=review_agent_enabled)
+        if primitive_array_paths or renamed_props:
+            for citation in field_citations:
+                citation.field_path = _restore_adapted_citation_path(
+                    citation.field_path, primitive_array_paths, renamed_props
+                )
 
         output = ExtractOutput(
             task_type="extract",
             example_id=raw_result.request.example_id,
             pipeline_name=raw_result.pipeline_name,
             extracted_data=extracted_data,
-            field_citations=extract_extend_field_citations(raw_result.raw_output, review_agent=review_agent_enabled),
+            field_citations=field_citations,
         )
 
         return InferenceResult(

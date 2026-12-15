@@ -139,7 +139,7 @@ class ExtendOperatorProvider(ExtendProvider):
             if node.get("type") in ("string", "number", "integer", "boolean"):
                 node["type"] = [node["type"], "null"]
             if "enum" in node and None not in node["enum"]:
-                node["enum"].append(None)
+                node["enum"] = [*node["enum"], None]
             for field in node.get("properties", {}).values():
                 make_nullable(field)
             if isinstance(node.get("items"), dict):
@@ -148,11 +148,14 @@ class ExtendOperatorProvider(ExtendProvider):
         make_nullable(adapted_schema)
         file_id = self._upload_file(file_path)
         check_cancelled()
-        config = {
-            "baseProcessor": "extraction_operator",
+        config: dict[str, Any] = {
+            "baseProcessor": pipeline_config.get("baseProcessor", "extraction_operator"),
             "schema": adapted_schema,
             "advancedOptions": pipeline_config.get("advancedOptions", {}),
         }
+        for key in ("baseVersion", "parseConfig"):
+            if key in pipeline_config:
+                config[key] = pipeline_config[key]
         try:
             # Inline config avoids creating a persistent extractor per schema.
             # Disable SDK POST retries: a lost response may hide a billed run.
