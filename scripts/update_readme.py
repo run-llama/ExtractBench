@@ -198,7 +198,7 @@ def pro_table(rows: list[dict[str, str]]) -> str:
     )
     return (
         f"{body}\n\nTop {len(ranked)} of {len(overall)} ranked systems — "
-        "all results in [leaderboard-pro.csv](leaderboard-pro.csv). The CSV includes both `@30m` and `@3h` scores."
+        "all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there."
     )
 
 
