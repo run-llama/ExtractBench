@@ -102,15 +102,15 @@ Rows are ordered by % Perfect, then Value F1, then lower cost.
 | Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|
 | 1 | Datalab Accurate | Specialized APIs | **66** | 92.63 | 52.14 | 0.04844 | 1.50¢ |
-| 2 | Codex GPT-6 Astra | Coding Agents | <u>58</u> | **94.53** | **70.97** | — | 95.20¢ |
-| 3 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 56 | <u>92.71</u> | <u>66.20</u> | — | 36.60¢ |
-| 4 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
-| 5 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
-| 6 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
-| 7 | LlamaExtract Agentic Plus | LlamaExtract | 38 | 77.70 | 60.39 | — | 7.50¢ |
-| 8 | Extend Operator | Specialized APIs | 34 | 73.87 | 57.75 | — | 9.88¢ |
-| 9 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | 40.47 | — | 19.98¢ |
-| 10 | Gemini CLI (Gemini 4 Argon Medium) | Coding Agents | 30 | 42.98 | 33.90 | — | 36.16¢ |
+| 2 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | <u>63</u> | <u>93.16</u> | 63.85 | 0.001349 | 35.59¢ |
+| 3 | Codex GPT-6 Astra | Coding Agents | 58 | **94.53** | **70.97** | — | 95.20¢ |
+| 4 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |
+| 5 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
+| 6 | LlamaExtract Agentic | LlamaExtract | 50 | 83.34 | 61.24 | 0.005612 | 3.12¢ |
+| 7 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
+| 8 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
+| 9 | Extend Operator | Specialized APIs | 34 | 73.87 | 57.75 | — | 9.88¢ |
+| 10 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | 40.47 | — | 19.98¢ |
 
 Top 10 of 21 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
 <!-- PRO_LEADERBOARD:END -->
