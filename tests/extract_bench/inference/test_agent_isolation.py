@@ -13,6 +13,8 @@ import pytest
 from extract_bench.inference.agents import runtime
 from extract_bench.inference.agents.ledger import record_agent_cost
 from extract_bench.inference.agents.runtime import IsolatedAgent, Proxy
+from extract_bench.inference.cost_accounting import AttemptCost, summarize_attempts
+from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import ProviderConfigError
 
 
@@ -40,6 +42,26 @@ def test_harness_cannot_veto_or_double_a_metered_bill(
     with journal.open("a", encoding="utf-8") as stream:
         stream.write('{"request_id":')
     assert not record_agent_cost(journal, reported, {}, complete=complete)["_cost_complete"]
+
+
+@pytest.mark.parametrize("source", ["journal", "translator"])
+def test_unpriced_proxy_request_excludes_cli_bill_from_runner_spend(tmp_path: Path, source: str) -> None:
+    journal = tmp_path / "requests.jsonl" if source == "journal" else None
+    meter = None
+    if journal is not None:
+        journal.write_text('{"request_id":"a","phase":"start"}\n', encoding="utf-8")
+    else:
+        meter = {"cost_usd": None, "requests": 1, "unresolved": 1}
+
+    attempt = AttemptCost()
+    with bind_provider_event_sink(attempt.observe):
+        raw = record_agent_cost(journal, 1.25, {}, complete=True, meter=meter)
+    assert raw["proxy"]["cli_usd"] == 1.25 and raw["proxy"]["cli_complete"]
+    assert raw["cost_usd"] is None and not raw["_cost_complete"]
+    assert raw["cost_source"] == "proxy"
+    assert attempt.known_cost_usd is None
+    summary = summarize_attempts([{**attempt.snapshot(), "outcome": "success"}])
+    assert summary["known_cost_usd"] is None and summary["total_cost_usd"] is None
 
 
 def test_matching_cli_subtotal_cannot_hide_a_second_open_request(tmp_path: Path) -> None:

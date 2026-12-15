@@ -11,7 +11,13 @@ import pytest
 
 pytest.importorskip("pypdf", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
-from extract_bench.inference.cost_contract import COMPLETE, COST_COMPONENT_EVENT, COST_USD, RAW_COST_COMPLETE
+from extract_bench.inference.cost_contract import (
+    COMPLETE,
+    COST_COMPONENT_EVENT,
+    COST_USD,
+    RAW_COST_COMPLETE,
+    RAW_COST_USAGE_OBSERVED,
+)
 from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import ProviderTransientError
 from extract_bench.inference.providers.extract import codex_code_extract
@@ -571,6 +577,7 @@ def test_proxy_bill_survives_missing_cli_counters_and_renormalization(
         raw = provider._run_metered(_pipeline(), _request(str(_png(tmp_path))), meter=meter.snapshot).raw_output
     provider.recompute_cost(raw)
     assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE]
+    assert raw[RAW_COST_USAGE_OBSERVED]
     assert raw[COST_USD] == 0.0025
     assert [event[COST_USD] for event in events] == [raw[COST_USD]]
 

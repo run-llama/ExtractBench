@@ -3,10 +3,9 @@
 This mirrors the Claude Code extract provider's harness shape: each document is
 copied into an isolated temporary workdir, the agent is asked to inspect that
 local file with shell tools and write ``./output.json``, and the result is
-normalized through the standard Extract output path. Codex differs in one
-important way: the CLI does not expose a native dollar budget flag or a terminal
-``total_cost_usd`` event, so cost is estimated post-hoc from the
-``turn.completed.usage`` token counts.
+normalized through the standard Extract output path. Direct runs estimate
+cost from Codex's ``turn.completed.usage`` token counts. When a proxy records
+requests, those counts serve only as a cross-check on the proxy bill.
 
 Each document gets one run, with no time limit of its own: the runner does not retry
 it, and only the run's per-file timeout stops it (the runner then kills the CLI via
@@ -864,7 +863,7 @@ class CodexCodeExtractProvider(Provider):
             "harness": harness,
             "model": self._model,
             USAGE: usage,
-            RAW_COST_USAGE_OBSERVED: usage_observed,
+            RAW_COST_USAGE_OBSERVED: accounting[COST_USD] is not None,
             **accounting,
             "num_pages": num_pages,
             "_config": self._config_snapshot(),

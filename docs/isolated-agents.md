@@ -28,15 +28,15 @@ of CodeBuddy, pi, OpenAI Codex, Muse Code and Claude Code uses CLI accounting
 alone. Muse terminal events can exclude background calls, so the native
 bill comes from the session export.
 
-Read `cost_usd` once. The `cost_source` field identifies the source used.
-When a recorder is configured, `proxy.observed_usd` and `proxy.cli_usd`
-retain both amounts. `proxy.agreement` is true or false only for two complete
-reports. A null value indicates that comparison was unavailable. A complete
-request bill remains authoritative when native accounting is missing,
-partial or contradictory. A provider gap leaves `_cost_complete=false`
-even when the two subtotals match. Preserve usable predictions independently
-of billing coverage. Keep incomplete bills out of complete spend totals.
+With a recorder, `cost_source` is always `proxy`. Only measured requests
+contribute to `cost_usd`. A gap leaves `_cost_complete=false` and preserves
+the measured subtotal. If no request has a price, the cost is null, even
+when the agent reports a total. Usable predictions remain available.
 
+The audit retains `proxy.observed_usd` and `proxy.cli_usd`. It reports
+`proxy.agreement` only when both bills are complete. Missing or conflicting
+CLI totals do not affect the measured bill. Direct runs without a recorder
+use `cost_source=cli`.
 
 ## Run a pinned CLI
 

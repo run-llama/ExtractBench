@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from extract_bench.inference.cost_accounting import record_response_cost
+from extract_bench.inference.cost_contract import COST_SOURCE
 
 
 def compare_bills(
@@ -68,6 +69,7 @@ def record_agent_cost(
     complete: bool,
     meter: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    """Use native prices only for direct runs without an independent recorder."""
     if meter is not None:
         audit = compare_bills(
             meter["cost_usd"],
@@ -78,7 +80,7 @@ def record_agent_cost(
         audit.update(requests=meter["requests"], unresolved=meter["unresolved"])
         return {**_record_bill(audit, usage), "_proxy_usage": dict(meter)}
     if journal is None:
-        return {**record_response_cost(reported, usage, complete=complete), "cost_source": "cli"}
+        return {**record_response_cost(reported, usage, complete=complete), COST_SOURCE: "cli"}
     truncated = False
     rows = []
     if journal.is_file():
@@ -94,7 +96,6 @@ def record_agent_cost(
 
 
 def _record_bill(audit: Mapping[str, Any], usage: Mapping[str, Any]) -> dict[str, Any]:
-    # Both sources describe the same attempt. Never add them together.
-    amount = audit["observed_usd"] if audit["observed_usd"] is not None else audit["cli_usd"]
-    ledger = record_response_cost(amount, {**usage, "proxy": audit}, complete=audit["complete"])
-    return {**ledger, "proxy": audit, "cost_source": "proxy" if audit["observed_usd"] is not None else "cli"}
+    # A missing request bill must also stay unknown in the runner's cumulative spend.
+    ledger = record_response_cost(audit["observed_usd"], {**usage, "proxy": audit}, complete=audit["complete"])
+    return {**ledger, "proxy": audit, COST_SOURCE: "proxy"}

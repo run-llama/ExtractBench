@@ -113,7 +113,7 @@ These pipelines use a separately installed CLI to inspect documents and write ex
 
 Run the commands below from the repository root, with Node.js 22+ and npm installed. Replace `X.Y.Z` in each example with the exact CLI release to use. Each example runs the full public Pro dataset at concurrency 1; the benchmark downloads it automatically. For a single document, replace `--dataset pro` with `--file /path/to/document.pdf`, keeping its matching `document.test.json` beside it. Omit `--dataset pro` to use original ExtractBench.
 
-See [agent cost coverage](isolated-agents.md#cost-coverage) for each CLI's native bill, independent request recorder and isolation options. Missing CLI totals do not invalidate a complete request bill.
+See [agent cost coverage](isolated-agents.md#cost-coverage) for each CLI's native bill, independent request recorder and isolation options. When a recorder is active, it alone supplies benchmark cost. The native CLI figures below serve as cross-checks in those runs.
 
 Set `harness_version` in pipeline config, or pass `--harness_version X.Y.Z` to `extract-bench run` or `extract-bench inference run`; the flag becomes part of the saved pipeline config. Claude Code, Codex (including DeepSeek/GLM variants), Gemini CLI, Antigravity CLI, pi, and Muse Code verify the installed executable before extraction and reject mismatches. Install the same exact release separately and use the matching `claude_bin`, `codex_bin`, `gemini_bin`, `agy_bin`, `pi_bin`, or `muse_bin` config key for a non-default installation. Each attempt records its version and executable in `traces/<harness>/*.harness.json`; successful outputs also include `raw_output.harness`. Probe failures retain a record with an unknown actual version and the error. For a rerun, install and require the original attempt's recorded version. Omitting the pin records the installed version without requiring one. KYNEX already verifies its fixed Git revision.
 
@@ -132,7 +132,7 @@ uv run extract-bench run claude_code_extract_opus_5_5_evidence \
 
 All future Claude Code benchmarks use [`--bare`](https://code.claude.com/docs/en/headless) for both plain extraction and extraction with citations. This skips automatic discovery of local instructions, skills and hooks. Claude can still read PDFs and run shell commands. For a custom run, set `"bare": false` in the pipeline config to opt out.
 
-Set `ANTHROPIC_API_KEY` or configure an `apiKeyHelper`. A logged-in Claude session alone is insufficient in bare mode. Opus 5.5 requires CLI 2.1.280 or newer. Cost comes from the CLI's `total_cost_usd`.
+Set `ANTHROPIC_API_KEY` or configure an `apiKeyHelper`. A logged-in Claude session alone is insufficient in bare mode. Opus 5.5 requires CLI 2.1.280 or newer. The CLI reports `total_cost_usd`.
 
 #### Codex CLI
 
@@ -147,7 +147,7 @@ uv run extract-bench run codex_code_extract_gpt_5_5_low_evidence \
   --dataset pro --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-The adapter reads `CODEX_API_KEY`, rather than the `OPENAI_API_KEY` used by direct API pipelines. Use a CLI release supporting `exec --json --ephemeral --ignore-user-config --ignore-rules`. The provider records and verifies the selected version. Evidence variants write page/box citations and use `danger-full-access`; non-evidence variants use `workspace-write`. Cost is estimated from reported token usage.
+The adapter reads `CODEX_API_KEY`, rather than the `OPENAI_API_KEY` used by direct API pipelines. Use a CLI release supporting `exec --json --ephemeral --ignore-user-config --ignore-rules`. The provider records and verifies the selected version. Evidence variants write page/box citations and use `danger-full-access`; non-evidence variants use `workspace-write`. The native estimate uses reported token usage.
 
 #### Gemini CLI
 
@@ -197,7 +197,7 @@ uv run extract-bench run pi_extract_hy4_vision_evidence \
   --dataset pro --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-Each request gets its own pi `models.json` (endpoint, key and prices) outside the agent's working directory, and pi runs without skills, extensions, prompt templates or context files. The pipeline pins reasoning to `high`, lets the model read rendered pages as images and writes `citations.json` evidence. It calls TokenHub's OpenAI-compatible endpoint, set by `base_url` in the pipeline config. Cost is pi's reported cost at TokenHub's list rates; `max_cost_usd` is a post-hoc flag, not a spending limit.
+Each request gets its own pi `models.json` (endpoint, key and prices) outside the agent's working directory, and pi runs without skills, extensions, prompt templates or context files. The pipeline pins reasoning to `high`, lets the model read rendered pages as images and writes `citations.json` evidence. It calls TokenHub's OpenAI-compatible endpoint, set by `base_url` in the pipeline config. pi reports cost at TokenHub's configured list rates. Direct runs flag `max_cost_usd` after completion. The isolated proxy stops new calls once measured spend reaches the limit.
 
 #### CodeBuddy Code
 
@@ -214,7 +214,7 @@ uv run extract-bench run codebuddy_extract_hy4_flash_evidence \
   --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-Each request gets a private `HOME` outside the agent's working directory, holding a CodeBuddy `models.json` that points at TokenHub's chat-completions endpoint (`url` in the pipeline config) and refers to the key by environment variable. The run uses no MCP servers and no project settings, blocks web search and fetch, and lets the model read rendered pages as images. The schema is in `./schema.json` and, unless it is too large, also inline in the prompt. Cost is computed from CodeBuddy's reported token usage at TokenHub's list rates; set `max_cost_usd` to stop a run once its running cost passes that amount.
+Each request gets a private `HOME` outside the agent's working directory, holding a CodeBuddy `models.json` that points at TokenHub's chat-completions endpoint (`url` in the pipeline config) and refers to the key by environment variable. The run uses no MCP servers and no project settings, blocks web search and fetch, and lets the model read rendered pages as images. The schema is in `./schema.json` and, unless it is too large, also inline in the prompt. The native estimate uses CodeBuddy's reported token usage at TokenHub's list rates. Set `max_cost_usd` to stop new calls when measured spend reaches the limit.
 
 
 #### Muse Code
@@ -229,7 +229,7 @@ uv run extract-bench run muse_code_extract_ember_1_1_high_evidence \
   --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-`muse --version` must print an exact version, such as `Muse Code 1.4.28 (1.4.28-R10562.1)`, which `--harness_version` pins (`1.4.28`). Each request gets a private Muse home (sessions, config and cache) outside the agent's working directory, and the CLI runs headless with `--yolo`: no approval prompts and no OS sandbox. Cost is read per model call from the session export. Ember 1.0 bills a call at three times its rates once the call's input passes 200K tokens; Ember 1.1 has one rate at every prompt length.
+`muse --version` must print an exact version, such as `Muse Code 1.4.28 (1.4.28-R10562.1)`, which `--harness_version` pins (`1.4.28`). Each request gets a private Muse home (sessions, config and cache) outside the agent's working directory, and the CLI runs headless with `--yolo`: no approval prompts and no OS sandbox. The session export provides the native usage for each model call. Ember 1.0 bills a call at three times its rates once the call's input passes 200K tokens; Ember 1.1 has one rate at every prompt length.
 
 ---
 

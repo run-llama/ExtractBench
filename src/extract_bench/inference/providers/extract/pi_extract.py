@@ -5,18 +5,10 @@ document is copied into an isolated temporary workdir, the agent is asked to
 inspect that local file with shell tools and write ``./output.json``, and the
 result is normalized through the standard Extract output path.
 
-pi's provider registration is pure JSON config (``models.json``) and it speaks
-several wire protocols natively (``openai-completions`` here), so this provider
-talks to any OpenAI-compatible endpoint with no proxy. A fresh ``models.json``
-is written into a per-request pi home directory (``PI_CODING_AGENT_DIR``),
-beside the workdir rather than inside it, so concurrent requests never share
-provider config, the agent never sees the API key file, and the user's real
-``~/.pi`` is never touched.
-
-pi reports its own dollar cost (``message.usage.cost.total``) computed from the
-per-million rates in ``models.json``, so each pipeline puts real pricing into
-the generated model entry and this provider reads the cost back rather than
-re-deriving it.
+Each document gets a private pi home and a models.json entry for the
+OpenAI-compatible endpoint. Direct runs use pi's per-turn dollar amounts
+computed from that entry. In isolated runs the proxy prices the requests
+at the configured rates and pi's amounts serve as a cross-check.
 
 Each document gets one CLI run with no time limit of its own; the runner's
 per-file deadline cancels it through ``cancel``.
@@ -478,7 +470,11 @@ class PiExtractProvider(Provider):
 
     def _pricing_snapshot(self) -> dict[str, Any]:
         return {
-            "pricing_basis": "pi_reported_cost_from_models_json_rates",
+            "pricing_basis": (
+                "token_usage_at_configured_rates"
+                if self.base_config.get("isolated_image") is not None
+                else "pi_reported_cost_from_models_json_rates"
+            ),
             "input_price_per_1m": self._input_price_per_1m,
             "output_price_per_1m": self._output_price_per_1m,
             "cache_read_price_per_1m": self._cache_read_price_per_1m,
