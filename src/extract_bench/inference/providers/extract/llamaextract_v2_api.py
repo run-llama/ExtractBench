@@ -26,7 +26,7 @@ from extract_bench.inference.cost_contract import (
     USAGE,
 )
 from extract_bench.inference.events import emit_provider_event
-from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S
+from extract_bench.inference.limits import DEFAULT_POLL_INTERVAL_S, EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -58,6 +58,8 @@ _PRODUCTION_BASE_URL = "https://api.cloud.llamaindex.ai"
 _DEFAULT_TIMEOUT = EXTRACT_HARD_TIMEOUT_S
 _TERMINAL_STATUSES = {"COMPLETED", "FAILED", "CANCELLED"}
 _BILLING_COMPONENT_PREFIX = "llamaextract"
+_USAGE_RETRIES = 3
+_CREDIT_KEYS = ("extract_credits", "parse_credits")
 
 # Pipeline config keys handled by this provider (not forwarded to extract config)
 _PROVIDER_ONLY_PARAMS = {
@@ -179,7 +181,7 @@ class LlamaExtractV2Provider(Provider):
                 file_path=file_path,
                 example_id=request.example_id,
             )
-            completed_at = datetime.now()
+            completed_at = datetime.fromisoformat(raw_output["poll_completed_at"])
             latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
             return RawInferenceResult(
@@ -499,6 +501,50 @@ class LlamaExtractV2Provider(Provider):
         logger.info("File uploaded: %s -> %s", file_path.name, file_id)
         return file_id
 
+    def _poll_usage(
+        self,
+        client: httpx.Client,
+        job_id: str,
+        params: dict[str, str],
+        usage: dict[str, Any] | None,
+        *,
+        supplied_parse: bool,
+    ) -> dict[str, Any] | None:
+        """Billing can settle after completion. A caller-supplied parse is billed separately."""
+        required = ("extract_credits",) if supplied_parse else _CREDIT_KEYS
+        if usage is not None and all(usage.get(key) is not None for key in required):
+            return usage
+
+        # Preserve the prediction at the execution deadline while fetching auxiliary data.
+        try:
+            execution_budget().complete_inference()
+        except TimeoutError:
+            return usage
+
+        for _ in range(_USAGE_RETRIES):
+            time.sleep(min(self._poll_interval, DEFAULT_POLL_INTERVAL_S))
+            try:
+                response = client.get(
+                    f"/api/v2/extract/{job_id}",
+                    params={**params, "expand": ["usage"]},
+                    timeout=min(self._timeout, DEFAULT_POLL_INTERVAL_S),
+                )
+                response.raise_for_status()
+                payload = response.json()
+            except (httpx.HTTPError, ValueError) as exc:
+                logger.warning("Could not refresh usage for extract job %s: %s", job_id, exc)
+                continue
+            updated = payload.get(USAGE) if isinstance(payload, dict) else None
+            if isinstance(updated, dict):
+                # Each stage can appear in a different response.
+                if usage is None:
+                    usage = {}
+                usage.update({key: value for key, value in updated.items() if value is not None})
+                if all(usage.get(key) is not None for key in required):
+                    return usage
+        logger.warning("Incomplete billed usage for completed extract job %s", job_id)
+        return usage
+
     def _poll_job(
         self,
         client: httpx.Client,
@@ -514,6 +560,7 @@ class LlamaExtractV2Provider(Provider):
         """
         start = time.monotonic()
         poll_started_at = datetime.now().isoformat()
+        supplied_parse = parse_job_id is not None
 
         # Request expandable metadata and telemetry on every poll. The V2 extract API
         # strips them from the GET response unless the caller opts in.
@@ -549,13 +596,22 @@ class LlamaExtractV2Provider(Provider):
             resp.raise_for_status()
             data = resp.json()
             status = data.get("status", "UNKNOWN")
+            observed_at = datetime.now().isoformat()
+            if status == "COMPLETED":
+                data[USAGE] = self._poll_usage(
+                    client,
+                    job_id,
+                    params,
+                    data.get(USAGE),
+                    supplied_parse=supplied_parse,
+                )
             usage = data.get(USAGE)
             extract_metadata = data.get("extract_metadata") or {}
             response_parse_id = extract_metadata.get("parse_job_id") if isinstance(extract_metadata, dict) else None
             if isinstance(response_parse_id, str) and response_parse_id != "":
                 parse_job_id = response_parse_id
             if isinstance(usage, dict):
-                credits = [usage.get(key) for key in ("extract_credits", "parse_credits")]
+                credits = [usage.get(key) for key in _CREDIT_KEYS]
                 known = [value for value in credits if isinstance(value, (int, float))]
                 if len(known) > 0:
                     # Several extract jobs can report the same backing parse bill.
@@ -581,7 +637,7 @@ class LlamaExtractV2Provider(Provider):
             if status != last_recorded_status:
                 poll_history.append(
                     {
-                        "wall_clock": datetime.now().isoformat(),
+                        "wall_clock": observed_at,
                         "elapsed_s": round(elapsed, 2),
                         "status": status,
                         "created_at": data.get("created_at"),
@@ -594,7 +650,7 @@ class LlamaExtractV2Provider(Provider):
                 if poll_history[-1].get("status") != status or len(poll_history) == 1:
                     poll_history.append(
                         {
-                            "wall_clock": datetime.now().isoformat(),
+                            "wall_clock": observed_at,
                             "elapsed_s": round(elapsed, 2),
                             "status": status,
                             "created_at": data.get("created_at"),
@@ -640,7 +696,7 @@ class LlamaExtractV2Provider(Provider):
                     "metadata_state_transitions": data.get("metadata_state_transitions"),
                     "poll_history": poll_history,
                     "poll_started_at": poll_started_at,
-                    "poll_completed_at": datetime.now().isoformat(),
+                    "poll_completed_at": observed_at,
                     "total_elapsed_s": round(elapsed, 2),
                     "spawned_parse_job_id": spawned_parse_job_id,
                 }
