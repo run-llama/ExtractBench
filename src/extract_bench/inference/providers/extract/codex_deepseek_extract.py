@@ -50,10 +50,15 @@ class _ProxyUsage:
     cached_input_tokens: int = 0
     output_tokens: int = 0
     reasoning_output_tokens: int = 0
+    started: int = 0
     requests: int = 0
     cost_usd: float = 0.0
     last_error: str | None = None
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def begin(self) -> None:
+        with self._lock:
+            self.started += 1
 
     def add(self, usage: dict[str, int], cost_usd: float) -> None:
         with self._lock:
@@ -75,8 +80,9 @@ class _ProxyUsage:
                 "cached_input_tokens": self.cached_input_tokens,
                 "output_tokens": self.output_tokens,
                 "reasoning_output_tokens": self.reasoning_output_tokens,
-                "requests": self.requests,
-                "cost_usd": self.cost_usd,
+                "requests": self.started,
+                "unresolved": self.started - self.requests,
+                "cost_usd": self.cost_usd if self.requests > 0 else None,
                 "last_error": self.last_error,
             }
 
@@ -345,6 +351,7 @@ class _DeepSeekResponsesProxy:
         try:
             length = int(handler.headers.get("content-length") or 0)
             body = json.loads(handler.rfile.read(length))
+            self.usage.begin()
             response = self._call_deepseek(body)
             self._send_sse_response(handler, response)
         except Exception as e:  # noqa: BLE001 - preserve the provider error in Codex stderr/retry logs.
@@ -376,10 +383,20 @@ class _DeepSeekResponsesProxy:
             client.close()
 
     def _send_sse_response(self, handler: BaseHTTPRequestHandler, chat_response: Any) -> None:
+        usage = _usage_from_chat_response(chat_response)
+        counters = getattr(chat_response, "usage", None)
+        prompt = getattr(counters, "prompt_tokens", getattr(counters, "input_tokens", None))
+        output = getattr(counters, "completion_tokens", getattr(counters, "output_tokens", None))
+        if (
+            type(prompt) is int
+            and type(output) is int
+            and output >= 0
+            and prompt + output > 0
+            and 0 <= usage["cached_input_tokens"] <= prompt
+        ):
+            self.usage.add(usage, self._estimate_cost_usd(usage))
         choice = chat_response.choices[0]
         message = choice.message
-        usage = _usage_from_chat_response(chat_response)
-        self.usage.add(usage, self._estimate_cost_usd(usage))
 
         response_id = getattr(chat_response, "id", None) or f"resp_{time.time_ns()}"
         output_items = self._response_output_items(message)
@@ -637,7 +654,6 @@ class CodexDeepSeekExtractProvider(CodexCodeExtractProvider):
         max_tokens_cfg = cfg.get("max_tokens", self.DEFAULT_MAX_TOKENS)
         self._deepseek_max_tokens: int | None = int(max_tokens_cfg) if max_tokens_cfg is not None else None
         self._thread_state = threading.local()
-        self._last_proxy_usage: dict[str, Any] = {}
 
         parent_config = dict(cfg)
         parent_config.pop("api_key", None)
@@ -735,11 +751,9 @@ class CodexDeepSeekExtractProvider(CodexCodeExtractProvider):
         proxy.start()
         try:
             self._thread_state.proxy_url = proxy.url
-            raw = super().run_inference(pipeline, request)
-            self._last_proxy_usage = proxy.usage.snapshot()
+            raw = self._run_metered(pipeline, request, meter=proxy.usage.snapshot)
             raw.raw_output["model_provider"] = "deepseek_proxy"
             raw.raw_output["deepseek_model_cost_usd"] = raw.raw_output.get("cost_usd")
-            raw.raw_output["_proxy_usage"] = self._last_proxy_usage
             return raw
         finally:
             self._thread_state.proxy_url = None
@@ -770,7 +784,6 @@ class CodexGLMExtractProvider(CodexCodeExtractProvider):
         max_tokens_cfg = cfg.get("max_tokens", self.DEFAULT_MAX_TOKENS)
         self._glm_max_tokens: int | None = int(max_tokens_cfg) if max_tokens_cfg is not None else None
         self._thread_state = threading.local()
-        self._last_proxy_usage: dict[str, Any] = {}
 
         parent_config = dict(cfg)
         parent_config.pop("api_key", None)
@@ -862,11 +875,9 @@ class CodexGLMExtractProvider(CodexCodeExtractProvider):
         proxy.start()
         try:
             self._thread_state.proxy_url = proxy.url
-            raw = super().run_inference(pipeline, request)
-            self._last_proxy_usage = proxy.usage.snapshot()
+            raw = self._run_metered(pipeline, request, meter=proxy.usage.snapshot)
             raw.raw_output["model_provider"] = "glm_proxy"
             raw.raw_output["glm_model_cost_usd"] = raw.raw_output.get("cost_usd")
-            raw.raw_output["_proxy_usage"] = self._last_proxy_usage
             return raw
         finally:
             self._thread_state.proxy_url = None

@@ -7,9 +7,35 @@ from pathlib import Path
 import pytest
 
 from extract_bench.inference.agents import runtime
-from extract_bench.inference.agents.ledger import check_agent_cost, record_agent_cost
+from extract_bench.inference.agents.ledger import record_agent_cost
 from extract_bench.inference.agents.runtime import IsolatedAgent, Proxy
-from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
+from extract_bench.inference.providers.base import ProviderConfigError
+
+
+@pytest.mark.parametrize(
+    ("reported", "complete", "agreement"),
+    [(None, False, None), (0.01, False, None), (0.05, True, False), (0.025, True, True)],
+)
+def test_harness_cannot_veto_or_double_a_metered_bill(
+    tmp_path: Path, reported: float | None, complete: bool, agreement: bool | None
+) -> None:
+    journal = tmp_path / "requests.jsonl"
+    rows = [
+        {"request_id": "a", "phase": "start"},
+        {"request_id": "a", "phase": "usage", "cost_usd": 0.025},
+        {"request_id": "a", "phase": "end", "reason": None},
+    ]
+    journal.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    accounting = record_agent_cost(journal, reported, {}, complete=complete)
+    assert accounting["cost_usd"] == 0.025
+    assert accounting["_cost_complete"]
+    assert accounting["proxy"]["cli_usd"] == reported
+    assert accounting["proxy"]["cli_complete"] is complete
+    assert accounting["proxy"]["agreement"] is agreement
+
+    with journal.open("a", encoding="utf-8") as stream:
+        stream.write('{"request_id":')
+    assert not record_agent_cost(journal, reported, {}, complete=complete)["_cost_complete"]
 
 
 def test_matching_cli_subtotal_cannot_hide_a_second_open_request(tmp_path: Path) -> None:
@@ -24,8 +50,6 @@ def test_matching_cli_subtotal_cannot_hide_a_second_open_request(tmp_path: Path)
     accounting = record_agent_cost(journal, 0.025, {}, complete=True)
     assert accounting["cost_usd"] == 0.025
     assert not accounting["_cost_complete"]
-    with pytest.raises(ProviderPermanentError, match="Unreconciled"):
-        check_agent_cost(accounting)
 
 
 def test_agent_sees_one_document_and_only_the_local_model_route(

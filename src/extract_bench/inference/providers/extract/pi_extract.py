@@ -37,8 +37,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.ledger import check_agent_cost, record_agent_cost
-from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, chat_proxy
+from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, chat_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
@@ -113,12 +113,15 @@ class PiEventSummary:
     trace_tail: list[Any]
 
 
-def pi_reported_cost(usage: Mapping[str, Any]) -> float | None:
-    cost = usage.get("cost")
-    total = cost.get("total") if isinstance(cost, dict) else None
+def _valid_cost(total: object) -> float | None:
     if isinstance(total, (int, float)) and not isinstance(total, bool) and math.isfinite(total) and total >= 0:
         return float(total)
     return None
+
+
+def pi_reported_cost(usage: Mapping[str, Any]) -> float | None:
+    cost = usage.get("cost")
+    return _valid_cost(cost.get("total")) if isinstance(cost, dict) else None
 
 
 def summarize_pi_events(lines: list[str]) -> PiEventSummary:
@@ -172,6 +175,10 @@ def summarize_pi_events(lines: list[str]) -> PiEventSummary:
             if not isinstance(turn_usage, dict):
                 cost_complete = False
                 continue
+            counters = ("input", "cacheRead", "cacheWrite", "output", "reasoning", "totalTokens")
+            if any(type(turn_usage.get(k, 0)) is not int or turn_usage.get(k, 0) < 0 for k in counters):
+                cost_complete = False
+                continue
             usage["input_tokens"] += int(turn_usage.get("input") or 0)
             usage["cached_input_tokens"] += int(turn_usage.get("cacheRead") or 0)
             usage["cache_write_tokens"] += int(turn_usage.get("cacheWrite") or 0)
@@ -181,6 +188,11 @@ def summarize_pi_events(lines: list[str]) -> PiEventSummary:
             turn_cost = turn_usage.get("cost")
             turn_total = pi_reported_cost(turn_usage)
             if turn_total is not None and isinstance(turn_cost, dict):
+                if any(
+                    _valid_cost(turn_cost.get(k, 0)) is None for k in ("input", "output", "cacheRead", "cacheWrite")
+                ):
+                    cost_complete = False
+                    continue
                 cost_observed = True
                 cost["input"] += float(turn_cost.get("input") or 0)
                 cost["output"] += float(turn_cost.get("output") or 0)
@@ -511,10 +523,11 @@ class PiExtractProvider(Provider):
             raise ProviderPermanentError(f"{type(self).__name__} currently supports PDFs only, got {src.suffix}")
 
         started_at = datetime.now()
-        image = self.base_config.get("isolated_image")
-        isolated = IsolatedAgent(image, request.artifact_dir) if image is not None else None
-        journal = isolated.journal if isolated is not None else None
-        harness = self._harness.prepare(pipeline, request, isolated=isolated)
+        harness, isolated, journal = self._harness.prepare_attempt(
+            pipeline,
+            request,
+            self.base_config.get("isolated_image"),
+        )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -574,7 +587,6 @@ class PiExtractProvider(Provider):
                     complete=summary.cost_complete and returncode == 0 and len(summary.error_messages) == 0,
                 )
                 self._raise_for_status(returncode, summary, stderr_tail)
-                check_agent_cost(accounting)
                 data = self._read_output_json(output_path)
                 if self._evidence_mode:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")

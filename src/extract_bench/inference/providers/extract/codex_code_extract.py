@@ -22,12 +22,14 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
+from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, IsolatedAgent, stream_proxy
+from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
@@ -230,9 +232,13 @@ class CodexCodeExtractProvider(Provider):
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
     @staticmethod
-    def _uses_long_context_pricing(model: str, usage: dict[str, int]) -> bool:
+    def _has_long_context_tier(model: str) -> bool:
+        return any(model == prefix or model.startswith(f"{prefix}-") for prefix in _LONG_CONTEXT_MODELS)
+
+    @classmethod
+    def _uses_long_context_pricing(cls, model: str, usage: dict[str, int]) -> bool:
         """OpenAI applies a full-session uplift above the 272K input-token threshold."""
-        if not any(model == prefix or model.startswith(f"{prefix}-") for prefix in _LONG_CONTEXT_MODELS):
+        if not cls._has_long_context_tier(model):
             return False
         input_tokens = int(usage.get("input_tokens", 0) or 0)
         return input_tokens > _LONG_CONTEXT_THRESHOLD_TOKENS
@@ -304,6 +310,52 @@ class CodexCodeExtractProvider(Provider):
         cmd += ["--output-last-message", str(last_message_path), *self._extra_flags, "-"]
         return cmd
 
+    def _run_isolated(
+        self,
+        isolated: IsolatedAgent,
+        cmd: list[str],
+        prompt: str,
+        workdir: Path,
+        staged_name: str,
+        lines: list[str],
+    ) -> tuple[int, str]:
+        if self.provider_name != "codex_code_extract" or self._api_key is None or self._input_price_per_1m <= 0:
+            raise ProviderConfigError("Isolated Codex requires a priced OpenAI model and CODEX_API_KEY")
+        # A custom HTTP provider keeps model traffic on the Responses SSE route.
+        for setting in (
+            'model_provider="metered"',
+            'model_providers.metered.name="Metered"',
+            f'model_providers.metered.base_url="{BASE_URL}"',
+            'model_providers.metered.env_key="CODEX_API_KEY"',
+            'model_providers.metered.wire_api="responses"',
+            "model_providers.metered.supports_websockets=false",
+        ):
+            cmd[-1:-1] = ["-c", setting]
+        long_context = self._has_long_context_tier(self._model)
+        return isolated.run(
+            proxy=stream_proxy(
+                "https://api.openai.com/v1/responses",
+                self._api_key,
+                self._model,
+                {
+                    "input": self._input_price_per_1m,
+                    "cached": self._cached_input_price_per_1m,
+                    "write": self._cache_write_price_per_1m,
+                    "output": self._output_price_per_1m,
+                },
+                self._max_cost_usd,
+                session_threshold=_LONG_CONTEXT_THRESHOLD_TOKENS if long_context else None,
+            ),
+            cmd=cmd,
+            env={"CODEX_API_KEY": "local-proxy"},
+            prompt=prompt,
+            workdir=workdir,
+            inputs=[staged_name, "schema.json"],
+            home_files={},
+            outputs=["output.json", "last_message.txt"] + (["citations.json"] if self._evidence_mode else []),
+            lines=lines,
+        )
+
     def _run_cli(
         self,
         cmd: list[str],
@@ -312,9 +364,10 @@ class CodexCodeExtractProvider(Provider):
         example_id: str,
         lines: list[str],
     ) -> tuple[int, str]:
-        env = {**os.environ}
+        translated = self.provider_name in {"codex_deepseek_extract", "codex_glm_extract"}
+        env = {"PATH": os.environ["PATH"], "HOME": str(workdir)} if translated else {**os.environ}
         env.update(self._extra_subprocess_env())
-        if self._api_key:
+        if not translated and self._api_key:
             env["CODEX_API_KEY"] = self._api_key
         if self._codex_home:
             env["CODEX_HOME"] = self._codex_home
@@ -610,6 +663,9 @@ class CodexCodeExtractProvider(Provider):
         with no usage predates token accounting; re-pricing it would overwrite a
         real number with a zero, so leave it.
         """
+        # A saved request bill is authoritative. CLI totals may describe a subset of calls.
+        if "proxy" in raw_output:
+            return
         usage = raw_output.get("usage")
         if not isinstance(usage, dict):
             return
@@ -688,6 +744,15 @@ class CodexCodeExtractProvider(Provider):
         }
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
+        return self._run_metered(pipeline, request, meter=None)
+
+    def _run_metered(
+        self,
+        pipeline: PipelineSpec,
+        request: InferenceRequest,
+        *,
+        meter: Callable[[], dict[str, Any]] | None,
+    ) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
             raise ProviderPermanentError(
                 f"{type(self).__name__} only supports EXTRACT product type, got {request.product_type}"
@@ -708,7 +773,11 @@ class CodexCodeExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness = self._harness.prepare(pipeline, request)
+        harness, isolated, journal = self._harness.prepare_attempt(
+            pipeline,
+            request,
+            self.base_config.get("isolated_image"),
+        )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -724,10 +793,11 @@ class CodexCodeExtractProvider(Provider):
 
             prompt = self._build_prompt(schema, staged_name)
             image_path = staged_path if self._attach_images and ext in IMAGE_EXTENSIONS else None
+            workspace = workdir if isolated is None else Path("/app")
             cmd = self._build_cmd(
-                workdir=workdir,
-                last_message_path=last_message_path,
-                image_path=image_path,
+                workdir=workspace,
+                last_message_path=workspace / last_message_path.name,
+                image_path=workspace / staged_name if image_path is not None else None,
             )
             cmd[0] = harness["executable"]
             execution_budget().remaining()
@@ -737,11 +807,23 @@ class CodexCodeExtractProvider(Provider):
             agent_citations: Any = None
             accounting: dict[str, Any] | None = None
             try:
-                returncode, stderr_tail = self._run_cli(cmd, prompt, workdir, request.example_id, lines)
+                if isolated is None:
+                    returncode, stderr_tail = self._run_cli(cmd, prompt, workdir, request.example_id, lines)
+                else:
+                    returncode, stderr_tail = self._run_isolated(
+                        isolated,
+                        cmd,
+                        prompt,
+                        workdir,
+                        staged_name,
+                        lines,
+                    )
                 usage, usage_observed, cost_complete = self._usage_accounting(lines)
-                accounting = record_response_cost(
-                    self._estimate_cost_usd(usage) if usage_observed else None,
-                    usage,
+                accounting = record_agent_cost(
+                    journal,
+                    meter=meter() if meter is not None else None,
+                    reported=self._estimate_cost_usd(usage) if usage_observed else None,
+                    usage=usage,
                     complete=cost_complete and returncode == 0,
                 )
                 self._raise_for_status(returncode, lines, stderr_tail)
@@ -764,9 +846,11 @@ class CodexCodeExtractProvider(Provider):
                 exc.debug_payload = payload
                 if accounting is None:
                     usage, usage_observed, _ = self._usage_accounting(lines)
-                    accounting = record_response_cost(
-                        self._estimate_cost_usd(usage) if usage_observed else None,
-                        usage,
+                    accounting = record_agent_cost(
+                        journal,
+                        meter=meter() if meter is not None else None,
+                        reported=self._estimate_cost_usd(usage) if usage_observed else None,
+                        usage=usage,
                         complete=False,
                     )
                 with preserve_cost_on_error({**accounting, USAGE: usage}):
@@ -795,7 +879,12 @@ class CodexCodeExtractProvider(Provider):
             },
         }
 
-        self.recompute_cost(raw_output)
+        cost = accounting[COST_USD]
+        raw_output[COST_PER_PAGE_USD] = cost / num_pages if cost is not None and num_pages > 0 else None
+        raw_output["pricing"] = self._pricing_snapshot(usage)
+        raw_output["cost_exceeded_budget"] = (
+            self._max_cost_usd is not None and cost is not None and cost > self._max_cost_usd
+        )
 
         if self._evidence_mode:
             citations, evidence_stats = citations_from_agent_file(agent_citations, source="codex_code_evidence")

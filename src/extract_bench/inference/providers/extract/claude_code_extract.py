@@ -38,7 +38,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
+from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, stream_proxy
+from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     TOTAL_COST_USD,
@@ -509,7 +511,11 @@ class ClaudeCodeExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness = self._harness.prepare(pipeline, request)
+        harness, isolated, journal = self._harness.prepare_attempt(
+            pipeline,
+            request,
+            self.base_config.get("isolated_image"),
+        )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -521,11 +527,45 @@ class ClaudeCodeExtractProvider(Provider):
             mcp_config.write_text('{"mcpServers": {}}')
 
             prompt, schema_delivery = self._stage_prompt(schema, staged_name, workdir)
-            cmd = self._build_cmd(prompt, mcp_config)
+            cmd = self._build_cmd(prompt, mcp_config if isolated is None else Path("/app/mcp_config.json"))
             cmd[0] = str(harness["executable"])
             execution_budget().remaining()
             lines: list[str] = []
-            returncode, stderr_tail = self._run_cli(cmd, workdir, request.example_id, lines)
+            if isolated is None:
+                returncode, stderr_tail = self._run_cli(cmd, workdir, request.example_id, lines)
+            else:
+                from extract_bench.inference.providers.parse.anthropic import _ANTHROPIC_PRICING_PER_M
+
+                if self._api_key is None or self._model not in _ANTHROPIC_PRICING_PER_M:
+                    raise ProviderConfigError("Isolated Claude Code requires a priced model and Anthropic API key")
+                input_rate, output_rate, cached, write = _ANTHROPIC_PRICING_PER_M[self._model]
+                returncode, stderr_tail = isolated.run(
+                    proxy=stream_proxy(
+                        "https://api.anthropic.com/v1/messages",
+                        self._api_key,
+                        self._model,
+                        {
+                            "input": input_rate,
+                            "cached": cached,
+                            "output": output_rate,
+                            "write": write,
+                            "write_hour": 2 * input_rate,
+                        },
+                        self._max_cost_usd,
+                    ),
+                    cmd=cmd,
+                    env={
+                        **CLAUDE_UPDATE_ENV,
+                        "ANTHROPIC_API_KEY": "local-proxy",
+                        "ANTHROPIC_BASE_URL": BASE_URL.removesuffix("/v1"),
+                    },
+                    prompt="",
+                    workdir=workdir,
+                    inputs=[staged_name, mcp_config.name] + ([_SCHEMA_FILE_NAME] if schema_delivery == "file" else []),
+                    home_files={},
+                    outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                    lines=lines,
+                )
             result_event = self._parse_result_event(lines)
             usage = result_event.get(USAGE, {}) if result_event is not None else {}
             if not isinstance(usage, dict):
@@ -539,7 +579,8 @@ class ClaudeCodeExtractProvider(Provider):
                 and terminal_cost >= 0
                 else None
             )
-            accounting = record_response_cost(cost_usd, usage)
+            accounting = record_agent_cost(journal, cost_usd, usage, complete=cost_usd is not None)
+            cost_usd = accounting["cost_usd"]
             with preserve_cost_on_error({**accounting, USAGE: usage}):
                 self._raise_for_status(returncode, result_event, lines, stderr_tail)
                 data = self._read_output_json(workdir)

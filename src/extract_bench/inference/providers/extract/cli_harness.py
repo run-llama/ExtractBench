@@ -68,6 +68,17 @@ class CliHarness:
             os.fsync(stream.fileno())
         temporary.replace(path)
 
+    def prepare_attempt(
+        self,
+        pipeline: PipelineSpec,
+        request: InferenceRequest,
+        image: str | None,
+    ) -> tuple[Mapping[str, Any], IsolatedAgent | None, Path | None]:
+        if image is None:
+            return self.prepare(pipeline, request), None, None
+        isolated = IsolatedAgent(image, request.artifact_dir)
+        return self.prepare(pipeline, request, isolated=isolated), isolated, isolated.journal
+
     def prepare(
         self, pipeline: PipelineSpec, request: InferenceRequest, *, isolated: IsolatedAgent | None = None
     ) -> Mapping[str, Any]:

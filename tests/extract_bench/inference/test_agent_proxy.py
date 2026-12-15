@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from extract_bench.inference.agents.chat import PATH, Gateway
+from extract_bench.inference.agents.chat import MESSAGES, PATH, RESPONSES, Gateway
 from extract_bench.inference.agents.ledger import reconcile
 
 _MODEL = "synthetic-model"
@@ -21,11 +21,15 @@ _MODEL = "synthetic-model"
 class Vendor(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         assert self.path == "/vendor/chat"
-        assert self.headers["Authorization"] == "Bearer fixture-key"
         assert self.headers.get("X-Client") is None
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        assert request["stream_options"]["include_usage"] is True
         scenario = request["messages"][0]["content"]
+        if scenario == MESSAGES:
+            assert self.headers["x-api-key"] == "fixture-key" and "Authorization" not in self.headers
+        else:
+            assert self.headers["Authorization"] == "Bearer fixture-key"
+        if scenario not in (MESSAGES, RESPONSES):
+            assert request["stream_options"]["include_usage"] is True
         if scenario == "limited":
             self.send_error(429)
             return
@@ -33,6 +37,34 @@ class Vendor(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("X-Request-ID", "provider-123")
         self.end_headers()
+        if scenario in (MESSAGES, RESPONSES):
+            assert "stream_options" not in request
+            initial = {
+                "input_tokens": 4,
+                "output_tokens": 1,
+                "cache_read_input_tokens": 2,
+                "cache_creation_input_tokens": 3,
+                "cache_creation": {"ephemeral_1h_input_tokens": 1},
+            }
+            final = {
+                "input_tokens": 9,
+                "input_tokens_details": {"cached_tokens": 2, "cache_write_tokens": 3},
+                "output_tokens": 7,
+            }
+            chunks = (
+                [
+                    {"type": "message_start", "message": {"model": _MODEL, "usage": initial}},
+                    {"type": "message_delta", "usage": {"output_tokens": 7}},
+                    {"type": "message_stop"},
+                ]
+                if scenario == MESSAGES
+                else [
+                    {"type": "response.completed", "response": {"model": _MODEL, "usage": final}},
+                ]
+            )
+            for chunk in chunks:
+                self.wfile.write(f"event: {chunk['type']}\ndata: {json.dumps(chunk)}\n\n".encode())
+            return
         if scenario == "disconnect":
             self.wfile.write(b": connected\n\n")
             assert self.server.release.wait(timeout=5)
@@ -119,7 +151,7 @@ def test_only_fixed_route_and_model_are_billed_once_at_cached_rates(
     assert audit["requests"] == 2 and audit["http_429"] == 1 and audit["complete"]
     assert rows[-2]["tokens"] == {"input": 6, "cached": 4, "output": 2}
     assert rows[-1]["provider_request_id"] == "provider-123"
-    assert not reconcile(rows, 2e-6)["complete"]
+    assert reconcile(rows, 2e-6)["agreement"] is False
     assert not reconcile(rows[:-1], 994e-9)["complete"]
 
 
@@ -168,3 +200,43 @@ def test_disconnect_before_usage_still_stops_at_limit(proxy: tuple[Gateway, Vend
         sock.shutdown(socket.SHUT_RDWR)
     vendor.release.set()
     assert relay.stopped.wait(timeout=5)
+
+
+@pytest.mark.parametrize("route", [MESSAGES, RESPONSES])
+def test_native_stream_prices_cached_writes_and_final_output_once(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+    route: str,
+) -> None:
+    gateway, _ = proxy
+    gateway.route = route
+    gateway.rates = {"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
+    if route == RESPONSES:
+        gateway.threshold = 8
+    status, body = request(gateway, route, path=route)
+    assert status == 200 and b"[DONE]" not in body
+    assert (b"message_stop" if route == MESSAGES else b"response.completed") in body
+    audit = reconcile(events(capsys), None)
+    assert audit["complete"] and audit["cli_usd"] is None
+    # Four uncached, two hits, three writes, seven generated. Only Responses crosses its session tier.
+    expected = (8 + 2 + 6 + 4 + 70) if route == MESSAGES else (2 * (8 + 2 + 9) + 105)
+    assert audit["observed_usd"] == pytest.approx(expected / 1_000_000)
+
+
+def test_muse_tier_depends_on_one_request_including_cache_hits(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gateway, _ = proxy
+    gateway.route = RESPONSES
+    gateway.limit = None
+    gateway.rates = {"input": 2, "cached": 1, "write": 2, "output": 10}
+    premium = {key: rate * 3 for key, rate in gateway.rates.items()}
+    gateway.request_tier = (9, premium)
+    for _ in range(2):
+        assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
+    normal = (7 * 2 + 2 + 7 * 10) / 1e6
+    assert reconcile(events(capsys), None)["observed_usd"] == pytest.approx(2 * normal)
+    gateway.request_tier = (8, premium)
+    assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
+    assert reconcile(events(capsys), None)["observed_usd"] == pytest.approx(3 * normal)

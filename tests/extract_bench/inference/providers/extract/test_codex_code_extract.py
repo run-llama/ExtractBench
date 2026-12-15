@@ -546,3 +546,33 @@ def test_recompute_cost_leaves_codex_cost_alone_without_usage() -> None:
     raw_output = {"data": {}, "cost_usd": 1.23}
     provider.recompute_cost(raw_output)
     assert raw_output["cost_usd"] == 1.23
+
+
+def test_proxy_bill_survives_missing_cli_counters_and_renormalization(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("openai")
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import _ProxyUsage
+
+    def fake_run(*args: Any) -> tuple[int, str]:
+        _, _, _, workdir, _, trace = args
+        trace.append(json.dumps({"type": "turn.completed"}))
+        (workdir / "output.json").write_text("{}", encoding="utf-8")
+        return 0, ""
+
+    monkeypatch.setattr(Provider, "_run_cli", fake_run)
+    provider = Provider("codex_code_extract", {"model": "gpt-5.4", "api_key": "fixture"})
+    meter = _ProxyUsage()
+    meter.begin()
+    meter.add({"input_tokens": 1000}, 0.0025)
+    events: list[Mapping[str, Any]] = []
+    with bind_provider_event_sink(lambda name, payload: events.append(payload)):
+        raw = provider._run_metered(_pipeline(), _request(str(_png(tmp_path))), meter=meter.snapshot).raw_output
+    provider.recompute_cost(raw)
+    assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE]
+    assert raw[COST_USD] == 0.0025
+    assert [event[COST_USD] for event in events] == [raw[COST_USD]]
+
+    meter.begin()
+    assert meter.snapshot()["unresolved"] == 1

@@ -260,18 +260,24 @@ class InferenceCLI:
                     "codex_deepseek_extract",
                     "codex_glm_extract",
                     "gemini_cli_extract",
+                    "agy_extract",
+                    "muse_code_extract",
                     "pi_extract",
                 }:
-                    raise ValueError(
-                        "--harness_version requires a Claude Code, CodeBuddy, Codex, Gemini CLI, or pi pipeline"
-                    )
+                    raise ValueError("--harness_version requires a coding-agent pipeline")
                 pipeline_spec = pipeline_spec.model_copy(
                     update={"config": {**pipeline_spec.config, HARNESS_VERSION: harness_version}},
                 )
 
             if isolated_image is not None:
-                if pipeline_spec.provider_name not in {"codebuddy_extract", "pi_extract"}:
-                    raise ValueError("--isolated_image currently requires CodeBuddy or pi")
+                if pipeline_spec.provider_name not in {
+                    "codebuddy_extract",
+                    "pi_extract",
+                    "claude_code_extract",
+                    "codex_code_extract",
+                    "muse_code_extract",
+                }:
+                    raise ValueError("--isolated_image requires CodeBuddy, pi, Claude Code, Muse Code or OpenAI Codex")
                 if harness_version is None:
                     raise ValueError("--isolated_image requires --harness_version")
                 # The runner resumes by filename. Keep direct CLI results out of this run.

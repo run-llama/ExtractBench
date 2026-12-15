@@ -21,6 +21,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, stream_proxy
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
     ProviderPermanentError,
@@ -137,8 +138,10 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         last_message_path: Path,
         image_path: Path | None = None,
     ) -> list[str]:
-        muse_home = workdir / ".muse-home"
-        muse_home.mkdir(parents=True, exist_ok=True)
+        isolated = self.base_config.get("isolated_image") is not None
+        muse_home = HOME if isolated else workdir / ".muse-home"
+        if not isolated:
+            muse_home.mkdir(parents=True, exist_ok=True)
         self._thread_state.muse_home = str(muse_home)
         self._thread_state.session_id = str(uuid.uuid4())
         self._thread_state.prompt_path = str(muse_home / "prompt.txt")
@@ -170,6 +173,63 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         if image_path is not None:
             cmd += ["--image", str(image_path)]
         return [*cmd, *self._extra_flags]
+
+    def _run_isolated(
+        self,
+        isolated: IsolatedAgent,
+        cmd: list[str],
+        prompt: str,
+        workdir: Path,
+        staged_name: str,
+        lines: list[str],
+    ) -> tuple[int, str]:
+        if self._meta_api_key is None:
+            raise ProviderConfigError("Isolated Muse requires META_API_KEY")
+        rates = {
+            "input": self._input_price_per_1m,
+            "cached": self._cached_input_price_per_1m,
+            "write": self._input_price_per_1m,
+            "output": self._output_price_per_1m,
+        }
+        long = _MUSE_CODE_LONG_CONTEXT_PRICING_PER_M.get(self._model)
+        tier = None
+        if long is not None:
+            tier = (
+                _LONG_CONTEXT_THRESHOLD_TOKENS,
+                {"input": long[0], "cached": long[1], "write": long[0], "output": long[2]},
+            )
+        export = workdir / "session_export.json"
+        # Run the export in the same private home. An unavailable native report
+        # leaves the CLI status and the sidecar's request journal intact.
+        wrapper = (
+            'session=$1; shift; "$@"; status=$?; '
+            '"$1" export --session "$session" --out /app/session_export.json >&2; exit "$status"'
+        )
+        code, stderr = isolated.run(
+            proxy=stream_proxy(
+                "https://api.meta.ai/v1/responses",
+                self._meta_api_key,
+                self._model,
+                rates,
+                self._max_cost_usd,
+                request_tier=tier,
+            ),
+            cmd=["/bin/sh", "-c", wrapper, "muse-run", self._thread_state.session_id, *cmd, "--base-url", BASE_URL],
+            env={"MUSE_NO_AUTO_UPDATE": "1", _META_ENV_KEY: "local-proxy"},
+            prompt="",
+            workdir=workdir,
+            inputs=[staged_name, "schema.json"],
+            home_files={"prompt.txt": prompt},
+            outputs=["output.json", export.name] + (["citations.json"] if self._evidence_mode else []),
+            lines=lines,
+        )
+        try:
+            calls = _call_usages_from_export(json.loads(export.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+            lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "error": "invalid session export"}))
+        else:
+            lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "calls": calls}))
+        return code, stderr
 
     def _run_cli(
         self,

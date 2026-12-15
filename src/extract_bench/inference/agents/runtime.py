@@ -41,6 +41,33 @@ class Proxy:
     config: Mapping[str, Any] = field(repr=False)
 
 
+def stream_proxy(
+    url: str,
+    key: str,
+    model: str,
+    rates: Mapping[str, float],
+    limit: float | None,
+    *,
+    session_threshold: int | None = None,
+    request_tier: tuple[int, Mapping[str, float]] | None = None,
+) -> Proxy:
+    from urllib.parse import urlsplit
+
+    return Proxy(
+        Path(__file__).with_name("chat.py"),
+        {
+            "url": url,
+            "route": urlsplit(url).path,
+            "key": key,
+            "model": model,
+            "rates": dict(rates),
+            "max_cost_usd": limit,
+            "session_threshold": session_threshold,
+            "request_tier": request_tier,
+        },
+    )
+
+
 def chat_proxy(config: Mapping[str, Any], url: str, key: str, limit: float | None) -> Proxy:
     return Proxy(
         Path(__file__).with_name("chat.py"),

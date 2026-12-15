@@ -91,3 +91,22 @@ def test_agy_home_installs_a_hook_that_denies_web_tools(tmp_path: Path, monkeypa
     (hook,) = group["hooks"]
     output = subprocess.run(["sh", "-c", hook["command"]], capture_output=True, text=True, check=True).stdout
     assert json.loads(output)["decision"] == "deny"
+
+
+def test_terminal_usage_can_be_priced_without_request_recorder_totals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    agent = AgyExtractProvider("agy_extract", {"model": "gemini-4-hydrogen-high"})
+    result = agent._result_event(
+        [
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "usage": {"input_tokens": 1000, "cached_input_tokens": 100, "total_tokens": 1200},
+                },
+            }
+        ]
+    )
+    assert result is not None
+    assert agent._native_cost(result["stats"]) == pytest.approx((900 * 1.5 + 100 * 0.075 + 200 * 7.5) / 1e6)
+    assert agent._native_cost({"usage": {}}) is None

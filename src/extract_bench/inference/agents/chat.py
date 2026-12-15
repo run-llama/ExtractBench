@@ -1,4 +1,4 @@
-"""Trusted Chat Completions sidecar. Runs in a separate, stdlib-only Python image."""
+"""Trusted streaming model sidecar. Runs in a separate, stdlib-only Python image."""
 
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ from typing import Any, cast
 from urllib.parse import urlsplit
 
 PATH = "/v1/chat/completions"
+MESSAGES = "/v1/messages"
+RESPONSES = "/v1/responses"
 
 
 class StreamError(ValueError):
@@ -36,8 +38,47 @@ def token_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any
     if min(prompt, output, cached) < 0 or cached > prompt or prompt + output == 0:
         raise StreamError("invalid_counters")
     counts = {"input": prompt - cached, "cached": cached, "output": output}
+    return priced_tokens(counts, rates)
+
+
+def priced_tokens(counts: dict[str, int], rates: dict[str, float]) -> dict[str, Any]:
+    if any(type(n) is not int or n < 0 for n in counts.values()) or sum(counts.values()) == 0:
+        raise StreamError("invalid_counters")
     cost = sum(Decimal(str(rates[key])) * n for key, n in counts.items()) / 1_000_000
     return {"tokens": counts, "cost_usd": float(cost)}
+
+
+def response_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any]:
+    details = usage.get("input_tokens_details", {})
+    if not isinstance(details, dict):
+        raise StreamError("invalid_details")
+    prompt = usage.get("input_tokens")
+    cached = details.get("cached_tokens", 0)
+    write = details.get("cache_write_tokens", usage.get("cache_write_input_tokens", 0))
+    if type(prompt) is not int or type(cached) is not int or type(write) is not int:
+        raise StreamError("invalid_counters")
+    counts = {"input": prompt - cached - write, "cached": cached, "write": write, "output": usage["output_tokens"]}
+    return priced_tokens(counts, rates)
+
+
+def message_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any]:
+    creation = usage.get("cache_creation") or {}
+    write = usage.get("cache_creation_input_tokens", 0)
+    hourly = creation.get("ephemeral_1h_input_tokens", 0)
+    if type(write) is not int or type(hourly) is not int:
+        raise StreamError("invalid_counters")
+    if any((usage.get("server_tool_use") or {}).values()):
+        raise StreamError("unpriced_tool")
+    return priced_tokens(
+        {
+            "input": usage["input_tokens"],
+            "cached": usage.get("cache_read_input_tokens", 0),
+            "write": write - hourly,
+            "write_hour": hourly,
+            "output": usage["output_tokens"],
+        },
+        rates,
+    )
 
 
 def provider_id(value: object) -> str | None:
@@ -58,6 +99,7 @@ class Stream:
         self.finish: str | None = None
         self.completion_id: str | None = None
         self.done = False
+        self.message: dict[str, Any] | None = None
         self.client_disconnected = False
 
     def observe(self, event: dict[str, Any]) -> None:
@@ -90,6 +132,37 @@ class Stream:
                 else:
                     self.other += 1
 
+    def native(self, path: str, event: dict[str, Any], model: str, rates: dict[str, float]) -> dict[str, Any] | None:
+        """Responses reports a final bill. Messages splits cumulative usage across start and delta."""
+        kind = event["type"]
+        if self.done or kind in ("error", "response.failed"):
+            raise StreamError("unexpected_event")
+        if path == RESPONSES:
+            if kind not in ("response.completed", "response.incomplete"):
+                return None
+            response = event["response"]
+            if response["model"] != model:
+                raise StreamError("unexpected_model")
+            self.done = True
+            self.completion_id = provider_id(response.get("id"))
+            return response_usage(response["usage"], rates)
+        if kind == "message_start":
+            message = event["message"]
+            if message["model"] != model or self.message is not None:
+                raise StreamError("unexpected_model")
+            self.completion_id = provider_id(message.get("id"))
+            self.message = dict(message["usage"])
+            # The initial count includes only the prefix, never the complete output.
+            self.message.pop("output_tokens", None)
+        elif kind == "message_delta" and self.message is not None:
+            self.message.update(event["usage"])
+        elif kind == "message_stop":
+            if self.message is None:
+                raise StreamError("missing_message_start")
+            self.done = True
+            return message_usage(self.message, rates)
+        return None
+
     def result(self) -> dict[str, object]:
         return {
             "done": self.done,
@@ -119,6 +192,13 @@ class Gateway(ThreadingHTTPServer):
             or not self.endpoint.path.startswith("/")
         ):
             raise ValueError("Expected a fixed HTTPS endpoint")
+        self.route = config.get("route", PATH)
+        if self.route not in (PATH, MESSAGES, RESPONSES):
+            raise ValueError("Unsupported proxy route")
+        self.request_tier = config.get("request_tier")
+        self.threshold = config.get("session_threshold")
+        self.session_input = 0
+        self.uplift = Decimal(0)
         self.key = config["key"]
         self.model = config["model"]
         self.rates = config["rates"]
@@ -134,6 +214,27 @@ class Gateway(ThreadingHTTPServer):
     def record(self, request_id: str, phase: str, **fields: Any) -> None:
         with self.lock:
             if phase == "usage":
+                if self.request_tier is not None:
+                    threshold, premium = self.request_tier
+                    tokens = fields["tokens"]
+                    if sum(tokens.values()) - tokens["output"] > threshold:
+                        fields.update(priced_tokens(tokens, premium))
+                        fields["long_context"] = True
+                # Codex applies the long-context adjustment to the full session.
+                if self.threshold is not None:
+                    tokens = fields["tokens"]
+                    self.session_input += sum(tokens.values()) - tokens["output"]
+                    self.uplift += (
+                        sum(
+                            Decimal(str(self.rates[k])) * n * (Decimal("0.5") if k == "output" else 1)
+                            for k, n in tokens.items()
+                        )
+                        / 1_000_000
+                    )
+                    if self.session_input > self.threshold:
+                        fields["session_uplift_usd"] = float(self.uplift)
+                        fields["cost_usd"] += float(self.uplift)
+                        self.uplift = Decimal(0)
                 self.spent += Decimal(str(fields["cost_usd"]))
                 if self.limit is not None and self.spent >= Decimal(str(self.limit)):
                     self.stopped.set()
@@ -146,10 +247,35 @@ class Handler(BaseHTTPRequestHandler):
         # No request paths, headers or diagnostic bodies in logs.
         return
 
+    def do_GET(self) -> None:
+        # Muse resolves the selected model before opening a Responses stream.
+        gateway = cast(Gateway, self.server)
+        if gateway.endpoint.hostname != "api.meta.ai" or self.path != "/muse-code/models":
+            self.send_error(404)
+            return
+        upstream = gateway.upstream()
+        try:
+            upstream.request("GET", self.path, headers={"Authorization": f"Bearer {gateway.key}"})
+            response = upstream.getresponse()
+            if response.status != 200:
+                self.send_error(502)
+                return
+            catalog = response.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(catalog)))
+            self.end_headers()
+            self.wfile.write(catalog)
+        finally:
+            upstream.close()
+
     def do_POST(self) -> None:
         gateway = cast(Gateway, self.server)
         self.connection.settimeout(60)
-        if self.path != PATH or self.headers.get("Transfer-Encoding") is not None:
+        if (
+            self.path not in ({MESSAGES, MESSAGES + "?beta=true"} if gateway.route == MESSAGES else {gateway.route})
+            or self.headers.get("Transfer-Encoding") is not None
+        ):
             self.send_error(400)
             return
         try:
@@ -165,7 +291,21 @@ class Handler(BaseHTTPRequestHandler):
         if gateway.stopped.is_set():
             self.send_error(402)
             return
-        body["stream_options"] = {"include_usage": True}
+        if gateway.route == PATH:
+            body["stream_options"] = {"include_usage": True}
+        elif (
+            body.get("service_tier") not in (None, "auto", "default", "standard_only") or body.get("speed") is not None
+        ):
+            self.send_error(400)
+            return
+        headers = {"Content-Type": "application/json"}
+        if gateway.route == MESSAGES:
+            headers["x-api-key"] = gateway.key
+            headers["anthropic-version"] = "2023-06-01"
+            if "anthropic-beta" in self.headers:
+                headers["anthropic-beta"] = self.headers["anthropic-beta"]
+        else:
+            headers["Authorization"] = f"Bearer {gateway.key}"
         upstream = gateway.upstream()
         call = uuid.uuid4().hex
         started = time.monotonic()
@@ -180,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
                 "POST",
                 gateway.endpoint.path,
                 body=json.dumps(body).encode(),
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {gateway.key}"},
+                headers=headers,
             )
             response = upstream.getresponse()
             status = response.status
@@ -202,7 +342,7 @@ class Handler(BaseHTTPRequestHandler):
             for line in response:
                 if line.startswith(b"data:"):
                     payload = line[5:].strip()
-                    if payload == b"[DONE]":
+                    if payload == b"[DONE]" and gateway.route == PATH:
                         stream.done = True
                         if not charged:
                             if stream.content + stream.reasoning + stream.tools > 0:
@@ -218,22 +358,29 @@ class Handler(BaseHTTPRequestHandler):
                     if event.get("model", gateway.model) != gateway.model:
                         raise StreamError("unexpected_model")
                     stream.observe(event)
-                    if event.get("usage") is not None:
+                    if gateway.route != PATH:
+                        bill = stream.native(gateway.route, event, gateway.model, gateway.rates)
+                        if bill is not None:
+                            gateway.record(call, "usage", **bill)
+                            charged = True
+                    elif event.get("usage") is not None:
                         if charged or not isinstance(event["usage"], dict):
                             raise StreamError("invalid_or_duplicate_usage")
                         counts = token_usage(event["usage"], gateway.rates)
                         gateway.record(call, "usage", **counts)
                         charged = True
-                elif line.strip() != b"" and not line.startswith(b":"):
+                elif line.strip() != b"" and not line.startswith((b":", b"event:")):
                     raise StreamError("unexpected_event")
                 if not stream.client_disconnected:
                     try:
                         self.wfile.write(line)
                     except OSError:
                         stream.client_disconnected = True
+                if stream.done:
+                    break
             if not stream.done:
                 raise StreamError("incomplete_stream")
-        except (OSError, ValueError, TypeError, KeyError, http.client.HTTPException) as exc:
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, http.client.HTTPException) as exc:
             reason = str(exc) if isinstance(exc, StreamError) else type(exc).__name__
             self.close_connection = True
         finally:
@@ -253,7 +400,7 @@ class Handler(BaseHTTPRequestHandler):
             upstream.close()
         if stream.done and not stream.client_disconnected:
             try:
-                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.write(b"data: [DONE]\n\n" if gateway.route == PATH else b"\n")
             except OSError:
                 self.close_connection = True
 
@@ -261,7 +408,14 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     config = json.loads(sys.stdin.readline())
     with Gateway((socket.gethostbyname("model-gateway"), 8080), config) as gateway:
-        gateway.record("", "ready", model=gateway.model, usd_per_million=gateway.rates)
+        gateway.record(
+            "",
+            "ready",
+            model=gateway.model,
+            usd_per_million=gateway.rates,
+            request_tier=gateway.request_tier,
+            session_threshold=gateway.threshold,
+        )
         thread = threading.Thread(target=gateway.serve_forever)
         thread.start()
         sys.stdin.read()

@@ -10,10 +10,30 @@ from pathlib import Path
 from typing import Any
 
 from extract_bench.inference.cost_accounting import record_response_cost
-from extract_bench.inference.providers.base import ProviderPermanentError
 
 
-def reconcile(events: Sequence[Mapping[str, Any]], reported: float | None) -> dict[str, Any]:
+def compare_bills(
+    observed: float | None, reported: float | None, *, meter_complete: bool, cli_complete: bool
+) -> dict[str, Any]:
+    """The harness may omit or misstate its bill. Only request coverage determines completeness."""
+    meter_complete = meter_complete and observed is not None
+    cli_complete = cli_complete and reported is not None
+    agreement = None
+    if meter_complete and cli_complete and observed is not None and reported is not None:
+        # Allow for the order of floating point sums across turns.
+        agreement = math.isclose(observed, reported, rel_tol=1e-12, abs_tol=1e-12)
+    return {
+        "observed_usd": observed,
+        "cli_usd": reported,
+        "cli_complete": cli_complete,
+        "agreement": agreement,
+        "complete": meter_complete,
+    }
+
+
+def reconcile(
+    events: Sequence[Mapping[str, Any]], reported: float | None, *, cli_complete: bool = True, truncated: bool = False
+) -> dict[str, Any]:
     """Sum distinct requests once. In-flight and ambiguous calls remain unresolved."""
     requests: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
     for event in events:
@@ -31,15 +51,12 @@ def reconcile(events: Sequence[Mapping[str, Any]], reported: float | None) -> di
         elif phases != ["start", "usage", "end"] or rows[-1]["reason"] is not None:
             unresolved += 1
     total = math.fsum(charges) if len(charges) > 0 else None
-    # CLI token totals and per-request charges can have different float summation order.
-    matched = total is not None and reported is not None and math.isclose(total, reported, rel_tol=1e-12, abs_tol=1e-12)
     return {
         "requests": len(requests),
         "http_429": rejected,
         "unresolved": unresolved,
-        "observed_usd": total,
-        "cli_usd": reported,
-        "complete": unresolved == 0 and matched,
+        "truncated": truncated,
+        **compare_bills(total, reported, meter_complete=unresolved == 0 and not truncated, cli_complete=cli_complete),
     }
 
 
@@ -49,26 +66,35 @@ def record_agent_cost(
     usage: Mapping[str, Any],
     *,
     complete: bool,
+    meter: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
+    if meter is not None:
+        audit = compare_bills(
+            meter["cost_usd"],
+            reported,
+            meter_complete=meter["unresolved"] == 0,
+            cli_complete=complete,
+        )
+        audit.update(requests=meter["requests"], unresolved=meter["unresolved"])
+        return {**_record_bill(audit, usage), "_proxy_usage": dict(meter)}
     if journal is None:
-        return record_response_cost(reported, usage, complete=complete)
+        return {**record_response_cost(reported, usage, complete=complete), "cost_source": "cli"}
+    truncated = False
     rows = []
     if journal.is_file():
         with journal.open(encoding="utf-8") as stream:
             for line in stream:
                 if not line.endswith("\n"):
                     # Cancellation during a write leaves the last call open.
-                    complete = False
+                    truncated = True
                     break
                 rows.append(json.loads(line))
-    audit = reconcile(rows, reported)
+    audit = reconcile(rows, reported, cli_complete=complete, truncated=truncated)
+    return _record_bill(audit, usage)
+
+
+def _record_bill(audit: Mapping[str, Any], usage: Mapping[str, Any]) -> dict[str, Any]:
     # Both sources describe the same attempt. Never add them together.
-    audit["complete"] = complete and audit["complete"]
-    amount = audit["observed_usd"] if audit["observed_usd"] is not None else reported
+    amount = audit["observed_usd"] if audit["observed_usd"] is not None else audit["cli_usd"]
     ledger = record_response_cost(amount, {**usage, "proxy": audit}, complete=audit["complete"])
-    return {**ledger, "proxy": audit}
-
-
-def check_agent_cost(accounting: Mapping[str, Any]) -> None:
-    if "proxy" in accounting and not accounting["proxy"]["complete"]:
-        raise ProviderPermanentError("Unreconciled agent cost", debug_payload={"proxy": accounting["proxy"]})
+    return {**ledger, "proxy": audit, "cost_source": "proxy" if audit["observed_usd"] is not None else "cli"}

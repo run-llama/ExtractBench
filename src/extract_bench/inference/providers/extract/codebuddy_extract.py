@@ -35,8 +35,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.ledger import check_agent_cost, record_agent_cost
-from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, chat_proxy
+from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, chat_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, USAGE
 from extract_bench.inference.limits import execution_budget
@@ -109,9 +109,13 @@ _EMPTY_USAGE = {
 
 
 def _normalize_usage(raw_usage: Mapping[str, Any]) -> dict[str, int]:
+    if not all(key in raw_usage for key in ("input_tokens", "output_tokens")):
+        raise ValueError("Incomplete CodeBuddy usage")
     input_tokens = int(raw_usage.get("input_tokens", 0) or 0)
     cache_read = int(raw_usage.get("cache_read_input_tokens", 0) or 0)
     output_tokens = int(raw_usage.get("output_tokens", 0) or 0)
+    if min(input_tokens, cache_read, output_tokens) < 0 or cache_read > input_tokens:
+        raise ValueError("Invalid CodeBuddy counters")
     return {
         "input_tokens": input_tokens,
         "uncached_input_tokens": max(0, input_tokens - cache_read),
@@ -134,7 +138,8 @@ def _stage_update(event: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]] | N
     """Return ``(stage id, usage)`` for a per-stage ``usage_update`` event."""
     if event.get("type") != "system" or event.get("subtype") != "usage_update":
         return None
-    turn_usage = (event.get("_meta") or {}).get(_TURN_USAGE_KEY)
+    meta = event.get("_meta")
+    turn_usage = meta.get(_TURN_USAGE_KEY) if isinstance(meta, dict) else None
     if not isinstance(turn_usage, dict) or turn_usage.get("kind") != "stage":
         return None
     stage = turn_usage.get("stage")
@@ -143,7 +148,7 @@ def _stage_update(event: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]] | N
     return None
 
 
-def usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, int], bool, bool]:
+def _usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, int], bool, bool]:
     """Return ``(usage, observed, complete)`` from a CodeBuddy stream-json trace.
 
     The terminal ``result`` event carries the run total. Without it (a killed or
@@ -163,9 +168,11 @@ def usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, in
             stages[update[0]] = update[1]
             continue
         if event.get("type") == "system" and event.get("subtype") == "usage_update":
-            turn_usage = (event.get("_meta") or {}).get(_TURN_USAGE_KEY)
+            meta = event.get("_meta")
+            turn_usage = meta.get(_TURN_USAGE_KEY) if isinstance(meta, dict) else None
             if isinstance(turn_usage, dict) and turn_usage.get("kind") == "snapshot":
-                total = (turn_usage.get("total") or {}).get(USAGE)
+                snapshot_total = turn_usage.get("total")
+                total = snapshot_total.get(USAGE) if isinstance(snapshot_total, dict) else None
                 if isinstance(total, dict):
                     snapshot = total
     if stages:
@@ -173,6 +180,14 @@ def usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, in
     if snapshot is not None:
         return _normalize_usage(snapshot), True, False
     return dict(_EMPTY_USAGE), False, False
+
+
+def usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, int], bool, bool]:
+    """Invalid native counters must leave an independent request ledger usable."""
+    try:
+        return _usage_from_events(events)
+    except (ValueError, TypeError, OverflowError):
+        return dict(_EMPTY_USAGE), False, False
 
 
 def tool_usage_from_events(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -550,10 +565,11 @@ class CodeBuddyExtractProvider(Provider):
             raise ProviderConfigError(f"{self._api_key_env} is required for codebuddy_extract.")
 
         started_at = datetime.now()
-        image = self.base_config.get("isolated_image")
-        isolated = IsolatedAgent(image, request.artifact_dir) if image is not None else None
-        journal = isolated.journal if isolated is not None else None
-        harness = self._harness.prepare(pipeline, request, isolated=isolated)
+        harness, isolated, journal = self._harness.prepare_attempt(
+            pipeline,
+            request,
+            self.base_config.get("isolated_image"),
+        )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -613,7 +629,6 @@ class CodeBuddyExtractProvider(Provider):
                     complete=complete and returncode == 0,
                 )
                 self._raise_for_status(returncode, events, stderr_tail)
-                check_agent_cost(accounting)
                 data = self._read_output_json(output_path)
                 if self._evidence_mode:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")

@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from extract_bench.inference.agents.ledger import compare_bills
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
@@ -221,23 +222,11 @@ class GeminiCliExtractProvider(Provider):
         tool_usage: dict[str, Any],
     ) -> tuple[int, str]:
         """Run the CLI with no time limit of its own; the runner's per-file timeout cancels it."""
-        # Personal Google credentials and inherited endpoint/header overrides must
-        # never bypass the recorder or change the configured upstream route.
-        excluded = {
-            "GOOGLE_API_KEY",
-            "GOOGLE_GEMINI_API_KEY",
-            "GEMINI_API_KEY",
-            "GOOGLE_GENAI_USE_VERTEXAI",
-            "GOOGLE_GEMINI_BASE_URL",
-            "GOOGLE_VERTEX_BASE_URL",
-            "GEMINI_CLI_CUSTOM_HEADERS",
-            "GEMINI_API_KEY_AUTH_MECHANISM",
-        }
-        env = {k: v for k, v in os.environ.items() if k not in excluded}
-        env.update(self._cli_env(home, base_url))
+        # Only the recorder receives provider credentials. Child tools inherit this environment.
+        env = {"PATH": os.environ["PATH"], "HOME": str(home), **self._cli_env(home, base_url)}
 
         for name in ("NO_PROXY", "no_proxy"):
-            env[name] = ",".join(filter(None, [env.get(name), "127.0.0.1", "localhost"]))
+            env[name] = ",".join(filter(None, [os.environ.get(name), "127.0.0.1", "localhost"]))
 
         # stderr -> file, never an undrained PIPE (see claude_code_extract).
         stderr_path = home / "gemini_stderr.log"
@@ -396,6 +385,24 @@ class GeminiCliExtractProvider(Provider):
             "evidence_mode": self._evidence_mode,
         }
 
+    def _native_cost(self, stats: Any) -> float | None:
+        """Price only recognizable CLI counters on a single rate tier."""
+        if not isinstance(stats, dict) or self._model.startswith("gemini-3.1-pro-preview"):
+            return None
+        tokens = stats.get("usage", stats)
+        if not isinstance(tokens, dict):
+            return None
+        if "promptTokenCount" in tokens:
+            return cost_from_request_usage(self._model, tokens)
+        return cost_from_request_usage(
+            self._model,
+            {
+                "promptTokenCount": tokens.get("input_tokens"),
+                "cachedContentTokenCount": tokens.get("cached", tokens.get("cached_input_tokens", 0)),
+                "totalTokenCount": tokens.get("total_tokens"),
+            },
+        )
+
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.artifact_dir is None:
             raise ProviderConfigError("Gemini CLI requires an artifact directory; use the benchmark runner")
@@ -520,6 +527,7 @@ class GeminiCliExtractProvider(Provider):
         stats = result_event.get("stats") or {}
         accounting = transport.summary()
         cost_usd = accounting["known_cost_usd"]
+        native = self._native_cost(stats)
         raw_output: dict[str, Any] = {
             "data": data,
             "harness": harness,
@@ -528,6 +536,13 @@ class GeminiCliExtractProvider(Provider):
             "num_pages": num_pages,
             "cost_usd": cost_usd,
             "_cost_complete": accounting["cost_complete"],
+            "cost_source": "proxy",
+            "proxy": compare_bills(
+                cost_usd,
+                native,
+                meter_complete=accounting["cost_complete"],
+                cli_complete=native is not None,
+            ),
             "request_retry_observed": request_retry_observed,
             "cost_per_page_usd": cost_usd / num_pages if cost_usd is not None and num_pages > 0 else None,
             "trace_path": str(trace.path),

@@ -2,8 +2,41 @@
 
 The `--isolated_image` option runs one document per Docker container with a
 separate model proxy. CodeBuddy Code and pi support this option for streaming
-Chat Completions. Other providers reject the flag. Omitting it keeps the
-existing local CLI execution path.
+Chat Completions. OpenAI Codex and Muse Code use Responses. Claude Code
+uses Messages. Other providers reject the flag. Omitting it
+keeps local CLI execution available.
+
+## Cost coverage
+
+The runner keeps the agent report and independent request measurements for
+the same attempt. The two reports can share an upstream provider's counters.
+An omitted provider usage event can therefore affect both.
+
+| Agent | Native evidence | Independent measurement |
+| --- | --- | --- |
+| CodeBuddy | Terminal token totals or partial stage updates | Isolated Chat Completions |
+| pi | Per-turn cost at configured rates | Isolated Chat Completions |
+| OpenAI Codex | Turn counters | Isolated Responses |
+| Claude Code | Terminal USD | Isolated Messages |
+| Codex with DeepSeek or GLM | Turn counters | Built-in Chat Completions translator |
+| Gemini CLI and Antigravity | Terminal statistics, priced when recognizable on a single tier | Built-in Gemini request recorder |
+| Muse Code | Per-call session export | Isolated Responses |
+
+The built-in recorders run outside the CLI but share its host. Only the
+isolated mode enforces a separate network and filesystem. Direct execution
+of CodeBuddy, pi, OpenAI Codex, Muse Code and Claude Code uses CLI accounting
+alone. Muse terminal events can exclude background calls, so the native
+bill comes from the session export.
+
+Read `cost_usd` once. The `cost_source` field identifies the source used.
+When a recorder is configured, `proxy.observed_usd` and `proxy.cli_usd`
+retain both amounts. `proxy.agreement` is true or false only for two complete
+reports. A null value indicates that comparison was unavailable. A complete
+request bill remains authoritative when native accounting is missing,
+partial or contradictory. A provider gap leaves `_cost_complete=false`
+even when the two subtotals match. Preserve usable predictions independently
+of billing coverage. Keep incomplete bills out of complete spend totals.
+
 
 ## Run a pinned CLI
 
@@ -30,6 +63,20 @@ EXTRACT_BENCH_TEST_IMAGE=extract-codebuddy:2.191.1 uv run --locked pytest \
   tests/extract_bench/inference/test_agent_{isolation,proxy}.py
 ```
 
+For Muse Code, install the pinned Linux binary as `muse` in an image
+meeting the runtime requirements below. Set `META_API_KEY` on the controller.
+The proxy permits one additional route, `GET /muse-code/models`, for the
+model catalog. The session export runs in the same container as extraction.
+Ember 1.0's long-context rate applies separately to each request.
+
+For Codex and Claude Code build the same image with the pinned
+`@openai/codex@X.Y.Z` or `@anthropic-ai/claude-code@X.Y.Z` package.
+Supply `CODEX_API_KEY` or `ANTHROPIC_API_KEY` in the controller environment
+and select the matching pipeline and CLI version. The sidecar restricts
+each session to its configured model, endpoint and standard pricing.
+Unsupported helper models, nonstreaming calls and alternate service tiers
+can cause CLI failures. Test the pinned CLI before running a dataset.
+
 The next commands use paid inference. Set `TENCENT_TOKENHUB_API_KEY` in the
 controller environment. Choose the supported CLI and supply its exact version.
 
@@ -55,18 +102,18 @@ a unique `*.requests.jsonl` journal. Group its rows by `request_id`.
 
 - `ready` records the model and list rates. `start` precedes each upstream request.
 - `usage` records uncached input, cached input, output tokens and USD for that
-  request. The adapter treats absent cache details as zero cached tokens.
+  request. Absent cache details count as zero cached tokens. Messages
+  combines initial and final cumulative counters. Responses attributes a
+  Codex session tier adjustment to the request that crosses the threshold.
 - `end` includes HTTP status, available provider IDs, elapsed time, completion
   and disconnect flags, and counts of text, reasoning and tool deltas.
-  Delta counts measure activity. They cannot recover token counts.
+  Chat Completions delta counts measure activity. They cannot recover token counts.
 - HTTP 429 rejections are counted separately. A 200 stream ending without
   usage remains unresolved even when no output was observed. The proxy
   blocks further calls on that attempt if a request lacks usage outside
   an explicit HTTP 429. Sibling documents have separate proxies.
 
-The controller prices observed requests once and checks the sum against
-the agent's terminal accounting. Incomplete or conflicting costs prevent a
-clean success. The journal retains observed spend on failure. List cost
+The journal retains observed spend on failure. List cost
 can differ from the provider invoice. In-flight calls and missing counters
 can exceed an observed spending limit.
 
