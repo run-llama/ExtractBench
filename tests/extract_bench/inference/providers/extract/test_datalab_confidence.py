@@ -1,4 +1,4 @@
-"""Fast extraction keeps its result when optional confidence polling fails."""
+"""Datalab returns inline confidence or a separate legacy scoring job."""
 
 import asyncio
 import json
@@ -90,6 +90,8 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
             "extraction_score_average": None,
             "extraction_scoring_status": "partial",
         }
+        if outcome in ("turbo", "override", "no_cost"):
+            initial["extraction_scoring_status"] = None
         scored = {
             **initial,
             "extraction_schema_json": '{"total":10,"total_score":{"score":3}}',
@@ -111,7 +113,7 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
         async def poll(request: web.Request) -> web.Response:
             calls["poll"] += 1
             clock["now"] += 2.0 if calls["poll"] == 1 else 5.0
-            if outcome in ("inline", "complete_without_average", "unscored") or (
+            if outcome in ("inline", "balanced", "accurate", "complete_without_average", "unscored") or (
                 outcome == "partial_then_inline" and calls["poll"] > 1
             ):
                 if calls["poll"] > (2 if outcome == "partial_then_inline" else 1):
@@ -215,9 +217,13 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
                 assert result[COST_PER_PAGE_USD] == pytest.approx(0.017)
             if outcome not in ("turbo", "override"):
                 assert "datalab_pricing" not in result
-            if extraction_mode != "fast":
+            if outcome in ("inline", "balanced", "accurate", "turbo", "override", "no_cost", "unscored"):
                 assert "confidence_wait_ms" not in result
-                assert datalab._build_field_citations(json.loads(result["extraction_schema_json"]), {}) == []
+                citations = datalab._build_field_citations(json.loads(result["extraction_schema_json"]), {})
+                if outcome in ("inline", "balanced", "accurate"):
+                    assert [(c.field_path, c.confidence) for c in citations] == [("total", 0.8123)]
+                else:
+                    assert citations == []
                 return
             assert result["confidence_wait_ms"] == (expected_polls - 1) * 5000
             if outcome in ("scores", "signed", "ready", "delayed"):
@@ -226,9 +232,9 @@ def test_extraction_survives_optional_scoring_with_separate_timing(
                 assert [(citation.field_path, citation.confidence, citation.bbox) for citation in citations] == [
                     ("total", 0.5, None)
                 ]
-            elif outcome in ("inline", "partial_then_inline", "unscored", "complete_without_average"):
+            elif outcome in ("partial_then_inline", "complete_without_average"):
                 citations = datalab._build_field_citations(json.loads(result["extraction_schema_json"]), {})
-                if outcome in ("inline", "partial_then_inline"):
+                if outcome == "partial_then_inline":
                     assert [(c.field_path, c.confidence) for c in citations] == [("total", 0.8123)]
                     assert result.get("extraction_scoring_status") is None
                 else:

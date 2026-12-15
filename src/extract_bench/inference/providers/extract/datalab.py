@@ -80,7 +80,7 @@ class ConfidencePollingStatusValues:
 
 
 def _confidence_polling_status(response: Mapping[str, Any]) -> ConfidencePollingStatus | None:
-    """Only a partial legacy scoring job needs another poll. Flash returns confidence inline."""
+    """Only a partial legacy scoring job needs another poll. Lumen returns confidence inline."""
     scoring = response.get("extraction_scoring_status")
     if scoring == "failed":
         return ConfidencePollingStatusValues.SCORING_FAILED
@@ -154,7 +154,7 @@ class DatalabExtractProvider(Provider):
               ``accurate``. Omit to use Datalab’s default; ``mode`` is a legacy alias.
             - ``extraction_mode``: Extraction mode — ``turbo`` / ``fast`` / ``balanced`` /
               ``accurate``. Turbo skips parsing and returns no citations or scores.
-              Fast mode reads inline confidence or waits for partial legacy scores.
+              Fast, balanced and accurate return inline field confidence.
             - ``max_pages``: Maximum number of pages to process (optional).
             - ``page_range``: Comma-separated page ranges (e.g. ``"0-2,4"``).
             - ``output_format``: Conversion output format the extract endpoint
@@ -255,7 +255,10 @@ class DatalabExtractProvider(Provider):
                 stage="extract",
                 raw_output=raw_response,
             )
-            if self._extraction_mode == "fast":
+            if (
+                raw_response.get("extraction_scoring_status") is not None
+                or raw_response.get("extraction_score_average") is not None
+            ):
                 raw_response = await self._wait_for_confidence(
                     raw_response,
                     base_url=client.base_url,
@@ -328,7 +331,7 @@ class DatalabExtractProvider(Provider):
             budget = execution_budget()
             request_id = completed.get("request_id")
             if not isinstance(request_id, str) or request_id == "":
-                raise ValueError("Completed Fast extraction is missing its request_id")
+                raise ValueError("Completed extraction with partial scoring is missing its request_id")
             url = f"{base_url.rstrip('/')}/api/v1/extract/{quote(request_id, safe='')}"
             async with aiohttp.ClientSession() as session:
                 while True:
@@ -694,7 +697,7 @@ def _build_field_citations(
 ) -> list[FieldCitation]:
     """Read vendor signals from the response, including historical snapshots.
 
-    Flash reports continuous confidence on fields and scalar array items.
+    Lumen reports continuous confidence on fields and scalar array items.
     For verification, PASS and FAIL_CITATIONS confirm the value. Value failures score 0.
     Missing or pending verification is unscored. Container signals stay on
     their own paths without propagating to children. Array paths use brackets
