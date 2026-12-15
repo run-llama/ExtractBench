@@ -110,8 +110,12 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 |---|---|---|
 | % Perfect | `Perfect_Documents` | `Perfect_Documents_No_Time_Limit` |
 | Value F1 | `Value_F1` | `Value_F1_No_Time_Limit` |
+| Value precision | `Value_Precision` | `Value_Precision_No_Time_Limit` |
+| Value recall | `Value_Recall` | `Value_Recall_No_Time_Limit` |
 | Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
 | Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
+
+Report mean wall-clock seconds per document in `Latency_S_Per_Doc` for each challenge and `all`. Use the [shared ExtractBench latency convention](../README.md#leaderboards).
 
 Score columns above are percentages. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
