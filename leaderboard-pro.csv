@@ -1,134 +1,134 @@
-Provider,Category,Pipeline,Reasoning,include_in_rankings,Challenge,Documents,Grounding_Documents,Perfect_Documents,Value_F1,Word_Grounding,Page_Grounding,Cost_Per_Page,Grounding_Added_Cost_Per_Page,Confidence_Added_Cost_Per_Page,Confidence_Coverage,Confidence_AUGRC,Perfect_Documents_No_Time_Limit,Value_F1_No_Time_Limit,Word_Grounding_No_Time_Limit,Page_Grounding_No_Time_Limit,Latency_S_Per_Doc,Latency_Documents
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,all,100,81,51.00,74.87,45.29,56.85,0.412000,0,,,,60.00,91.49,59.62,72.79,1019.256,99
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,interpretation_rules,22,22,22.73,58.11,43.44,46.23,0.093700,0,,,,31.82,92.93,72.47,76.41,1464.151,21
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,custom_terminology,14,14,35.71,55.62,33.25,38.09,0.070000,0,,,,71.43,98.45,54.96,61.68,1637.092,14
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,conditional_aggregation,12,9,33.33,56.11,25.93,29.63,0.057100,0,,,,33.33,56.11,25.93,29.63,587.008,12
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,relational_diagrams,20,19,80.00,88.19,61.34,67.55,0.127400,0,,,,90.00,98.19,71.87,78.08,1132.645,20
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,charts_and_maps,25,10,80.00,97.78,76.18,96.06,0.078000,0,,,,80.00,97.78,76.18,96.06,405.635,25
-Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,long_single_pages,7,7,14.29,78.28,12.36,77.65,4.665100,0,,,,14.29,92.13,15.02,91.51,1057.441,7
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,all,100,81,32.00,73.62,40.47,53.00,0.199800,0,,,,33.00,84.69,46.11,64.07,877.412,97
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,interpretation_rules,22,22,22.73,58.17,44.74,46.93,0.043300,0,,,,22.73,86.85,59.84,66.33,1336.938,21
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,custom_terminology,14,14,7.14,81.73,33.41,66.55,0.038600,0,,,,14.29,95.96,37.47,80.69,1092.870,14
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,conditional_aggregation,12,9,33.33,64.57,25.40,29.10,0.026800,0,,,,33.33,64.57,25.40,29.10,492.313,12
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,relational_diagrams,20,19,55.00,83.80,46.46,52.45,0.060600,0,,,,55.00,83.80,46.46,52.45,902.428,18
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,charts_and_maps,25,10,44.00,88.04,64.87,78.41,0.047900,0,,,,44.00,88.04,64.87,78.41,372.619,25
-Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,long_single_pages,7,7,0.00,40.93,9.48,40.93,2.188200,0,,,,0.00,80.44,19.13,79.71,1466.600,7
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,all,100,81,3.00,7.75,6.45,7.77,0.019442,0,,,,6.00,49.41,29.90,43.47,4873.041,74
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,interpretation_rules,22,22,0.00,19.35,19.88,19.97,0.003556,0,,,,0.00,61.75,41.97,50.41,4414.022,17
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,custom_terminology,14,14,0.00,0.00,0.00,0.00,0.019797,0,,,,0.00,50.13,29.45,45.57,6183.534,8
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,conditional_aggregation,12,9,0.00,2.14,0.00,0.00,0.019112,0,,,,8.33,48.99,16.30,24.44,5181.526,12
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,relational_diagrams,20,19,5.00,5.00,0.00,5.26,0.012787,0,,,,10.00,37.31,30.61,39.55,4442.354,11
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,charts_and_maps,25,10,8.00,8.95,8.50,9.00,0.013964,0,,,,12.00,52.81,28.50,57.57,4585.923,22
-CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.135676,0,,,,0.00,32.34,10.45,32.39,6040.974,4
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,all,100,81,58.00,94.53,70.97,79.10,0.952000,0,,,,58.00,95.53,72.19,80.34,558.794,100
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,interpretation_rules,22,22,27.27,92.58,87.67,88.87,0.170300,0,,,,27.27,97.12,92.15,93.41,761.487,22
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,custom_terminology,14,14,64.29,99.51,63.53,63.62,0.141700,0,,,,64.29,99.51,63.53,63.62,680.363,14
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,conditional_aggregation,12,9,58.33,83.07,33.33,33.33,0.175900,0,,,,58.33,83.07,33.33,33.33,426.141,12
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,relational_diagrams,20,19,80.00,98.02,87.07,88.80,0.192700,0,,,,80.00,98.02,87.07,88.80,471.487,20
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,charts_and_maps,25,10,64.00,94.72,87.78,87.78,0.150800,0,,,,64.00,94.72,87.78,87.78,324.528,25
-Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,long_single_pages,7,7,57.14,99.73,14.05,99.52,11.389700,0,,,,57.14,99.73,14.05,99.52,992.133,7
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,all,100,81,0.00,48.75,44.27,60.78,0.011400,0,,,,0.00,53.06,47.59,65.23,840.607,100
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,interpretation_rules,22,22,0.00,68.05,50.91,63.08,0.003100,0,,,,0.00,71.92,52.72,65.49,954.999,22
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,custom_terminology,14,14,0.00,54.72,33.41,55.82,0.002900,0,,,,0.00,73.37,44.13,72.15,1120.789,14
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,conditional_aggregation,12,9,0.00,30.37,18.20,30.05,0.003800,0,,,,0.00,30.37,18.20,30.05,746.592,12
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,relational_diagrams,20,19,0.00,35.38,52.90,73.59,0.004100,0,,,,0.00,39.59,57.04,77.74,774.645,20
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,charts_and_maps,25,10,0.00,55.05,82.96,90.88,0.005100,0,,,,0.00,55.05,82.96,90.88,697.895,25
-Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,long_single_pages,7,7,0.00,23.44,0.00,25.18,0.111100,0,,,,0.00,23.44,0.00,25.18,780.049,7
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,all,100,81,12.00,74.06,63.96,72.26,0.138600,0,,,,12.00,75.06,65.05,73.49,409.579,100
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,interpretation_rules,22,22,9.09,86.90,78.01,81.24,0.025000,0,,,,9.09,91.43,82.02,85.73,737.095,22
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,custom_terminology,14,14,14.29,86.56,54.18,56.29,0.016300,0,,,,14.29,86.56,54.18,56.29,519.705,14
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,conditional_aggregation,12,9,8.33,40.45,32.19,32.19,0.013600,0,,,,8.33,40.45,32.19,32.19,177.526,12
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,relational_diagrams,20,19,25.00,75.11,80.28,83.35,0.022000,0,,,,25.00,75.11,80.28,83.35,287.127,20
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,charts_and_maps,25,10,4.00,65.58,75.67,75.67,0.014500,0,,,,4.00,65.58,75.67,75.67,135.150,25
-Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,long_single_pages,7,7,14.29,93.64,19.17,92.60,1.730400,0,,,,14.29,93.64,19.17,92.60,887.762,7
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,all,100,81,11.00,51.30,52.72,56.53,0.026200,0,,,,11.00,51.30,52.72,56.53,135.989,100
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,interpretation_rules,22,22,9.09,58.72,53.05,55.86,0.004300,0,,,,9.09,58.72,53.05,55.86,141.045,22
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,custom_terminology,14,14,7.14,55.94,40.56,44.15,0.006400,0,,,,7.14,55.94,40.56,44.15,238.217,14
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,conditional_aggregation,12,9,16.67,43.04,24.78,28.48,0.009100,0,,,,16.67,43.04,24.78,28.48,156.285,12
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,relational_diagrams,20,19,5.00,39.42,78.63,80.56,0.007500,0,,,,5.00,39.42,78.63,80.56,120.416,20
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,charts_and_maps,25,10,20.00,65.46,81.85,81.85,0.007200,0,,,,20.00,65.46,81.85,81.85,94.149,25
-Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,long_single_pages,7,7,0.00,16.20,0.00,18.05,0.284800,0,,,,0.00,16.20,0.00,18.05,74.770,7
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,all,100,81,27.00,74.19,60.16,64.80,0.040600,0,,,,27.00,74.19,60.16,64.80,255.807,100
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,interpretation_rules,22,22,9.09,67.53,63.57,65.50,0.008900,0,,,,9.09,67.53,63.57,65.50,306.994,22
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,custom_terminology,14,14,14.29,89.19,53.66,55.23,0.011000,0,,,,14.29,89.19,53.66,55.23,436.109,14
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,conditional_aggregation,12,9,25.00,63.55,29.63,29.63,0.010300,0,,,,25.00,63.55,29.63,29.63,189.821,12
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,relational_diagrams,20,19,30.00,74.38,79.43,81.38,0.013800,0,,,,30.00,74.38,79.43,81.38,259.290,20
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,charts_and_maps,25,10,56.00,87.68,94.11,95.11,0.010200,0,,,,56.00,87.68,94.11,95.11,147.424,25
-Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,long_single_pages,7,7,0.00,34.57,0.89,38.63,0.436700,0,,,,0.00,34.57,0.89,38.63,224.576,7
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,all,100,81,42.00,80.16,42.44,53.83,0.073440,0,0,0.39,0.058327055312,42.00,82.45,45.01,56.55,519.006,100
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,interpretation_rules,22,22,18.18,93.86,67.03,74.62,0.034371,0,0,0.22,0.058131856936,18.18,93.86,67.03,74.62,467.194,22
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,custom_terminology,14,14,78.57,97.83,49.58,60.77,0.026269,0,0,0.15,0.001671691635,78.57,97.83,49.58,60.77,364.966,14
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,conditional_aggregation,12,9,66.67,85.95,16.84,46.18,0.038617,0,0,27.38,0.057277873757,66.67,85.95,16.84,46.18,322.713,12
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,relational_diagrams,20,19,20.00,58.47,41.80,53.16,0.081137,0,0,3.58,0.115371132449,20.00,69.90,52.76,64.73,1073.327,20
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,charts_and_maps,25,10,60.00,95.23,32.29,44.23,0.052057,0,0,5.94,0.027795552161,60.00,95.23,32.29,44.23,411.812,25
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.404643,0,0,0.79,0.500264550265,0.00,0.00,0.00,0.00,125.490,7
-Extend Operator,Specialized APIs,extend_extract_operator,,true,all,100,81,34.00,73.87,57.75,68.84,0.098800,0,0,,,34.00,73.87,57.75,68.84,316.565,100
-Extend Operator,Specialized APIs,extend_extract_operator,,true,interpretation_rules,22,22,27.27,99.64,80.29,91.42,0.100100,0,0,,,27.27,99.64,80.29,91.42,377.423,22
-Extend Operator,Specialized APIs,extend_extract_operator,,true,custom_terminology,14,14,64.29,97.55,78.24,91.14,0.087500,0,0,,,64.29,97.55,78.24,91.14,206.384,14
-Extend Operator,Specialized APIs,extend_extract_operator,,true,conditional_aggregation,12,9,16.67,59.55,18.33,27.04,0.087500,0,0,,,16.67,59.55,18.33,27.04,151.896,12
-Extend Operator,Specialized APIs,extend_extract_operator,,true,relational_diagrams,20,19,0.00,41.24,61.16,76.66,0.124700,0,0,,,0.00,41.24,61.16,76.66,544.816,20
-Extend Operator,Specialized APIs,extend_extract_operator,,true,charts_and_maps,25,10,68.00,91.58,48.89,58.89,0.091900,0,0,,,68.00,91.58,48.89,58.89,291.785,25
-Extend Operator,Specialized APIs,extend_extract_operator,,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.087500,0,0,,,0.00,0.00,0.00,0.00,64.305,7
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,all,100,81,30.00,42.98,33.90,35.81,0.361595,0,,,,46.00,67.08,51.54,55.42,1548.487,75
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,interpretation_rules,22,22,9.09,13.49,12.70,12.78,0.155289,0,,,,27.27,45.07,42.01,42.57,2086.387,10
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,custom_terminology,14,14,50.00,50.00,31.24,35.19,0.091454,0,,,,78.57,85.67,59.14,66.65,1707.778,12
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,conditional_aggregation,12,9,16.67,45.45,22.22,22.22,0.104433,0,,,,16.67,48.72,25.93,25.93,1205.286,10
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,relational_diagrams,20,19,45.00,59.95,57.05,59.29,0.130325,0,,,,55.00,79.77,70.70,72.94,1374.056,17
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,charts_and_maps,25,10,36.00,58.29,70.00,70.00,0.224565,0,,,,56.00,85.47,80.00,80.00,1504.960,24
-Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,long_single_pages,7,7,14.29,14.29,6.45,14.29,3.141275,0,,,,28.57,28.57,6.55,28.57,1624.238,2
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,all,100,81,42.00,63.88,43.88,47.61,0.438907,0,,,,46.00,80.35,59.13,66.06,1253.096,88
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,interpretation_rules,22,22,27.27,40.84,38.10,38.55,0.072497,0,,,,36.36,68.04,63.54,64.98,1576.119,15
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,custom_terminology,14,14,57.14,64.27,37.74,37.74,0.054711,0,,,,64.29,78.54,45.41,45.42,1040.133,11
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,conditional_aggregation,12,9,41.67,71.73,33.33,33.33,0.053064,0,,,,41.67,71.73,33.33,33.33,801.391,12
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,relational_diagrams,20,19,55.00,61.87,62.60,63.46,0.091629,0,,,,60.00,79.98,78.11,79.78,1468.325,18
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,charts_and_maps,25,10,44.00,87.82,67.78,67.78,0.080127,0,,,,44.00,91.44,77.78,77.78,942.273,25
-Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,long_single_pages,7,7,14.29,42.30,2.95,42.30,4.663608,0,,,,14.29,98.82,27.70,98.82,2226.542,7
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,all,100,81,20.00,71.32,58.01,63.77,0.031200,0,0,,,20.00,71.32,58.01,63.77,480.161,100
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,interpretation_rules,22,22,13.64,95.54,76.03,87.92,0.031200,0,0,,,13.64,95.54,76.03,87.92,524.222,22
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,custom_terminology,14,14,35.71,95.39,55.62,65.16,0.031200,0,0,,,35.71,95.39,55.62,65.16,483.416,14
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,conditional_aggregation,12,9,16.67,53.95,32.80,32.80,0.031200,0,0,,,16.67,53.95,32.80,32.80,377.289,12
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,relational_diagrams,20,19,10.00,44.25,72.81,75.61,0.031200,0,0,,,10.00,44.25,72.81,75.61,632.093,20
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,charts_and_maps,25,10,32.00,86.14,56.88,58.75,0.031200,0,0,,,32.00,86.14,56.88,58.75,458.713,25
-LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,long_single_pages,7,7,0.00,1.28,0.00,0.00,0.031200,0,0,,,0.00,1.28,0.00,0.00,154.038,7
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,all,100,81,38.00,77.70,60.39,66.01,0.075000,0,0,,,38.00,77.70,60.39,66.01,419.759,100
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,interpretation_rules,22,22,22.73,97.45,73.21,83.57,0.075000,0,0,,,22.73,97.45,73.21,83.57,576.918,22
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,custom_terminology,14,14,64.29,98.64,61.22,68.61,0.075000,0,0,,,64.29,98.64,61.22,68.61,599.099,14
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,conditional_aggregation,12,9,41.67,67.64,33.23,33.23,0.075000,0,0,,,41.67,67.64,33.23,33.23,224.272,12
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,relational_diagrams,20,19,10.00,49.27,71.42,75.52,0.075000,0,0,,,10.00,49.27,71.42,75.52,477.446,20
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,charts_and_maps,25,10,68.00,94.35,76.75,78.00,0.075000,0,0,,,68.00,94.35,76.75,78.00,265.669,25
-LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,long_single_pages,7,7,0.00,12.73,0.00,4.76,0.075000,0,0,,,0.00,12.73,0.00,4.76,287.770,7
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,all,100,81,56.00,92.71,66.20,72.62,0.366017,0,0,,,56.00,92.71,66.20,72.62,415.123,100
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,interpretation_rules,22,22,36.36,99.72,83.95,95.64,0.107638,0,0,,,36.36,99.72,83.95,95.64,450.381,22
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,custom_terminology,14,14,85.71,99.54,60.05,65.34,0.083242,0,0,,,85.71,99.54,60.05,65.34,281.745,14
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,conditional_aggregation,12,9,33.33,60.14,32.80,32.80,0.079575,0,0,,,33.33,60.14,32.80,32.80,174.171,12
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,relational_diagrams,20,19,70.00,95.96,80.26,83.95,0.198602,0,0,,,70.00,95.96,80.26,83.95,526.024,20
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,charts_and_maps,25,10,72.00,95.72,85.41,88.41,0.195253,0,0,,,72.00,95.72,85.41,88.41,393.865,25
-LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,long_single_pages,7,7,0.00,92.83,0.00,12.74,3.322857,0,0,,,0.00,92.83,0.00,12.74,743.193,7
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,all,100,81,0.00,47.19,49.40,56.46,0.010000,0,0,,,0.00,47.19,49.40,56.46,334.730,100
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,interpretation_rules,22,22,0.00,74.97,55.63,63.93,0.010000,0,0,,,0.00,74.97,55.63,63.93,404.484,22
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,custom_terminology,14,14,0.00,80.85,46.80,65.92,0.010000,0,0,,,0.00,80.85,46.80,65.92,406.815,14
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,conditional_aggregation,12,9,0.00,33.40,25.38,29.07,0.010000,0,0,,,0.00,33.40,25.38,29.07,330.852,12
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,relational_diagrams,20,19,0.00,29.85,62.41,65.74,0.010000,0,0,,,0.00,29.85,62.41,65.74,296.403,20
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,charts_and_maps,25,10,0.00,37.57,70.82,73.32,0.010000,0,0,,,0.00,37.57,70.82,73.32,334.392,25
-LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,long_single_pages,7,7,0.00,0.10,0.00,0.00,0.010000,0,0,,,0.00,0.10,0.00,0.00,88.690,7
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,all,100,81,23.00,27.56,23.05,23.74,0.097720,0,,,,42.00,68.05,54.71,61.63,2862.290,75
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,interpretation_rules,22,22,4.55,17.15,16.10,16.87,0.040491,0,,,,18.18,68.27,60.21,63.97,3590.382,16
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,custom_terminology,14,14,0.00,0.00,0.00,0.00,0.036496,0,,,,35.71,62.38,38.73,53.32,4753.118,9
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,conditional_aggregation,12,9,8.33,16.22,6.67,8.89,0.033334,0,,,,25.00,57.29,35.19,42.96,3249.751,10
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,relational_diagrams,20,19,50.00,50.00,45.70,46.39,0.054345,0,,,,75.00,81.17,79.78,82.23,2150.695,17
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,charts_and_maps,25,10,40.00,43.37,48.50,49.00,0.055435,0,,,,52.00,72.78,58.50,59.00,1871.399,20
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,long_single_pages,7,7,14.29,14.29,14.29,14.29,1.328915,0,,,,28.57,42.75,21.04,42.75,2653.420,3
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,all,100,81,18.00,70.53,18.74,74.77,0.105000,0,,,,18.00,70.53,18.74,74.77,493.042,98
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,interpretation_rules,22,22,9.09,93.83,26.79,79.91,0.105000,0,,,,9.09,93.83,26.79,79.91,660.465,22
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,custom_terminology,14,14,50.00,82.13,23.30,77.34,0.105000,0,,,,50.00,82.13,23.30,77.34,383.463,12
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,conditional_aggregation,12,9,25.00,56.25,14.50,54.07,0.105000,0,,,,25.00,56.25,14.50,54.07,301.730,12
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,relational_diagrams,20,19,15.00,65.00,10.31,85.98,0.105000,0,,,,15.00,65.00,10.31,85.98,531.052,20
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,charts_and_maps,25,10,12.00,65.01,27.64,85.64,0.105000,0,,,,12.00,65.01,27.64,85.64,441.424,25
-Pulse Effort,Specialized APIs,pulse_schema_effort,,true,long_single_pages,7,7,0.00,34.10,0.00,34.10,0.105000,0,,,,0.00,34.10,0.00,34.10,558.422,7
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,all,100,81,3.00,56.35,42.20,62.38,0.061800,0,0,,,3.00,56.35,42.20,62.38,304.299,100
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,interpretation_rules,22,22,4.55,79.20,42.58,62.96,0.062800,0,0,,,4.55,79.20,42.58,62.96,410.753,22
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,custom_terminology,14,14,0.00,86.49,40.68,79.64,0.056300,0,0,,,0.00,86.49,40.68,79.64,494.609,14
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,conditional_aggregation,12,9,0.00,38.33,24.89,40.15,0.057600,0,0,,,0.00,38.33,24.89,40.15,161.718,12
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,relational_diagrams,20,19,5.00,39.00,58.32,67.58,0.060300,0,0,,,5.00,39.00,58.32,67.58,264.880,20
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,charts_and_maps,25,10,4.00,52.58,58.02,75.24,0.064900,0,0,,,4.00,52.58,58.02,75.24,188.562,25
-Reducto Deep,Specialized APIs,reducto_deep_extract,,true,long_single_pages,7,7,0.00,18.16,0.00,22.15,0.070000,0,0,,,0.00,18.16,0.00,22.15,359.511,7
+Provider,Category,Pipeline,Reasoning,include_in_rankings,Challenge,Documents,Grounding_Documents,Perfect_Documents,Value_F1,Word_Grounding,Page_Grounding,Cost_Per_Page,Grounding_Added_Cost_Per_Page,Confidence_Added_Cost_Per_Page,Confidence_Coverage,Confidence_AUGRC,Perfect_Documents_No_Time_Limit,Value_F1_No_Time_Limit,Word_Grounding_No_Time_Limit,Page_Grounding_No_Time_Limit,Latency_S_Per_Doc
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,all,100,81,51.00,74.87,45.29,56.85,0.412000,0,,,,60.00,91.49,59.62,72.79,
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,interpretation_rules,22,22,22.73,58.11,43.44,46.23,0.093700,0,,,,31.82,92.93,72.47,76.41,
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,custom_terminology,14,14,35.71,55.62,33.25,38.09,0.070000,0,,,,71.43,98.45,54.96,61.68,1637.092
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,conditional_aggregation,12,9,33.33,56.11,25.93,29.63,0.057100,0,,,,33.33,56.11,25.93,29.63,587.008
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,relational_diagrams,20,19,80.00,88.19,61.34,67.55,0.127400,0,,,,90.00,98.19,71.87,78.08,1132.645
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,charts_and_maps,25,10,80.00,97.78,76.18,96.06,0.078000,0,,,,80.00,97.78,76.18,96.06,405.635
+Claude Code Opus 5.5,Coding Agents,claude_code_extract_opus_5_5_evidence,medium,true,long_single_pages,7,7,14.29,78.28,12.36,77.65,4.665100,0,,,,14.29,92.13,15.02,91.51,1057.441
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,all,100,81,32.00,73.62,40.47,53.00,0.199800,0,,,,33.00,84.69,46.11,64.07,
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,interpretation_rules,22,22,22.73,58.17,44.74,46.93,0.043300,0,,,,22.73,86.85,59.84,66.33,
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,custom_terminology,14,14,7.14,81.73,33.41,66.55,0.038600,0,,,,14.29,95.96,37.47,80.69,1092.870
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,conditional_aggregation,12,9,33.33,64.57,25.40,29.10,0.026800,0,,,,33.33,64.57,25.40,29.10,492.313
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,relational_diagrams,20,19,55.00,83.80,46.46,52.45,0.060600,0,,,,55.00,83.80,46.46,52.45,
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,charts_and_maps,25,10,44.00,88.04,64.87,78.41,0.047900,0,,,,44.00,88.04,64.87,78.41,372.619
+Claude Code Sonnet 5.5,Coding Agents,claude_code_extract_sonnet_5_5_evidence,medium,true,long_single_pages,7,7,0.00,40.93,9.48,40.93,2.188200,0,,,,0.00,80.44,19.13,79.71,1466.600
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,all,100,81,3.00,7.75,6.45,7.77,0.019442,0,,,,6.00,49.41,29.90,43.47,
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,interpretation_rules,22,22,0.00,19.35,19.88,19.97,0.003556,0,,,,0.00,61.75,41.97,50.41,
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,custom_terminology,14,14,0.00,0.00,0.00,0.00,0.019797,0,,,,0.00,50.13,29.45,45.57,
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,conditional_aggregation,12,9,0.00,2.14,0.00,0.00,0.019112,0,,,,8.33,48.99,16.30,24.44,5181.526
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,relational_diagrams,20,19,5.00,5.00,0.00,5.26,0.012787,0,,,,10.00,37.31,30.61,39.55,
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,charts_and_maps,25,10,8.00,8.95,8.50,9.00,0.013964,0,,,,12.00,52.81,28.50,57.57,
+CodeBuddy Code (Tencent Hy4 Flash),Coding Agents,codebuddy_extract_hy4_flash_evidence,default,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.135676,0,,,,0.00,32.34,10.45,32.39,
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,all,100,81,58.00,94.53,70.97,79.10,0.952000,0,,,,58.00,95.53,72.19,80.34,558.794
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,interpretation_rules,22,22,27.27,92.58,87.67,88.87,0.170300,0,,,,27.27,97.12,92.15,93.41,761.487
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,custom_terminology,14,14,64.29,99.51,63.53,63.62,0.141700,0,,,,64.29,99.51,63.53,63.62,680.363
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,conditional_aggregation,12,9,58.33,83.07,33.33,33.33,0.175900,0,,,,58.33,83.07,33.33,33.33,426.141
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,relational_diagrams,20,19,80.00,98.02,87.07,88.80,0.192700,0,,,,80.00,98.02,87.07,88.80,471.487
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,charts_and_maps,25,10,64.00,94.72,87.78,87.78,0.150800,0,,,,64.00,94.72,87.78,87.78,324.528
+Codex GPT-6 Astra,Coding Agents,codex_code_extract_gpt_6_astra_xhigh_evidence,xhigh,true,long_single_pages,7,7,57.14,99.73,14.05,99.52,11.389700,0,,,,57.14,99.73,14.05,99.52,992.133
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,all,100,81,0.00,48.75,44.27,60.78,0.011400,0,,,,0.00,53.06,47.59,65.23,840.607
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,interpretation_rules,22,22,0.00,68.05,50.91,63.08,0.003100,0,,,,0.00,71.92,52.72,65.49,954.999
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,custom_terminology,14,14,0.00,54.72,33.41,55.82,0.002900,0,,,,0.00,73.37,44.13,72.15,1120.789
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,conditional_aggregation,12,9,0.00,30.37,18.20,30.05,0.003800,0,,,,0.00,30.37,18.20,30.05,746.592
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,relational_diagrams,20,19,0.00,35.38,52.90,73.59,0.004100,0,,,,0.00,39.59,57.04,77.74,774.645
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,charts_and_maps,25,10,0.00,55.05,82.96,90.88,0.005100,0,,,,0.00,55.05,82.96,90.88,697.895
+Codex GPT-6 Luna,Coding Agents,codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt,medium,true,long_single_pages,7,7,0.00,23.44,0.00,25.18,0.111100,0,,,,0.00,23.44,0.00,25.18,780.049
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,all,100,81,12.00,74.06,63.96,72.26,0.138600,0,,,,12.00,75.06,65.05,73.49,409.579
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,interpretation_rules,22,22,9.09,86.90,78.01,81.24,0.025000,0,,,,9.09,91.43,82.02,85.73,737.095
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,custom_terminology,14,14,14.29,86.56,54.18,56.29,0.016300,0,,,,14.29,86.56,54.18,56.29,519.705
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,conditional_aggregation,12,9,8.33,40.45,32.19,32.19,0.013600,0,,,,8.33,40.45,32.19,32.19,177.526
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,relational_diagrams,20,19,25.00,75.11,80.28,83.35,0.022000,0,,,,25.00,75.11,80.28,83.35,287.127
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,charts_and_maps,25,10,4.00,65.58,75.67,75.67,0.014500,0,,,,4.00,65.58,75.67,75.67,135.150
+Codex GPT-6.1 Sol,Coding Agents,codex_code_extract_gpt_6_1_sol_low_evidence,low,true,long_single_pages,7,7,14.29,93.64,19.17,92.60,1.730400,0,,,,14.29,93.64,19.17,92.60,887.762
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,all,100,81,11.00,51.30,52.72,56.53,0.026200,0,,,,11.00,51.30,52.72,56.53,135.989
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,interpretation_rules,22,22,9.09,58.72,53.05,55.86,0.004300,0,,,,9.09,58.72,53.05,55.86,141.045
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,custom_terminology,14,14,7.14,55.94,40.56,44.15,0.006400,0,,,,7.14,55.94,40.56,44.15,238.217
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,conditional_aggregation,12,9,16.67,43.04,24.78,28.48,0.009100,0,,,,16.67,43.04,24.78,28.48,156.285
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,relational_diagrams,20,19,5.00,39.42,78.63,80.56,0.007500,0,,,,5.00,39.42,78.63,80.56,120.416
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,charts_and_maps,25,10,20.00,65.46,81.85,81.85,0.007200,0,,,,20.00,65.46,81.85,81.85,94.149
+Codex GPT-6.1 Terra Low,Coding Agents,codex_code_extract_gpt_6_1_terra_low_evidence,low,true,long_single_pages,7,7,0.00,16.20,0.00,18.05,0.284800,0,,,,0.00,16.20,0.00,18.05,74.770
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,all,100,81,27.00,74.19,60.16,64.80,0.040600,0,,,,27.00,74.19,60.16,64.80,255.807
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,interpretation_rules,22,22,9.09,67.53,63.57,65.50,0.008900,0,,,,9.09,67.53,63.57,65.50,306.994
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,custom_terminology,14,14,14.29,89.19,53.66,55.23,0.011000,0,,,,14.29,89.19,53.66,55.23,436.109
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,conditional_aggregation,12,9,25.00,63.55,29.63,29.63,0.010300,0,,,,25.00,63.55,29.63,29.63,189.821
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,relational_diagrams,20,19,30.00,74.38,79.43,81.38,0.013800,0,,,,30.00,74.38,79.43,81.38,259.290
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,charts_and_maps,25,10,56.00,87.68,94.11,95.11,0.010200,0,,,,56.00,87.68,94.11,95.11,147.424
+Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,long_single_pages,7,7,0.00,34.57,0.89,38.63,0.436700,0,,,,0.00,34.57,0.89,38.63,224.576
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,all,100,81,42.00,80.16,42.44,53.83,0.073440,0,0,0.39,0.058327055312,42.00,82.45,45.01,56.55,519.006
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,interpretation_rules,22,22,18.18,93.86,67.03,74.62,0.034371,0,0,0.22,0.058131856936,18.18,93.86,67.03,74.62,467.194
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,custom_terminology,14,14,78.57,97.83,49.58,60.77,0.026269,0,0,0.15,0.001671691635,78.57,97.83,49.58,60.77,364.966
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,conditional_aggregation,12,9,66.67,85.95,16.84,46.18,0.038617,0,0,27.38,0.057277873757,66.67,85.95,16.84,46.18,322.713
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,relational_diagrams,20,19,20.00,58.47,41.80,53.16,0.081137,0,0,3.58,0.115371132449,20.00,69.90,52.76,64.73,1073.327
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,charts_and_maps,25,10,60.00,95.23,32.29,44.23,0.052057,0,0,5.94,0.027795552161,60.00,95.23,32.29,44.23,411.812
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.404643,0,0,0.79,0.500264550265,0.00,0.00,0.00,0.00,125.490
+Extend Operator,Specialized APIs,extend_extract_operator,,true,all,100,81,34.00,73.87,57.75,68.84,0.098800,0,0,,,34.00,73.87,57.75,68.84,316.565
+Extend Operator,Specialized APIs,extend_extract_operator,,true,interpretation_rules,22,22,27.27,99.64,80.29,91.42,0.100100,0,0,,,27.27,99.64,80.29,91.42,377.423
+Extend Operator,Specialized APIs,extend_extract_operator,,true,custom_terminology,14,14,64.29,97.55,78.24,91.14,0.087500,0,0,,,64.29,97.55,78.24,91.14,206.384
+Extend Operator,Specialized APIs,extend_extract_operator,,true,conditional_aggregation,12,9,16.67,59.55,18.33,27.04,0.087500,0,0,,,16.67,59.55,18.33,27.04,151.896
+Extend Operator,Specialized APIs,extend_extract_operator,,true,relational_diagrams,20,19,0.00,41.24,61.16,76.66,0.124700,0,0,,,0.00,41.24,61.16,76.66,544.816
+Extend Operator,Specialized APIs,extend_extract_operator,,true,charts_and_maps,25,10,68.00,91.58,48.89,58.89,0.091900,0,0,,,68.00,91.58,48.89,58.89,291.785
+Extend Operator,Specialized APIs,extend_extract_operator,,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.087500,0,0,,,0.00,0.00,0.00,0.00,64.305
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,all,100,81,30.00,42.98,33.90,35.81,0.361595,0,,,,46.00,67.08,51.54,55.42,1777.102
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,interpretation_rules,22,22,9.09,13.49,12.70,12.78,0.155289,0,,,,27.27,45.07,42.01,42.57,2280.185
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,custom_terminology,14,14,50.00,50.00,31.24,35.19,0.091454,0,,,,78.57,85.67,59.14,66.65,1919.230
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,conditional_aggregation,12,9,16.67,45.45,22.22,22.22,0.104433,0,,,,16.67,48.72,25.93,25.93,1258.304
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,relational_diagrams,20,19,45.00,59.95,57.05,59.29,0.130325,0,,,,55.00,79.77,70.70,72.94,1523.031
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,charts_and_maps,25,10,36.00,58.29,70.00,70.00,0.224565,0,,,,56.00,85.47,80.00,80.00,1469.976
+Gemini CLI (Gemini 4 Argon Medium),Coding Agents,gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence,medium,true,long_single_pages,7,7,14.29,14.29,6.45,14.29,3.141275,0,,,,28.57,28.57,6.55,28.57,2623.894
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,all,100,81,42.00,63.88,43.88,47.61,0.438907,0,,,,46.00,80.35,59.13,66.06,
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,interpretation_rules,22,22,27.27,40.84,38.10,38.55,0.072497,0,,,,36.36,68.04,63.54,64.98,
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,custom_terminology,14,14,57.14,64.27,37.74,37.74,0.054711,0,,,,64.29,78.54,45.41,45.42,
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,conditional_aggregation,12,9,41.67,71.73,33.33,33.33,0.053064,0,,,,41.67,71.73,33.33,33.33,801.391
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,relational_diagrams,20,19,55.00,61.87,62.60,63.46,0.091629,0,,,,60.00,79.98,78.11,79.78,
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,charts_and_maps,25,10,44.00,87.82,67.78,67.78,0.080127,0,,,,44.00,91.44,77.78,77.78,942.273
+Gemini CLI (Gemini 4 Hydrogen),Coding Agents,gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence,high,true,long_single_pages,7,7,14.29,42.30,2.95,42.30,4.663608,0,,,,14.29,98.82,27.70,98.82,2226.542
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,all,100,81,20.00,71.32,58.01,63.77,0.031200,0,0,,,20.00,71.32,58.01,63.77,480.161
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,interpretation_rules,22,22,13.64,95.54,76.03,87.92,0.031200,0,0,,,13.64,95.54,76.03,87.92,524.222
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,custom_terminology,14,14,35.71,95.39,55.62,65.16,0.031200,0,0,,,35.71,95.39,55.62,65.16,483.416
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,conditional_aggregation,12,9,16.67,53.95,32.80,32.80,0.031200,0,0,,,16.67,53.95,32.80,32.80,377.289
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,relational_diagrams,20,19,10.00,44.25,72.81,75.61,0.031200,0,0,,,10.00,44.25,72.81,75.61,632.093
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,charts_and_maps,25,10,32.00,86.14,56.88,58.75,0.031200,0,0,,,32.00,86.14,56.88,58.75,458.713
+LlamaExtract Agentic,LlamaExtract,llamaextract_agentic,,true,long_single_pages,7,7,0.00,1.28,0.00,0.00,0.031200,0,0,,,0.00,1.28,0.00,0.00,154.038
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,all,100,81,38.00,77.70,60.39,66.01,0.075000,0,0,,,38.00,77.70,60.39,66.01,419.759
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,interpretation_rules,22,22,22.73,97.45,73.21,83.57,0.075000,0,0,,,22.73,97.45,73.21,83.57,576.918
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,custom_terminology,14,14,64.29,98.64,61.22,68.61,0.075000,0,0,,,64.29,98.64,61.22,68.61,599.099
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,conditional_aggregation,12,9,41.67,67.64,33.23,33.23,0.075000,0,0,,,41.67,67.64,33.23,33.23,224.272
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,relational_diagrams,20,19,10.00,49.27,71.42,75.52,0.075000,0,0,,,10.00,49.27,71.42,75.52,477.446
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,charts_and_maps,25,10,68.00,94.35,76.75,78.00,0.075000,0,0,,,68.00,94.35,76.75,78.00,265.669
+LlamaExtract Agentic Plus,LlamaExtract,llamaextract_agentic_plus,,true,long_single_pages,7,7,0.00,12.73,0.00,4.76,0.075000,0,0,,,0.00,12.73,0.00,4.76,287.770
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,all,100,81,56.00,92.71,66.20,72.62,0.366017,0,0,,,56.00,92.71,66.20,72.62,415.123
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,interpretation_rules,22,22,36.36,99.72,83.95,95.64,0.107638,0,0,,,36.36,99.72,83.95,95.64,450.381
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,custom_terminology,14,14,85.71,99.54,60.05,65.34,0.083242,0,0,,,85.71,99.54,60.05,65.34,281.745
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,conditional_aggregation,12,9,33.33,60.14,32.80,32.80,0.079575,0,0,,,33.33,60.14,32.80,32.80,174.171
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,relational_diagrams,20,19,70.00,95.96,80.26,83.95,0.198602,0,0,,,70.00,95.96,80.26,83.95,526.024
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,charts_and_maps,25,10,72.00,95.72,85.41,88.41,0.195253,0,0,,,72.00,95.72,85.41,88.41,393.865
+LlamaExtract Agentic Plus (Max Effort),LlamaExtract,llamaextract_agentic_plus_max_effort,,true,long_single_pages,7,7,0.00,92.83,0.00,12.74,3.322857,0,0,,,0.00,92.83,0.00,12.74,743.193
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,all,100,81,0.00,47.19,49.40,56.46,0.010000,0,0,,,0.00,47.19,49.40,56.46,334.730
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,interpretation_rules,22,22,0.00,74.97,55.63,63.93,0.010000,0,0,,,0.00,74.97,55.63,63.93,404.484
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,custom_terminology,14,14,0.00,80.85,46.80,65.92,0.010000,0,0,,,0.00,80.85,46.80,65.92,406.815
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,conditional_aggregation,12,9,0.00,33.40,25.38,29.07,0.010000,0,0,,,0.00,33.40,25.38,29.07,330.852
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,relational_diagrams,20,19,0.00,29.85,62.41,65.74,0.010000,0,0,,,0.00,29.85,62.41,65.74,296.403
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,charts_and_maps,25,10,0.00,37.57,70.82,73.32,0.010000,0,0,,,0.00,37.57,70.82,73.32,334.392
+LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,long_single_pages,7,7,0.00,0.10,0.00,0.00,0.010000,0,0,,,0.00,0.10,0.00,0.00,88.690
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,all,100,81,23.00,27.56,23.05,23.74,0.097720,0,,,,42.00,68.05,54.71,61.63,
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,interpretation_rules,22,22,4.55,17.15,16.10,16.87,0.040491,0,,,,18.18,68.27,60.21,63.97,
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,custom_terminology,14,14,0.00,0.00,0.00,0.00,0.036496,0,,,,35.71,62.38,38.73,53.32,
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,conditional_aggregation,12,9,8.33,16.22,6.67,8.89,0.033334,0,,,,25.00,57.29,35.19,42.96,
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,relational_diagrams,20,19,50.00,50.00,45.70,46.39,0.054345,0,,,,75.00,81.17,79.78,82.23,
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,charts_and_maps,25,10,40.00,43.37,48.50,49.00,0.055435,0,,,,52.00,72.78,58.50,59.00,
+Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,long_single_pages,7,7,14.29,14.29,14.29,14.29,1.328915,0,,,,28.57,42.75,21.04,42.75,
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,all,100,81,18.00,70.53,18.74,74.77,0.105000,0,,,,18.00,70.53,18.74,74.77,
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,interpretation_rules,22,22,9.09,93.83,26.79,79.91,0.105000,0,,,,9.09,93.83,26.79,79.91,660.465
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,custom_terminology,14,14,50.00,82.13,23.30,77.34,0.105000,0,,,,50.00,82.13,23.30,77.34,
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,conditional_aggregation,12,9,25.00,56.25,14.50,54.07,0.105000,0,,,,25.00,56.25,14.50,54.07,301.730
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,relational_diagrams,20,19,15.00,65.00,10.31,85.98,0.105000,0,,,,15.00,65.00,10.31,85.98,531.052
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,charts_and_maps,25,10,12.00,65.01,27.64,85.64,0.105000,0,,,,12.00,65.01,27.64,85.64,441.424
+Pulse Effort,Specialized APIs,pulse_schema_effort,,true,long_single_pages,7,7,0.00,34.10,0.00,34.10,0.105000,0,,,,0.00,34.10,0.00,34.10,558.422
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,all,100,81,3.00,56.35,42.20,62.38,0.061800,0,0,,,3.00,56.35,42.20,62.38,304.299
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,interpretation_rules,22,22,4.55,79.20,42.58,62.96,0.062800,0,0,,,4.55,79.20,42.58,62.96,410.753
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,custom_terminology,14,14,0.00,86.49,40.68,79.64,0.056300,0,0,,,0.00,86.49,40.68,79.64,494.609
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,conditional_aggregation,12,9,0.00,38.33,24.89,40.15,0.057600,0,0,,,0.00,38.33,24.89,40.15,161.718
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,relational_diagrams,20,19,5.00,39.00,58.32,67.58,0.060300,0,0,,,5.00,39.00,58.32,67.58,264.880
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,charts_and_maps,25,10,4.00,52.58,58.02,75.24,0.064900,0,0,,,4.00,52.58,58.02,75.24,188.562
+Reducto Deep,Specialized APIs,reducto_deep_extract,,true,long_single_pages,7,7,0.00,18.16,0.00,22.15,0.070000,0,0,,,0.00,18.16,0.00,22.15,359.511
