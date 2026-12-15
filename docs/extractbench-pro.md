@@ -96,7 +96,7 @@ Costs use each provider's official list price. For 2,622 pages, [Datalab’s ext
 
 | Category | One full run | Examples |
 |---|---:|---|
-| LlamaExtract | $26 – $333 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$333 |
+| LlamaExtract | $26 – $301 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$301 |
 | Specialized APIs | $5 – $265 | Datalab Fast ~$5, Datalab Balanced ~$20, Datalab Accurate ~$39, Reducto Deep ~$157, Extend Operator ~$259, Pulse Effort ~$265 |
 | Coding agents | $9 – $471 | Codex GPT-6 Luna ~$9, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
 
