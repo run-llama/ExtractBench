@@ -55,13 +55,27 @@ Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium
 Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,relational_diagrams,20,19,30.00,74.38,79.43,81.38,0.013800,0,,,,30.00,74.38,79.43,81.38
 Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,charts_and_maps,25,10,56.00,87.68,94.11,95.11,0.010200,0,,,,56.00,87.68,94.11,95.11
 Codex GPT-6.1 Terra Medium,Coding Agents,codex_code_extract_gpt_6_1_terra_medium_evidence,medium,true,long_single_pages,7,7,0.00,34.57,0.89,38.63,0.436700,0,,,,0.00,34.57,0.89,38.63
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,all,100,81,42.00,80.16,42.44,53.83,0.073440,0,0,0.39,0.058327055312,42.00,82.45,45.01,56.55
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,interpretation_rules,22,22,18.18,93.86,67.03,74.62,0.034371,0,0,0.22,0.058131856936,18.18,93.86,67.03,74.62
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,custom_terminology,14,14,78.57,97.83,49.58,60.77,0.026269,0,0,0.15,0.001671691635,78.57,97.83,49.58,60.77
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,conditional_aggregation,12,9,66.67,85.95,16.84,46.18,0.038617,0,0,27.38,0.057277873757,66.67,85.95,16.84,46.18
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,relational_diagrams,20,19,20.00,58.47,41.80,53.16,0.081137,0,0,3.58,0.115371132449,20.00,69.90,52.76,64.73
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,charts_and_maps,25,10,60.00,95.23,32.29,44.23,0.052057,0,0,5.94,0.027795552161,60.00,95.23,32.29,44.23
-Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,long_single_pages,7,7,0.00,0.00,0.00,0.00,0.404643,0,0,0.79,0.500264550265,0.00,0.00,0.00,0.00
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,all,100,81,66.00,92.63,52.14,66.25,0.015000,0,0,98.54,0.048442156943,66.00,92.63,52.14,66.25
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,interpretation_rules,22,22,54.55,96.68,62.93,74.68,0.015000,0,0,98.29,0.056216862955,54.55,96.68,62.93,74.68
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,custom_terminology,14,14,92.86,99.98,45.90,85.70,0.015000,0,0,100.00,0.000001980040,92.86,99.98,45.90,85.70
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,conditional_aggregation,12,9,58.33,74.15,32.11,32.63,0.015000,0,0,100.00,0.058805243871,58.33,74.15,32.11,32.63
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,relational_diagrams,20,19,65.00,89.63,69.80,82.92,0.015000,0,0,100.00,0.018002818904,65.00,89.63,69.80,82.92
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,charts_and_maps,25,10,76.00,95.22,58.13,65.45,0.015000,0,0,100.00,0.014060776815,76.00,95.22,58.13,65.45
+Datalab Accurate,Specialized APIs,datalab_extract_accurate,,true,long_single_pages,7,7,28.57,96.17,0.00,0.00,0.015000,0,0,100.00,0.005670397768,28.57,96.17,0.00,0.00
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,all,100,81,40.00,84.80,52.03,66.21,0.007500,0,0,98.47,0.047820646704,40.00,84.80,52.03,66.21
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,interpretation_rules,22,22,31.82,96.39,66.95,79.44,0.007500,0,0,98.27,0.055770467197,31.82,96.39,66.95,79.44
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,custom_terminology,14,14,78.57,99.72,45.57,87.76,0.007500,0,0,100.00,0.000356540599,78.57,99.72,45.57,87.76
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,conditional_aggregation,12,9,41.67,64.26,31.26,31.86,0.007500,0,0,100.00,0.104623358301,41.67,64.26,31.26,31.86
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,relational_diagrams,20,19,15.00,70.88,62.25,72.70,0.007500,0,0,100.00,0.044246893852,15.00,70.88,62.25,72.70
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,charts_and_maps,25,10,56.00,89.22,63.95,71.89,0.007500,0,0,94.08,0.031921963663,56.00,89.22,63.95,71.89
+Datalab Balanced,Specialized APIs,datalab_extract_balanced,,true,long_single_pages,7,7,0.00,77.78,0.00,0.00,0.007500,0,0,100.00,0.016976173024,0.00,77.78,0.00,0.00
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,all,100,81,0.00,34.90,45.14,52.56,0.002000,0,0,97.15,0.211078596403,0.00,34.90,45.14,52.56
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,interpretation_rules,22,22,0.00,61.93,45.20,50.05,0.002000,0,0,96.70,0.194505403291,0.00,61.93,45.20,50.05
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,custom_terminology,14,14,0.00,55.82,42.98,46.82,0.002000,0,0,100.00,0.188635749651,0.00,55.82,42.98,46.82
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,conditional_aggregation,12,9,0.00,18.50,15.85,24.59,0.002000,0,0,100.00,0.407222408368,0.00,18.50,15.85,24.59
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,relational_diagrams,20,19,0.00,23.36,67.49,78.62,0.002000,0,0,100.00,0.368971775268,0.00,23.36,67.49,78.62
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,charts_and_maps,25,10,0.00,22.35,63.50,69.33,0.002000,0,0,100.00,0.408675663893,0.00,22.35,63.50,69.33
+Datalab Fast,Specialized APIs,datalab_extract_fast,,true,long_single_pages,7,7,0.00,14.01,0.00,13.17,0.002000,0,0,100.00,0.429012438279,0.00,14.01,0.00,13.17
 Extend Operator,Specialized APIs,extend_extract_operator,,true,all,100,81,34.00,73.87,57.75,68.84,0.098800,0,0,,,34.00,73.87,57.75,68.84
 Extend Operator,Specialized APIs,extend_extract_operator,,true,interpretation_rules,22,22,27.27,99.64,80.29,91.42,0.100100,0,0,,,27.27,99.64,80.29,91.42
 Extend Operator,Specialized APIs,extend_extract_operator,,true,custom_terminology,14,14,64.29,97.55,78.24,91.14,0.087500,0,0,,,64.29,97.55,78.24,91.14
