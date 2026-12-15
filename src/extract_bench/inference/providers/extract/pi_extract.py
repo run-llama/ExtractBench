@@ -37,7 +37,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
+from extract_bench.inference.agents.ledger import check_agent_cost, record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, chat_proxy
+from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
@@ -303,7 +305,7 @@ class PiExtractProvider(Provider):
             + (f"\n\n{self._extra_instructions}" if self._extra_instructions else "")
         )
 
-    def _build_models_json(self) -> dict[str, Any]:
+    def _build_models_json(self, *, isolated: bool = False) -> dict[str, Any]:
         """Per-request pi provider config, written to a per-request PI_CODING_AGENT_DIR."""
         model_entry: dict[str, Any] = {
             "id": self._model,
@@ -324,9 +326,9 @@ class PiExtractProvider(Provider):
         return {
             "providers": {
                 self._provider_label: {
-                    "baseUrl": self._base_url,
+                    "baseUrl": BASE_URL if isolated else self._base_url,
                     "api": self._wire_api,
-                    "apiKey": self._api_key or _API_KEY_PLACEHOLDER,
+                    "apiKey": "local-proxy" if isolated else self._api_key or _API_KEY_PLACEHOLDER,
                     "models": [model_entry],
                 }
             }
@@ -509,7 +511,10 @@ class PiExtractProvider(Provider):
             raise ProviderPermanentError(f"{type(self).__name__} currently supports PDFs only, got {src.suffix}")
 
         started_at = datetime.now()
-        harness = self._harness.prepare(pipeline, request)
+        image = self.base_config.get("isolated_image")
+        isolated = IsolatedAgent(image, request.artifact_dir) if image is not None else None
+        journal = isolated.journal if isolated is not None else None
+        harness = self._harness.prepare(pipeline, request, isolated=isolated)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -524,7 +529,8 @@ class PiExtractProvider(Provider):
             # share provider config and the agent never sees the key file.
             pi_home = Path(tmp) / "pi-home" / "agent"
             pi_home.mkdir(parents=True)
-            (pi_home / "models.json").write_text(json.dumps(self._build_models_json(), indent=2), encoding="utf-8")
+            models = json.dumps(self._build_models_json(isolated=isolated is not None), indent=2)
+            (pi_home / "models.json").write_text(models, encoding="utf-8")
 
             prompt = self._build_prompt(schema, staged_name)
             cmd = self._build_cmd()
@@ -539,14 +545,36 @@ class PiExtractProvider(Provider):
             summary: PiEventSummary | None = None
             accounting: dict[str, Any] | None = None
             try:
-                returncode, stderr_tail = self._run_cli(cmd, workdir, pi_home, request.example_id, lines, prompt)
+                if isolated is None:
+                    returncode, stderr_tail = self._run_cli(cmd, workdir, pi_home, request.example_id, lines, prompt)
+                else:
+                    if self._wire_api != "openai-completions":
+                        raise ProviderConfigError("This proxy requires openai-completions")
+                    returncode, stderr_tail = isolated.run(
+                        proxy=chat_proxy(
+                            self.base_config,
+                            self._base_url.rstrip("/") + "/chat/completions",
+                            self._api_key,
+                            self._max_cost_usd,
+                        ),
+                        cmd=cmd,
+                        env={"PI_CODING_AGENT_DIR": str(HOME / "agent")},
+                        prompt=prompt,
+                        workdir=workdir,
+                        inputs=[staged_name],
+                        home_files={"agent/models.json": models},
+                        outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                        lines=lines,
+                    )
                 summary = summarize_pi_events(lines)
-                accounting = record_response_cost(
+                accounting = record_agent_cost(
+                    journal,
                     summary.cost["total"] if summary.cost_observed else None,
                     summary.usage,
                     complete=summary.cost_complete and returncode == 0 and len(summary.error_messages) == 0,
                 )
                 self._raise_for_status(returncode, summary, stderr_tail)
+                check_agent_cost(accounting)
                 data = self._read_output_json(output_path)
                 if self._evidence_mode:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")
@@ -571,7 +599,8 @@ class PiExtractProvider(Provider):
                     payload.update(exc.debug_payload)
                 exc.debug_payload = payload
                 if accounting is None:
-                    accounting = record_response_cost(
+                    accounting = record_agent_cost(
+                        journal,
                         summary.cost["total"] if summary.cost_observed else None,
                         summary.usage,
                         complete=False,

@@ -35,7 +35,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
+from extract_bench.inference.agents.ledger import check_agent_cost, record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, chat_proxy
+from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, USAGE
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
@@ -337,14 +339,14 @@ class CodeBuddyExtractProvider(Provider):
             return prompt, "inline"
         return self._build_prompt(schema, staged_name, schema_file=_SCHEMA_FILE_NAME), "file"
 
-    def _build_models_json(self) -> dict[str, Any]:
+    def _build_models_json(self, *, url: str | None = None) -> dict[str, Any]:
         return {
             "models": [
                 {
                     "id": self._model,
                     "name": self._model,
                     "vendor": self._vendor,
-                    "url": self._url,
+                    "url": self._url if url is None else url,
                     "apiKey": f"${{{self._api_key_env}}}",
                     "maxInputTokens": self._max_input_tokens,
                     "maxOutputTokens": self._max_output_tokens,
@@ -378,21 +380,22 @@ class CodeBuddyExtractProvider(Provider):
             *self._extra_flags,
         ]
 
+    def _agent_env(self, home: Path, workdir: Path, key: str) -> dict[str, str]:
+        return {
+            **CLAUDE_UPDATE_ENV,
+            "HOME": str(home),
+            "PWD": str(workdir),
+            "CODEBUDDY_IS_SANDBOX": "1",
+            # Helper and subagent calls use the same model as the main agent.
+            "CODEBUDDY_SMALL_FAST_MODEL": self._model,
+            "CODEBUDDY_BIG_SLOW_MODEL": self._model,
+            "CODEBUDDY_CODE_SUBAGENT_MODEL": self._model,
+            self._api_key_env: key,
+        }
+
     def _subprocess_env(self, home: Path, workdir: Path) -> dict[str, str]:
         env = {key: value for key, value in os.environ.items() if key not in _EXCLUDED_ENV_VARS}
-        env.update(
-            {
-                **CLAUDE_UPDATE_ENV,
-                "HOME": str(home),
-                "PWD": str(workdir),
-                "CODEBUDDY_IS_SANDBOX": "1",
-                # Helper and subagent calls use the same model as the main agent.
-                "CODEBUDDY_SMALL_FAST_MODEL": self._model,
-                "CODEBUDDY_BIG_SLOW_MODEL": self._model,
-                "CODEBUDDY_CODE_SUBAGENT_MODEL": self._model,
-                self._api_key_env: self._api_key or "",
-            }
-        )
+        env.update(self._agent_env(home, workdir, self._api_key or ""))
         return env
 
     def _estimate_cost(self, usage: Mapping[str, Any]) -> float:
@@ -547,7 +550,10 @@ class CodeBuddyExtractProvider(Provider):
             raise ProviderConfigError(f"{self._api_key_env} is required for codebuddy_extract.")
 
         started_at = datetime.now()
-        harness = self._harness.prepare(pipeline, request)
+        image = self.base_config.get("isolated_image")
+        isolated = IsolatedAgent(image, request.artifact_dir) if image is not None else None
+        journal = isolated.journal if isolated is not None else None
+        harness = self._harness.prepare(pipeline, request, isolated=isolated)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -558,7 +564,8 @@ class CodeBuddyExtractProvider(Provider):
             workdir.mkdir()
             (home / ".codebuddy").mkdir(parents=True)
             models_path = home / ".codebuddy" / "models.json"
-            models_path.write_text(json.dumps(self._build_models_json(), indent=2), encoding="utf-8")
+            models = self._build_models_json(url=f"{BASE_URL}/chat/completions" if isolated is not None else None)
+            models_path.write_text(json.dumps(models, indent=2), encoding="utf-8")
             models_path.chmod(0o600)
             mcp_config = home / "mcp_config.json"
             mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
@@ -567,7 +574,7 @@ class CodeBuddyExtractProvider(Provider):
             output_path = workdir / "output.json"
             shutil.copy2(src, workdir / staged_name)
             prompt, schema_delivery = self._stage_prompt(schema, staged_name, workdir)
-            cmd = self._build_cmd(mcp_config)
+            cmd = self._build_cmd(mcp_config if isolated is None else HOME / "mcp_config.json")
             cmd[0] = str(harness["executable"])
             execution_budget().remaining()
 
@@ -580,15 +587,33 @@ class CodeBuddyExtractProvider(Provider):
             accounting: dict[str, Any] | None = None
             usage: dict[str, int] = dict(_EMPTY_USAGE)
             try:
-                returncode, stderr_tail = self._run_cli(cmd, workdir, home, request.example_id, lines, prompt)
+                if isolated is None:
+                    returncode, stderr_tail = self._run_cli(cmd, workdir, home, request.example_id, lines, prompt)
+                else:
+                    returncode, stderr_tail = isolated.run(
+                        proxy=chat_proxy(self.base_config, self._url, self._api_key, self._max_cost_usd),
+                        cmd=cmd,
+                        env=self._agent_env(HOME, Path("/app"), "local-proxy"),
+                        prompt=prompt,
+                        workdir=workdir,
+                        inputs=[staged_name, _SCHEMA_FILE_NAME],
+                        home_files={
+                            ".codebuddy/models.json": models_path.read_text(encoding="utf-8"),
+                            "mcp_config.json": mcp_config.read_text(encoding="utf-8"),
+                        },
+                        outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                        lines=lines,
+                    )
                 events = _parse_json_lines(lines)
                 usage, observed, complete = usage_from_events(events)
-                accounting = record_response_cost(
+                accounting = record_agent_cost(
+                    journal,
                     self._estimate_cost(usage) if observed else None,
                     usage,
                     complete=complete and returncode == 0,
                 )
                 self._raise_for_status(returncode, events, stderr_tail)
+                check_agent_cost(accounting)
                 data = self._read_output_json(output_path)
                 if self._evidence_mode:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")
@@ -606,8 +631,8 @@ class CodeBuddyExtractProvider(Provider):
                 exc.debug_payload = payload
                 if accounting is None:
                     usage, observed, _ = usage_from_events(events)
-                    accounting = record_response_cost(
-                        self._estimate_cost(usage) if observed else None, usage, complete=False
+                    accounting = record_agent_cost(
+                        journal, self._estimate_cost(usage) if observed else None, usage, complete=False
                     )
                 with preserve_cost_on_error({**accounting, USAGE: usage}):
                     raise

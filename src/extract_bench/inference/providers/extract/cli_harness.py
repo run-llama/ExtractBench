@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from extract_bench.inference.agents.runtime import IsolatedAgent
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -67,7 +68,9 @@ class CliHarness:
             os.fsync(stream.fileno())
         temporary.replace(path)
 
-    def prepare(self, pipeline: PipelineSpec, request: InferenceRequest) -> Mapping[str, Any]:
+    def prepare(
+        self, pipeline: PipelineSpec, request: InferenceRequest, *, isolated: IsolatedAgent | None = None
+    ) -> Mapping[str, Any]:
         # Persist intent before probing: even a hung --version has an attempt
         # record. UUIDs preserve separate retries and concurrent documents.
         record: dict[str, Any] = {
@@ -89,6 +92,16 @@ class CliHarness:
             self._probes[request.example_id] = state
         try:
             self._persist(path, record)
+            if isolated is not None:
+                record.update(image_id=isolated.image, journal=isolated.journal.name)
+                self._persist(path, record)
+                found = isolated.probe(self.executable)
+                match = self.version_pattern.fullmatch(found)
+                if self.version is None or match is None or match[1] != self.version:
+                    raise ProviderConfigError(f"Expected pinned {self.name} version {self.version}, got {found!r}")
+                record["version"] = match[1]
+                self._persist(path, record)
+                return record
             executable = shutil.which(self.executable)
             if executable is None:
                 raise ProviderConfigError(f"{self.name} executable not found: {self.executable}")

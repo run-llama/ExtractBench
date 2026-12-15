@@ -12,6 +12,7 @@ import fire  # type: ignore[import-untyped, unused-ignore]
 from rich.console import Console
 from rich.table import Table
 
+from extract_bench.inference.agents.runtime import pin_image
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
 from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION
 from extract_bench.inference.providers.registry import create_provider
@@ -162,6 +163,7 @@ class InferenceCLI:
         shuffle_seed: int | None = None,
         max_concurrent_pages: int | None = None,
         harness_version: str | None = None,
+        isolated_image: str | None = None,
     ) -> int:
         """
         Run inference on a directory, auto-detecting structure and requirements.
@@ -216,6 +218,7 @@ class InferenceCLI:
             force_exit_on_completion=force_exit_on_completion,
             shuffle_seed=shuffle_seed,
             harness_version=harness_version,
+            isolated_image=isolated_image,
         )
 
     def _run_test_cases(
@@ -238,6 +241,7 @@ class InferenceCLI:
         shuffle_seed: int | None = None,
         max_concurrent_pages: int | None = None,
         harness_version: str | None = None,
+        isolated_image: str | None = None,
     ) -> int:
         """Internal method to run inference on test cases."""
         try:
@@ -265,12 +269,25 @@ class InferenceCLI:
                     update={"config": {**pipeline_spec.config, HARNESS_VERSION: harness_version}},
                 )
 
+            if isolated_image is not None:
+                if pipeline_spec.provider_name not in {"codebuddy_extract", "pi_extract"}:
+                    raise ValueError("--isolated_image currently requires CodeBuddy or pi")
+                if harness_version is None:
+                    raise ValueError("--isolated_image requires --harness_version")
+                # The runner resumes by filename. Keep direct CLI results out of this run.
+                output_dir = output_dir / "isolated"
+
             # Allow pipeline_name override
             if pipeline_name_override:
                 pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
 
             # Append pipeline_name to output_dir
             actual_output_dir = output_dir / pipeline_spec.pipeline_name
+            if isolated_image is not None and harness_version is not None:
+                image_id = pin_image(actual_output_dir, isolated_image, harness_version)
+                pipeline_spec = pipeline_spec.model_copy(
+                    update={"config": {**pipeline_spec.config, "isolated_image": image_id}},
+                )
 
             product_type_enum = pipeline_spec.product_type
             if not isinstance(product_type_enum, ProductType):

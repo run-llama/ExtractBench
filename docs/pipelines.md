@@ -182,6 +182,8 @@ The pipeline reuses the Gemini CLI prompt, recorder, citations, journals and cos
 
 #### pi
 
+For per-document Docker isolation and request accounting, see [Isolated coding agents](isolated-agents.md).
+
 Install the [pi coding agent](https://github.com/earendil-works/pi) and set a Tencent TokenHub API key with access to Hy4:
 
 ```bash
@@ -196,6 +198,8 @@ uv run extract-bench run pi_extract_hy4_vision_evidence \
 Each request gets its own pi `models.json` (endpoint, key and prices) outside the agent's working directory, and pi runs without skills, extensions, prompt templates or context files. The pipeline pins reasoning to `high`, lets the model read rendered pages as images and writes `citations.json` evidence. It calls TokenHub's OpenAI-compatible endpoint, set by `base_url` in the pipeline config. Cost is pi's reported cost at TokenHub's list rates; `max_cost_usd` is a post-hoc flag, not a spending limit.
 
 #### CodeBuddy Code
+
+For per-document Docker isolation and request accounting, see [Isolated coding agents](isolated-agents.md).
 
 Install Tencent's [CodeBuddy Code CLI](https://www.npmjs.com/package/@tencent-ai/codebuddy-code) and set a Tencent TokenHub API key with access to Hy4 Flash:
 

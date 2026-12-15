@@ -1,0 +1,170 @@
+"""Exercise both HTTP boundaries locally, without credentials or a model service."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import socket
+import threading
+from collections.abc import Iterator
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from typing import Any
+
+import pytest
+
+from extract_bench.inference.agents.chat import PATH, Gateway
+from extract_bench.inference.agents.ledger import reconcile
+
+_MODEL = "synthetic-model"
+
+
+class Vendor(BaseHTTPRequestHandler):
+    def do_POST(self) -> None:
+        assert self.path == "/vendor/chat"
+        assert self.headers["Authorization"] == "Bearer fixture-key"
+        assert self.headers.get("X-Client") is None
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        assert request["stream_options"]["include_usage"] is True
+        scenario = request["messages"][0]["content"]
+        if scenario == "limited":
+            self.send_error(429)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("X-Request-ID", "provider-123")
+        self.end_headers()
+        if scenario == "disconnect":
+            self.wfile.write(b": connected\n\n")
+            assert self.server.release.wait(timeout=5)
+            self.wfile.write(b": heartbeat\n\n" * 100)
+        if scenario == "truncated":
+            return
+        if scenario == "error":
+            self.wfile.write(b'data: {"error":{"message":"PRIVATE_ERROR"}}\n\n')
+            return
+        if scenario == "output":
+            for field in ("content", "reasoning_content", "tool_calls"):
+                delta = {"id": "completion-456", "choices": [{"delta": {field: "PRIVATE_DATA"}}]}
+                self.wfile.write(b"data: " + json.dumps(delta).encode() + b"\n\n")
+        if scenario in {"metered", "disconnect", "duplicate", "malformed"}:
+            usage = {"prompt_tokens": 10, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 4}}
+            if scenario == "malformed":
+                usage["prompt_tokens_details"] = {"cached_tokens": 11}
+            chunk = b"data: " + json.dumps({"usage": usage}).encode() + b"\n\n"
+            self.wfile.write(chunk * (2 if scenario == "duplicate" else 1))
+        self.wfile.write(b"data: [DONE]\n\n")
+
+
+class VendorServer(HTTPServer):
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), Vendor)
+        self.release = threading.Event()
+
+
+@pytest.fixture
+def proxy() -> Iterator[tuple[Gateway, VendorServer]]:
+    with VendorServer() as vendor:
+
+        class LocalGateway(Gateway):
+            def upstream(self) -> http.client.HTTPConnection:
+                return http.client.HTTPConnection("127.0.0.1", vendor.server_port, timeout=3)
+
+        config = {
+            "url": "https://example.invalid/vendor/chat",
+            "key": "fixture-key",
+            "model": _MODEL,
+            "rates": {"input": 0.07, "cached": 0.003, "output": 0.281},
+            "max_cost_usd": 994e-9,
+        }
+        with LocalGateway(("127.0.0.1", 0), config) as relay:
+            for server in (vendor, relay):
+                threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+            try:
+                yield relay, vendor
+            finally:
+                vendor.release.set()
+                relay.shutdown()
+                vendor.shutdown()
+
+
+def request(relay: Gateway, scenario: str, *, model: str = _MODEL, path: str = PATH) -> tuple[int, bytes]:
+    conn = http.client.HTTPConnection("127.0.0.1", relay.server_port, timeout=4)
+    try:
+        body = {"model": model, "stream": True, "messages": [{"role": "user", "content": scenario}]}
+        conn.request("POST", path, json.dumps(body), {"Authorization": "Bearer fake", "X-Client": "untrusted"})
+        response = conn.getresponse()
+        return response.status, response.read()
+    finally:
+        conn.close()
+
+
+def events(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
+    raw = capsys.readouterr().out
+    assert "PRIVATE_" not in raw and "fixture-key" not in raw
+    return [json.loads(line) for line in raw.splitlines()]
+
+
+def test_only_fixed_route_and_model_are_billed_once_at_cached_rates(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relay, _ = proxy
+    assert request(relay, "metered", model="wrong")[0] == 400
+    assert request(relay, "metered", path="/other")[0] == 400
+    assert request(relay, "limited")[0] == 429
+    assert b"[DONE]" in request(relay, "metered")[1]
+    assert request(relay, "metered")[0] == 402
+    rows = events(capsys)
+    audit = reconcile(rows, 994e-9)
+    assert audit["requests"] == 2 and audit["http_429"] == 1 and audit["complete"]
+    assert rows[-2]["tokens"] == {"input": 6, "cached": 4, "output": 2}
+    assert rows[-1]["provider_request_id"] == "provider-123"
+    assert not reconcile(rows, 2e-6)["complete"]
+    assert not reconcile(rows[:-1], 994e-9)["complete"]
+
+
+@pytest.mark.parametrize(
+    ("scenario", "reason"),
+    [
+        ("empty", "empty_without_usage"),
+        ("output", "output_without_usage"),
+        ("error", "upstream_event_error"),
+        ("truncated", "incomplete_stream"),
+        ("malformed", "invalid_counters"),
+        ("duplicate", "invalid_or_duplicate_usage"),
+    ],
+)
+def test_incomplete_request_cannot_hide_in_matching_total(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+    scenario: str,
+    reason: str,
+) -> None:
+    relay, _ = proxy
+    _, data = request(relay, scenario)
+    assert request(relay, "metered")[0] == 402
+    rows = events(capsys)
+    end = next(row for row in rows if row["phase"] == "end")
+    assert end["reason"] == reason
+    assert end["stream"]["done"] == (scenario in {"empty", "output"})
+    assert (b"[DONE]" in data) == end["stream"]["done"]
+    if scenario == "output":
+        for key in ("content_deltas", "reasoning_deltas", "tool_deltas"):
+            assert end["stream"][key] == 1
+    expected = 994e-9 if scenario == "duplicate" else None
+    audit = reconcile(rows, expected)
+    assert audit["observed_usd"] == expected and audit["unresolved"] == 1 and not audit["complete"]
+
+
+def test_disconnect_before_usage_still_stops_at_limit(proxy: tuple[Gateway, VendorServer]) -> None:
+    relay, vendor = proxy
+    conn = http.client.HTTPConnection("127.0.0.1", relay.server_port, timeout=4)
+    body = {"model": _MODEL, "stream": True, "messages": [{"role": "user", "content": "disconnect"}]}
+    conn.request("POST", PATH, json.dumps(body))
+    assert conn.sock is not None
+    sock = conn.sock
+    with conn.getresponse() as response:
+        assert response.readline() == b": connected\n"
+        sock.shutdown(socket.SHUT_RDWR)
+    vendor.release.set()
+    assert relay.stopped.wait(timeout=5)
