@@ -114,9 +114,13 @@ Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the 
 | Value recall | `Value_Recall` | `Value_Recall_No_Time_Limit` |
 | Grounding F1 | `Word_Grounding` | `Word_Grounding_No_Time_Limit` |
 | Page-level grounding F1 | `Page_Grounding` | `Page_Grounding_No_Time_Limit` |
+| Confidence coverage | `Confidence_Coverage` | `Confidence_Coverage_No_Time_Limit` |
+| Confidence AUGRC | `Confidence_AUGRC` | `Confidence_AUGRC_No_Time_Limit` |
 
 Report mean wall-clock seconds per document in `Latency_S_Per_Doc` for each challenge and `all`. Use the [shared ExtractBench latency convention](../README.md#leaderboards).
 
-Score columns above are percentages. Report [confidence metrics](extractbench.md#confidence-metrics) for the 30-minute view. Follow the shared steps in [Submitting results](../README.md#submitting-results).
+All scores in the table are percentages except AUGRC, which is a raw fraction. Compute [confidence metrics](extractbench.md#confidence-metrics) separately for each row and time limit. Pool cells from outputs completed within 30 minutes for the limited view and from all completed outputs for the unlimited view. Leave unreported or undefined metrics blank.
+
+Follow the shared steps in [Submitting results](../README.md#submitting-results).
 
 Inference runs use a three-hour execution limit per document. Job-status polling defaults to three seconds, with backoff for rate limits and transient errors.
