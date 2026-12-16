@@ -283,7 +283,8 @@ def _listener(
     with _capture(command, journal) as proc:
         assert proc.stdin is not None
         try:
-            proc.stdin.write(json.dumps(config, allow_nan=False).encode() + b"\n")
+            settings = {**config, "remaining_s": budget.remaining()}
+            proc.stdin.write(json.dumps(settings, allow_nan=False).encode() + b"\n")
             proc.stdin.flush()
             deadline = time.monotonic() + min(30, budget.remaining())
             while not journal.exists():
@@ -303,7 +304,7 @@ def _listener(
                     budget.wait(0.05)
             yield
             proc.stdin.close()
-            if proc.wait(timeout=min(310, budget.remaining())) != 0:
+            if proc.wait(timeout=budget.remaining()) != 0:
                 raise ProviderPermanentError("Model proxy exited before reconciliation")
         finally:
             if proc.poll() is None:
