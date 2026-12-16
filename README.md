@@ -66,7 +66,7 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
 | 10 | Sarvam Extract (Advanced) | Specialized APIs | 96.28 | 96.92 | 95.19 | 93.61 | 0.01689 | 2.50¢ |
 
-Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -91,7 +91,7 @@ Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
