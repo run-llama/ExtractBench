@@ -102,6 +102,7 @@ def test_each_pipeline_runs_the_model_and_effort_in_its_name(name: str, tmp_path
 
     assert cmd[cmd.index("--model") + 1] == model
     assert cmd[cmd.index("--reasoning-effort") + 1] == effort
+    assert "--disable-web-tools" in cmd
 
 
 def test_version_probe_reads_muse_output_and_enforces_the_pin(tmp_path: Path) -> None:

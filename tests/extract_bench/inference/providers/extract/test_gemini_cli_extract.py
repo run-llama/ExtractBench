@@ -135,6 +135,8 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
 import json, os, sys, urllib.request
 from pathlib import Path
 sys.stdin.read()
+settings = json.loads((Path(os.environ["GEMINI_CLI_HOME"]) / ".gemini/settings.json").read_text(encoding="utf-8"))
+assert {"web_fetch", "google_web_search"} <= set(settings["tools"]["exclude"])
 url = os.environ["GOOGLE_GEMINI_BASE_URL"] + "/v1beta/models/gemini-4-argon:generateContent"
 with urllib.request.urlopen(urllib.request.Request(url, data=b'{}')) as response:
     response.read()

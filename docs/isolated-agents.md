@@ -4,6 +4,10 @@ Use `--isolated_image` with `--harness_version` to run each document in a
 fresh Docker container. The agent can run shell commands but has access only
 to its image, staged files and the model proxy. Keep API keys on the host.
 
+Keep web search and URL fetching disabled when adding an agent. The proxy
+rejects web tools even when the provider would execute them remotely.
+Direct mode still allows shell commands to use the host network.
+
 ## Run a pinned CLI
 
 From the repository root, build the image and test isolation without provider

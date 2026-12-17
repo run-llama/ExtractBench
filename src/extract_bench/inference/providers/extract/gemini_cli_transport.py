@@ -38,6 +38,14 @@ HEARTBEAT_INTERVAL_S = 15.0
 _STREAM_SUFFIX = ":streamGenerateContent"
 _SSE_FRAME_ENDS = (b"\n\n", b"\r\r", b"\r\n\r\n")
 _MAX_ERROR_MESSAGE_CHARS = 2000
+_WEB_TOOLS = {
+    "googleSearch",
+    "google_search",
+    "googleSearchRetrieval",
+    "google_search_retrieval",
+    "urlContext",
+    "url_context",
+}
 
 
 def native_error_chunk(status: int, body: bytes) -> bytes:
@@ -323,6 +331,19 @@ class GeminiCliTransport:
             query = urlencode([(k, v) for k, v in parse_qsl(path.query) if k != "key"])
             relative = urlunsplit(("", "", path.path, query, ""))
             body = handler.rfile.read(int(handler.headers.get("Content-Length", "0")))
+            # Both Google CLIs can request hosted grounding independently of local tool permissions.
+            try:
+                payload = json.loads(body)
+            except ValueError:
+                handler.send_error(400, "Expected JSON")
+                return
+            tools = payload.get("tools", []) if isinstance(payload, dict) else None
+            if not isinstance(tools, list) or not all(isinstance(tool, dict) for tool in tools):
+                handler.send_error(400, "Invalid Gemini request")
+                return
+            if any(_WEB_TOOLS.intersection(tool) for tool in tools):
+                handler.send_error(400, "Web tools are disabled")
+                return
             model = path.path.split("/models/", 1)[-1].split(":", 1)[0]
             item = {
                 "model": model,

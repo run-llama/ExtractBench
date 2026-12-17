@@ -131,6 +131,7 @@ def test_cmd_is_hermetic_and_keeps_the_prompt_out_of_argv() -> None:
     assert cmd[cmd.index("--provider") + 1] == "tencent-tokenhub"
     assert cmd[cmd.index("--model") + 1] == "hy4"
     assert cmd[cmd.index("--mode") + 1] == "json"
+    assert set(cmd[cmd.index("--tools") + 1].split(",")) == {"bash", "read", "write", "edit"}
     for flag in ("--approve", "--no-session", "--no-skills", "--no-extensions", "--no-prompt-templates"):
         assert flag in cmd
     assert cmd[-1] == "-p"

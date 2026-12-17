@@ -117,6 +117,9 @@ def test_cmd_blocks_web_tools_and_host_settings() -> None:
     assert cmd[cmd.index("--model") + 1] == "hy4-flash"
     assert cmd[cmd.index("--output-format") + 1] == "stream-json"
     assert cmd[cmd.index("--disallowedTools") + 1] == "WebSearch,WebFetch"
+    tools = set(cmd[cmd.index("--tools") + 1].split(","))
+    assert {"Bash", "Read", "ViewImage", "Write", "Edit", "Grep"} <= tools
+    assert tools.isdisjoint({"WebSearch", "WebFetch", "default"})
     assert cmd[cmd.index("--setting-sources") + 1] == "user"
     assert "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
 

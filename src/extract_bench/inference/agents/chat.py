@@ -27,6 +27,28 @@ RESPONSES = "/v1/responses"
 _RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-04-23"}
 
 
+def _requests_web(body: dict[str, Any]) -> bool:
+    """Reject hosted web tools and CLI web functions before forwarding a model call."""
+    if "web_search_options" in body:
+        return True
+    tools = body.get("tools")
+    if not isinstance(tools, list):
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        # OpenAI and Anthropic suffix tool types with preview or API versions.
+        kind = tool.get("type")
+        if isinstance(kind, str) and kind.startswith(("web_search", "web_fetch")):
+            return True
+        if kind == "namespace" and _requests_web(tool):
+            return True
+        function = tool.get("function", tool)
+        if isinstance(function, dict) and function.get("name") in ("WebSearch", "WebFetch", "web_search", "web_fetch"):
+            return True
+    return False
+
+
 class StreamError(ValueError):
     """Only fixed diagnostic labels may enter the journal."""
 
@@ -400,6 +422,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             self.send_error(400)
+            return
+        if _requests_web(body):
+            self.send_error(400, "Web tools are disabled")
             return
         if gateway.stopped.is_set():
             self.send_error(402)

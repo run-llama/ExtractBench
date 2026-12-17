@@ -32,7 +32,7 @@ from extract_bench.inference.providers.extract.gemini_cli_extract import (
 from extract_bench.inference.providers.registry import register_provider
 
 _AGY_SETTINGS = {"modelProvider": "gemini"}
-_WEB_TOOLS_MATCHER = "search_web|browser_.*"
+_WEB_TOOLS_MATCHER = "search_web|read_url_content|browser_.*"
 _DENY_DECISION = {"decision": "deny", "reason": "Web access is disabled for this benchmark."}
 _NO_WEB_HOOKS = {
     "no-web": {

@@ -56,6 +56,17 @@ def recorder(tmp_path, upstream, cancel=lambda: None):
     return trace, proxy
 
 
+@pytest.mark.parametrize("tool", ["googleSearch", "google_search_retrieval", "urlContext"])
+def test_hosted_web_tools_are_blocked_before_gemini_generation(tmp_path: Path, tool: str) -> None:
+    def upstream(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=native_frame())
+
+    _, proxy = recorder(tmp_path, upstream)
+    with proxy, httpx.Client(trust_env=False) as client:
+        url = proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent"
+        assert client.post(url, json={"tools": [{tool: {}}]}).status_code == 400
+
+
 def test_stream_usage_is_durable_before_eof_and_cumulative_updates_are_not_double_counted(tmp_path: Path) -> None:
     """A timeout/spot loss after usage arrives must retain both native response bytes and known cost."""
     usage_seen, release = threading.Event(), threading.Event()

@@ -358,6 +358,8 @@ class PiExtractProvider(Provider):
             "--no-extensions",
             "--no-prompt-templates",
             "--no-context-files",
+            "--tools",
+            "read,bash,edit,write",
             "-p",
         ]
 

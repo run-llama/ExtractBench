@@ -138,6 +138,7 @@ def test_build_cmd_has_expected_flags(tmp_path: Path) -> None:
     assert cmd[cmd.index("--ask-for-approval") + 1] == "never"
     assert cmd[cmd.index("--sandbox") + 1] == "workspace-write"
     assert cmd[cmd.index("--cd") + 1] == str(tmp_path)
+    assert 'web_search="disabled"' in cmd
     assert "--disable" in cmd
     assert "plugins" in cmd
     assert "exec" in cmd

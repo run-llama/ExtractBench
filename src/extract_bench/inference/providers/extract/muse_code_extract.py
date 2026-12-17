@@ -153,6 +153,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
             "--json",
             # No approval prompts and no OS sandbox: run this in a container or VM.
             "--yolo",
+            "--disable-web-tools",
             "--model",
             self._model,
             "--max-model-steps",

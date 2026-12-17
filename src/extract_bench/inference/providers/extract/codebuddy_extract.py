@@ -398,6 +398,12 @@ class CodeBuddyExtractProvider(Provider):
             str(mcp_config),
             "--setting-sources",
             "user",
+            # With bypass permissions, CodeBuddy 2.191.1 still advertises denied
+            # tools to the model. Keep the other built-ins from that release.
+            "--tools",
+            "Agent,Bash,DeferExecuteTool,Edit,EnterPlanMode,ExitPlanMode,Glob,Grep,Read,SendMessage,"
+            "Skill,TaskCreate,TaskGet,TaskList,TaskOutput,TaskStop,TaskUpdate,ToolSearch,ViewImage,"
+            "WaitForMcpServers,Write",
             "--disallowedTools",
             "WebSearch,WebFetch",
             "--no-session-persistence",

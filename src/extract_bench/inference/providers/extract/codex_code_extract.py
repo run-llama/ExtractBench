@@ -309,7 +309,9 @@ class CodexCodeExtractProvider(Provider):
         if image_path is not None:
             cmd += ["--image", str(image_path)]
         cmd += ["-c", "check_for_update_on_startup=false"]
-        cmd += ["--output-last-message", str(last_message_path), *self._extra_flags, "-"]
+        cmd += ["--output-last-message", str(last_message_path), *self._extra_flags]
+        # Hosted search can run on the model endpoint even in an isolated container.
+        cmd += ["-c", 'web_search="disabled"', "-"]
         return cmd
 
     def _run_isolated(

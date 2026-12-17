@@ -86,7 +86,7 @@ def test_agy_home_installs_a_hook_that_denies_web_tools(tmp_path: Path, monkeypa
     AgyExtractProvider("agy_extract")._prepare_home(home)
     (group,) = json.loads((home / ".gemini" / "config" / "hooks.json").read_text())["no-web"]["PreToolUse"]
     matcher = re.compile(group["matcher"])
-    assert all(matcher.fullmatch(name) for name in ("search_web", "browser_subagent"))
+    assert all(matcher.fullmatch(name) for name in ("search_web", "browser_subagent", "read_url_content"))
     assert not any(matcher.fullmatch(name) for name in ("run_command", "read_file", "write_file"))
     (hook,) = group["hooks"]
     output = subprocess.run(["sh", "-c", hook["command"]], capture_output=True, text=True, check=True).stdout

@@ -156,10 +156,12 @@ def proxy() -> Iterator[tuple[Gateway, VendorServer]]:
                 vendor.shutdown()
 
 
-def request(relay: Gateway, scenario: str, *, model: str = _MODEL, path: str = PATH) -> tuple[int, bytes]:
+def request(
+    relay: Gateway, scenario: str, *, model: str = _MODEL, path: str = PATH, **options: Any
+) -> tuple[int, bytes]:
     conn = http.client.HTTPConnection("127.0.0.1", relay.server_port, timeout=4)
     try:
-        body = {"model": model, "stream": True, "messages": [{"role": "user", "content": scenario}]}
+        body = {"model": model, "stream": True, "messages": [{"role": "user", "content": scenario}], **options}
         conn.request("POST", path, json.dumps(body), {"Authorization": "Bearer fake", "X-Client": "untrusted"})
         response = conn.getresponse()
         return response.status, response.read()
@@ -171,6 +173,37 @@ def events(capsys: pytest.CaptureFixture[str]) -> list[dict[str, Any]]:
     raw = capsys.readouterr().out
     assert "PRIVATE_" not in raw and "fixture-key" not in raw
     return [json.loads(line) for line in raw.splitlines()]
+
+
+@pytest.mark.parametrize(
+    ("route", "options"),
+    [
+        (RESPONSES, {"tools": [{"type": "web_search"}]}),
+        (RESPONSES, {"tools": [{"type": "web_search_preview_2025_03_11"}]}),
+        (MESSAGES, {"tools": [{"type": "web_fetch_20250910", "name": "web_fetch"}]}),
+        (MESSAGES, {"tools": [{"type": "web_search_20250305", "name": "search"}]}),
+        (RESPONSES, {"tools": [{"type": "namespace", "name": "muse", "tools": [{"name": "web_search"}]}]}),
+        (PATH, {"web_search_options": {}}),
+        (PATH, {"tools": [{"type": "function", "function": {"name": "WebSearch"}}]}),
+    ],
+)
+def test_web_requests_never_reach_the_vendor(
+    proxy: tuple[Gateway, VendorServer],
+    route: str,
+    options: dict[str, Any],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    relay, _ = proxy
+    relay.route = route
+    assert request(relay, "metered", path=route, **options)[0] == 400
+    assert events(capsys) == []
+    assert not relay.stopped.is_set()
+
+
+def test_local_tool_search_is_still_available(proxy: tuple[Gateway, VendorServer]) -> None:
+    relay, _ = proxy
+    tools = [{"type": "function", "function": {"name": "ToolSearch"}}]
+    assert request(relay, "metered", tools=tools)[0] == 200
 
 
 def test_wrong_network_cannot_consume_another_attempts_budget(

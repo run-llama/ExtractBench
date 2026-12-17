@@ -336,6 +336,7 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
         "harness_version": version,
         "proxy_image": PROXY_IMAGE,
         "proxy_mode": "shared",
+        "web_tools": "disabled",
         "pipeline_sha256": digest,
     }
     try:

@@ -35,6 +35,7 @@ def _large_schema() -> dict[str, Any]:
 def test_bare_by_default_unless_explicitly_disabled(config: dict[str, bool], expected: bool, tmp_path: Path) -> None:
     provider = ClaudeCodeExtractProvider("claude_code_extract", config)
     command = provider._build_cmd("extract", tmp_path / "mcp.json")
+    assert {"WebSearch", "WebFetch"} <= set(command[command.index("--disallowedTools") + 1].split())
     assert ("--bare" in command) is expected
     assert provider._config_snapshot()["bare"] is expected
 
