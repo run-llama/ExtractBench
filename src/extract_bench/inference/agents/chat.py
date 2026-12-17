@@ -313,7 +313,7 @@ class Gateway(ThreadingHTTPServer):
         return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, context=self.tls)
 
     def acquire(self) -> http.client.HTTPConnection | None:
-        # Streaming requests can spend most of their time waiting for HTTP headers.
+        # A non-streaming provider may send no headers until generation finishes.
         remaining = self.deadline - time.monotonic()
         if remaining <= 0:
             return None
@@ -327,8 +327,6 @@ class Gateway(ThreadingHTTPServer):
                 conn.close()
             else:
                 conn = self.upstream()
-        if self.translation is not None:
-            remaining = min(remaining, self.translation["timeout_s"])
         # HTTPConnection reads timeout on connect. An already connected socket
         # also needs the new limit after the short response cleanup timeout.
         conn.timeout = remaining

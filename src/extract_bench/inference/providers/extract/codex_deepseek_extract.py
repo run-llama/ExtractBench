@@ -40,7 +40,6 @@ class _TranslatedCodex(CodexCodeExtractProvider):
         if model.startswith("accounts/fireworks/models/") and self.vendor == "deepseek":
             self.pricing_basis = "deepseek_fireworks_via_codex_model_provider"
         self._base_url = cfg.get("base_url", base_url).rstrip("/")
-        self._timeout_s = float(cfg.get(f"{self.vendor}_timeout_s", 120))
         self._thinking = cfg.get("thinking_type")
         self._max_tokens = cfg.get("max_tokens")
         self._effort = cfg.get("reasoning_effort")
@@ -70,7 +69,6 @@ class _TranslatedCodex(CodexCodeExtractProvider):
                 "parameters": params,
                 "model": self._model,
                 "response_model": DEEPSEEK_FLASH_MODEL if self._model == DEEPSEEK_LEGACY_FLASH else self._model,
-                "timeout_s": self._timeout_s,
                 "context_window": 1_040_000 if glm else 272000,
                 "comp_hash": "glm-5-2-proxy" if glm else "deepseek-proxy",
                 "display_name": f"{title} Proxy",
@@ -86,7 +84,6 @@ class _TranslatedCodex(CodexCodeExtractProvider):
             f"{self.vendor}_base_url": self._base_url,
             f"{self.vendor}_reasoning_effort": self._effort,
             f"{self.vendor}_max_tokens": self._max_tokens,
-            f"{self.vendor}_timeout_s": self._timeout_s,
             **({"deepseek_thinking_type": self._thinking} if self.vendor == "deepseek" else {}),
             "pricing_basis": self.pricing_basis,
         }

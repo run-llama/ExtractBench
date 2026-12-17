@@ -447,6 +447,21 @@ def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
     assert provider._estimate_cost_usd(usage) == pytest.approx(0.73)
 
 
+def test_translated_call_can_wait_until_the_document_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from extract_bench.inference.agents import chat
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import CodexGLMExtractProvider
+
+    provider = CodexGLMExtractProvider("codex_glm_extract", {"api_key": "fixture"})
+    config = provider._inference_proxy().config
+    with chat.Gateway(("127.0.0.1", 0), {**config, "remaining_s": 10800}) as gateway:
+        monkeypatch.setattr(chat, "time", SimpleNamespace(monotonic=lambda: gateway.deadline - 900))
+        conn = gateway.acquire()
+        assert conn is not None and conn.timeout == 900
+        conn.close()
+
+
 def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
     tmp_path: Path,
     local_proxy: Any,
