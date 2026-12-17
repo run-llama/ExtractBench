@@ -182,6 +182,20 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
+    # Mistral's Chat API accepts page images and a JSON schema in one request.
+    for _variant in ("flash", "nano"):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"mistral_5_{_variant}_extract_oneshot_structured_output_file",
+                provider_name="mistral_extract",
+                config={
+                    "model": f"mistral-5-0-{_variant}",
+                    "additional_properties_false": True,
+                    "dpi": 150,
+                },
+            )
+        )
+
     # DeepSeek-V4.1-Flash: rasterize the document once, then send every page
     # image in one OpenAI-compatible Chat Completions request (its image input
     # takes JPEG/PNG/GIF/WebP only -- there is no PDF content block). Structured

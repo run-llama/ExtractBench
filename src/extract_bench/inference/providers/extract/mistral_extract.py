@@ -1,0 +1,73 @@
+"""Stream schema-constrained extraction from Mistral 5 Flash and Nano."""
+
+import os
+from pathlib import Path
+from typing import Any
+
+from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS
+from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
+from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
+from extract_bench.inference.providers.registry import register_provider
+
+_MISTRAL_BASE_URL = "https://api.mistral.ai/openai/v1"
+
+# Preview list rates in USD per million tokens (input, cached input, output).
+# Source: https://mistral.ai/news/mistral-5/ (2026-12-17).
+_MISTRAL_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
+    "mistral-5-0-flash": (0.21, 0.025, 0.60),
+    "mistral-5-0-nano": (0.105, 0.0125, 0.30),
+}
+
+
+@register_provider("mistral_extract")
+class MistralExtractProvider(GLMZaiExtractProvider):
+    """One-shot extraction from page images through Mistral Chat Completions."""
+
+    DEFAULT_MODEL = "mistral-5-0-flash"
+    DEFAULT_MAX_TOKENS = None
+    _provider_label = "mistral"
+    _inline_schema = False
+
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
+        config = {} if base_config is None else dict(base_config)
+        api_key = config.get("api_key") or os.getenv("MISTRAL_API_KEY")
+        if api_key is None or api_key == "":
+            raise ProviderConfigError(
+                "Mistral API key is required. Set MISTRAL_API_KEY or pass api_key in base_config."
+            )
+        config["api_key"] = api_key
+        config.setdefault("base_url", _MISTRAL_BASE_URL)
+        super().__init__(provider_name, config)
+        self._dpi = int(self.base_config.get("dpi", 150))
+
+    def _build_file_block(self, source_path: Path) -> dict[str, Any]:
+        if source_path.suffix.lower() not in IMAGE_EXTENSIONS:
+            raise ProviderPermanentError(f"Expected a PDF or image, got {source_path.suffix}")
+        return super()._build_file_block(source_path)
+
+    def _build_prompt(self, schema: dict[str, Any], compact: bool) -> str:
+        return self._user_instruction
+
+    def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "type": "json_schema",
+            "json_schema": {"name": "document_extraction", "schema": schema, "strict": True},
+        }
+
+    def _extra_request_kwargs(self) -> dict[str, Any]:
+        return {"stream_options": STREAM_USAGE_OPTIONS}
+
+    @staticmethod
+    def _pricing_for_model(model: str) -> tuple[float, float, float]:
+        if model not in _MISTRAL_PRICING_PER_M:
+            raise ProviderConfigError(f"No Mistral extraction pricing for model {model!r}")
+        return _MISTRAL_PRICING_PER_M[model]
+
+    def _pricing_snapshot(self) -> dict[str, Any]:
+        return {
+            "pricing_basis": "mistral_5_preview_list",
+            "input_price_per_1m": self._input_price_per_1m,
+            "cached_input_price_per_1m": self._cached_input_price_per_1m,
+            "output_price_per_1m": self._output_price_per_1m,
+        }

@@ -88,7 +88,9 @@ class GLMZaiExtractProvider(Provider):
 
     DEFAULT_MODEL = "glm-5.3-flash"
     # z.ai accepts up to 131072 tokens for GLM-5.3-Flash, including reasoning.
-    DEFAULT_MAX_TOKENS = 131072
+    DEFAULT_MAX_TOKENS: int | None = 131072
+    _provider_label = "glm_zai"
+    _inline_schema = True
     _dpi: int | None = None
     _max_pages: int | None = None
 
@@ -180,6 +182,9 @@ class GLMZaiExtractProvider(Provider):
             f"{self._user_instruction}"
         )
 
+    def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "json_object"}
+
     def _context_headroom(
         self,
         error: BadRequestError,
@@ -203,7 +208,7 @@ class GLMZaiExtractProvider(Provider):
                     ],
                 },
             ],
-            "response_format": {"type": "json_object"},
+            "response_format": self._response_format(schema),
         }
         if self._max_tokens is not None:
             kwargs["max_tokens"] = self._max_tokens
@@ -242,9 +247,9 @@ class GLMZaiExtractProvider(Provider):
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
-                    "provider": "glm_zai",
+                    "provider": self._provider_label,
                     "base_url": self._base_url,
-                    "input_mode": "file",
+                    "input_mode": "page_images" if isinstance(source_path, list) else "file",
                     "additional_properties_false": self._additional_properties_false,
                     "temperature": self._temperature,
                     "reasoning_effort": self._reasoning_effort,
@@ -324,15 +329,15 @@ class GLMZaiExtractProvider(Provider):
         try:
             if self._dpi is not None and file_path.suffix.lower() == ".pdf":
                 pages = render_pages(file_path, self._dpi, self._max_pages)
-                raw_output = fit_input(schema, pages, self._call_api, inline_schema=True)
+                raw_output = fit_input(schema, pages, self._call_api, inline_schema=self._inline_schema)
             else:
-                raw_output = fit_input(schema, file_path, self._call_api, inline_schema=True)
+                raw_output = fit_input(schema, file_path, self._call_api, inline_schema=self._inline_schema)
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
             if is_transient(e):
-                raise ProviderTransientError(f"Transient error during GLM extraction: {e}") from e
-            raise ProviderPermanentError(f"Error during GLM extraction: {e}") from e
+                raise ProviderTransientError(f"Transient error during {self.provider_name} extraction: {e}") from e
+            raise ProviderPermanentError(f"Error during {self.provider_name} extraction: {e}") from e
 
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
