@@ -82,7 +82,7 @@ class Vendor(BaseHTTPRequestHandler):
             chunks = (
                 [
                     {"type": "message_start", "message": {"model": _MODEL, "usage": initial}},
-                    {"type": "message_delta", "usage": {"output_tokens": 7}},
+                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}},
                     {"type": "message_stop"},
                 ]
                 if scenario == MESSAGES
@@ -90,6 +90,11 @@ class Vendor(BaseHTTPRequestHandler):
                     {"type": "response.completed", "response": {"model": _MODEL, "usage": final}},
                 ]
             )
+            if scenario == MESSAGES and request["model"] == "interrupted":
+                chunks[0]["message"]["model"] = "interrupted"
+                chunks.pop()
+            if scenario == RESPONSES and request["model"] == "gpt-5.4":
+                chunks[0]["response"]["model"] = "gpt-5.4-2026-03-05"
             for chunk in chunks:
                 self.wfile.write(f"event: {chunk['type']}\ndata: {json.dumps(chunk)}\n\n".encode())
             return
@@ -418,3 +423,63 @@ def test_new_and_reused_sockets_share_one_document_deadline(
     now += 25
     assert request(relay, "keep_alive")[0] == 504
     assert len(vendor.calls) == 1
+
+
+def test_codex_long_context_requires_one_long_prompt_and_then_prices_the_full_session(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gateway, _ = proxy
+    gateway.route = RESPONSES
+    gateway.threshold = 9
+    gateway.rates = {"input": 2, "cached": 1, "write": 3, "output": 10}
+    gateway.limit = 0.0002
+    for _ in range(2):
+        assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
+    short = events(capsys)
+    assert not reconcile(short, None)["session_uplift"]
+    assert reconcile(short, None)["observed_usd"] == pytest.approx(2 * 89 / 1e6)
+    assert not gateway.stopped.is_set()
+    gateway.threshold = 8
+    assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
+    audit = reconcile(short + events(capsys), None)
+    assert audit["session_uplift"] and audit["observed_usd"] == pytest.approx(3 * 143 / 1e6)
+    assert gateway.stopped.is_set()
+
+
+def test_responses_recognizes_only_the_configured_models_snapshot(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gateway, _ = proxy
+    gateway.route = RESPONSES
+    gateway.model = "gpt-5.4"
+    gateway.rates = {"input": 2, "cached": 1, "write": 3, "output": 10}
+    gateway.limit = None
+    assert request(gateway, RESPONSES, path=RESPONSES, model="gpt-5.4-2026-03-05")[0] == 400
+    _, body = request(gateway, RESPONSES, path=RESPONSES, model=gateway.model)
+    assert b"response.completed" in body
+    assert reconcile(events(capsys), None)["complete"]
+    with pytest.raises(chat.StreamError, match="unexpected_model"):
+        chat.Stream().native(
+            RESPONSES,
+            {"type": "response.completed", "response": {"model": "gpt-5.4-mini"}},
+            gateway.model,
+            gateway.rates,
+        )
+
+
+def test_claude_usage_survives_missing_stop_without_claiming_complete_coverage(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gateway, _ = proxy
+    gateway.route = MESSAGES
+    gateway.model = "interrupted"
+    gateway.rates = {"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
+    gateway.limit = None
+    request(gateway, MESSAGES, path=MESSAGES, model=gateway.model)
+    audit = reconcile(events(capsys), None)
+    assert audit["observed_usd"] == pytest.approx(90 / 1e6)
+    assert not audit["complete"] and audit["unresolved"] == 1
+    assert gateway.stopped.is_set()

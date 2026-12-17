@@ -178,6 +178,7 @@ def test_usage_from_events_sums_turns() -> None:
 
     assert codex_code_extract.codex_usage_accounting(Provider._json_events(lines))[0] == {
         "input_tokens": 17,
+        "max_turn_input_tokens": 10,
         "cached_input_tokens": 3,
         "cache_write_input_tokens": 4,
         "output_tokens": 8,
@@ -583,3 +584,65 @@ def test_proxy_bill_survives_missing_cli_counters_and_renormalization(
 
     meter.begin()
     assert meter.snapshot()["unresolved"] == 1
+
+
+def test_translator_collects_a_late_upstream_bill_after_codex_exits(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from urllib.request import urlopen
+
+    pytest.importorskip("openai")
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import (
+        CodexDeepSeekExtractProvider,
+        _DeepSeekResponsesProxy,
+    )
+
+    started = threading.Event()
+    provider = CodexDeepSeekExtractProvider("codex_deepseek_extract", {"api_key": "fixture"})
+
+    def delayed(proxy: _DeepSeekResponsesProxy, body: dict[str, Any]) -> SimpleNamespace:
+        started.set()
+        # Keep a paid call in flight until the local listener stops accepting requests.
+        assert proxy._thread is not None
+        proxy._thread.join(timeout=5)
+        assert not proxy._thread.is_alive()
+        return SimpleNamespace(
+            usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=100),
+            choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))],
+        )
+
+    def pending_call(url: str) -> None:
+        with urlopen(url + "/responses", data=b"{}", timeout=8) as response:
+            response.read()
+
+    futures = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def exit_early(
+            cmd: list[str], prompt: str, workdir: Path, example_id: str, lines: list[str]
+        ) -> tuple[int, str]:
+            futures.append(pool.submit(pending_call, provider._thread_state.proxy_url))
+            assert started.wait(timeout=4)
+            (workdir / "output.json").write_text("{}", encoding="utf-8")
+            return 0, ""
+
+        monkeypatch.setattr(_DeepSeekResponsesProxy, "_call_deepseek", delayed)
+        monkeypatch.setattr(provider, "_run_cli", exit_early)
+        raw = provider.run_inference(_pipeline(), _request(str(_png(tmp_path)))).raw_output
+    for future in futures:
+        future.result()
+    assert raw["proxy"]["requests"] == 1
+    assert raw["proxy"]["unresolved"] == 0
+    assert raw[RAW_COST_COMPLETE] and raw[COST_USD] > 0
+
+
+def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
+    provider = Provider("codex_code_extract", {"model": "gpt-5.4"})
+    turn = _turn_completed(input_tokens=140000, cached_input_tokens=0, output_tokens=1000)
+    usage, _, _ = provider._usage_accounting([turn, turn])
+    assert provider._estimate_cost_usd(usage) == pytest.approx(0.73)
+    assert not provider._pricing_snapshot(usage)["long_context_applied"]

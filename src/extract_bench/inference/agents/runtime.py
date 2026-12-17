@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -20,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-from extract_bench.inference.agents.ledger import record_proxy_attempt
+from extract_bench.inference.agents.ledger import begin_proxy_attempt, record_proxy_attempt
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
 
@@ -321,12 +322,22 @@ def resolve_image(image: str) -> str:
         raise ProviderConfigError(f"Expected Docker and an installed agent image: {image}") from exc
 
 
-def pin_image(directory: Path, image: str, version: str) -> str:
-    """Resolve a mutable tag once and keep resumes on the same image and harness."""
+def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[str, Any]) -> str:
+    """Pin the resolved pipeline before applying any output name override."""
     image_id = resolve_image(image)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "_agent.json"
-    pin = {"image_id": image_id, "harness_version": version, "proxy_image": PROXY_IMAGE, "proxy_mode": "shared"}
+    if not path.exists() and any(directory.iterdir()):
+        raise ProviderConfigError("Unpinned results already exist. Use a fresh output directory.")
+    # Store only the fingerprint. Configs can contain provider credentials.
+    digest = hashlib.sha256(json.dumps(settings, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    pin = {
+        "image_id": image_id,
+        "harness_version": version,
+        "proxy_image": PROXY_IMAGE,
+        "proxy_mode": "shared",
+        "pipeline_sha256": digest,
+    }
     try:
         with path.open("x", encoding="utf-8") as stream:
             json.dump(pin, stream)
@@ -380,7 +391,10 @@ class IsolatedAgent:
         lines: list[str],
     ) -> tuple[int, str]:
         with ExitStack() as cleanup:
-            tmp = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
+            # Only the mounted child needs to be readable by the container UID.
+            # Keep its host parent private even when TMPDIR is shared.
+            tmp = Path(cleanup.enter_context(tempfile.TemporaryDirectory())) / "inputs"
+            tmp.mkdir()
             # Only these inputs enter the untrusted container. The mount and its parent
             # contain neither the journal nor any other document.
             for filename in [*inputs, *outputs]:
@@ -432,6 +446,7 @@ class IsolatedAgent:
                 *cmd,
             )
             cleanup.callback(_remove, "rm", "-f", self.name)
+            begin_proxy_attempt(self.journal)
             with ExitStack() as session:
                 # Close the listener and drain the journal before settling the bill, even on failure.
                 session.callback(record_proxy_attempt, self.journal, None, {}, complete=False)

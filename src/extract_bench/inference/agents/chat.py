@@ -21,6 +21,10 @@ from urllib.parse import urlsplit
 PATH = "/v1/chat/completions"
 MESSAGES = "/v1/messages"
 RESPONSES = "/v1/responses"
+# Only recognize published, identically priced snapshots in upstream replies.
+# https://developers.openai.com/api/docs/models/gpt-5.4 and /gpt-5.5
+# The client must still request the exact configured model.
+_RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-04-23"}
 
 
 class StreamError(ValueError):
@@ -102,6 +106,7 @@ class Stream:
         self.completion_id: str | None = None
         self.done = False
         self.message: dict[str, Any] | None = None
+        self.final_delta = False
         self.client_disconnected = False
 
     def observe(self, event: dict[str, Any]) -> None:
@@ -163,7 +168,7 @@ class Stream:
             if kind not in ("response.completed", "response.incomplete"):
                 return None
             response = event["response"]
-            if response["model"] != model:
+            if response["model"] not in (model, _RESPONSE_SNAPSHOTS.get(model, model)):
                 raise StreamError("unexpected_model")
             self.done = True
             self.completion_id = provider_id(response.get("id"))
@@ -177,12 +182,20 @@ class Stream:
             # The initial count includes only the prefix, never the complete output.
             self.message.pop("output_tokens", None)
         elif kind == "message_delta" and self.message is not None:
+            if self.final_delta:
+                raise StreamError("unexpected_event")
             self.message.update(event["usage"])
+            # A terminal delta already contains the final counters. Persist the
+            # charge before waiting for the separate message_stop delimiter.
+            if event.get("delta", {}).get("stop_reason") is not None:
+                self.final_delta = True
+                return message_usage(self.message, rates)
         elif kind == "message_stop":
             if self.message is None:
                 raise StreamError("missing_message_start")
             self.done = True
-            return message_usage(self.message, rates)
+            if not self.final_delta:
+                return message_usage(self.message, rates)
         return None
 
     def result(self) -> dict[str, object]:
@@ -225,7 +238,7 @@ class Gateway(ThreadingHTTPServer):
             raise ValueError("Unsupported proxy route")
         self.request_tier = config.get("request_tier")
         self.threshold = config.get("session_threshold")
-        self.session_input = 0
+        self.long_context = False
         self.uplift = Decimal(0)
         self.key = config["key"]
         self.model = config["model"]
@@ -316,10 +329,11 @@ class Gateway(ThreadingHTTPServer):
                     if sum(tokens.values()) - tokens["output"] > threshold:
                         fields.update(priced_tokens(tokens, premium))
                         fields["long_context"] = True
-                # Codex applies the long-context adjustment to the full session.
+                # One oversized prompt triggers the full-session premium. Repeated
+                # shorter prompts (often with cached history) cannot trigger it.
                 if self.threshold is not None:
                     tokens = fields["tokens"]
-                    self.session_input += sum(tokens.values()) - tokens["output"]
+                    self.long_context |= sum(tokens.values()) - tokens["output"] > self.threshold
                     self.uplift += (
                         sum(
                             Decimal(str(self.rates[k])) * n * (Decimal("0.5") if k == "output" else 1)
@@ -327,7 +341,7 @@ class Gateway(ThreadingHTTPServer):
                         )
                         / 1_000_000
                     )
-                    if self.session_input > self.threshold:
+                    if self.long_context:
                         fields["session_uplift_usd"] = float(self.uplift)
                         fields["cost_usd"] += float(self.uplift)
                         self.uplift = Decimal(0)
@@ -467,7 +481,10 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(event, dict) or "error" in event:
                         raise StreamError("upstream_event_error")
                     gateway.capture(call, "event", payload, elapsed)
-                    if event.get("model", gateway.model) != gateway.model:
+                    model = event.get("model", gateway.model)
+                    if model != gateway.model and not (
+                        gateway.route == RESPONSES and model == _RESPONSE_SNAPSHOTS.get(gateway.model, gateway.model)
+                    ):
                         raise StreamError("unexpected_model")
                     stream.observe(event)
                     if first_output_ms is None and stream.has_output(event):
@@ -502,7 +519,12 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             # A gap affects only this document's listener. Bound exposure even
             # when a client automatically retries requests without usage.
-            if status in {401, 402, 403} or (not charged and status != 429) or reason == "unexpected_model":
+            if (
+                status in {401, 402, 403}
+                or (not charged and status != 429)
+                or reason == "unexpected_model"
+                or (stream.final_delta and not stream.done)
+            ):
                 gateway.stopped.set()
             gateway.record(
                 call,

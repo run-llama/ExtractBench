@@ -291,3 +291,10 @@ def test_non_pdf_sources_are_rejected(tmp_path: Path) -> None:
     request = _request(tmp_path).model_copy(update={"source_file_path": str(source)})
     with pytest.raises(ProviderPermanentError, match="PDFs only"):
         _provider().run_inference(_spec(_BASE_CONFIG), request)
+
+
+def test_null_cost_detail_preserves_the_known_turn_total() -> None:
+    message = {"role": "assistant", "usage": {"cost": {"total": 0.001, "cacheRead": None}}}
+    summary = summarize_pi_events([json.dumps({"type": "message_end", "message": message})])
+    assert summary.cost_observed and summary.cost["total"] == 0.001
+    assert not summary.cost_complete

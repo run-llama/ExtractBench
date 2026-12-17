@@ -21,6 +21,17 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.inference.events import emit_provider_event
 
+PROXY_JOURNAL = "proxy_journal"
+
+
+def begin_proxy_attempt(journal: Path) -> None:
+    # Persist the pointer before the listener can send a paid request. The
+    # settled audit replaces it when the listener exits normally.
+    emit_provider_event(
+        COST_ATTEMPT_EVENT,
+        **{KNOWN_COST_USD: None, COMPLETE: False, USAGE: {PROXY_JOURNAL: journal.name}},
+    )
+
 
 def compare_bills(
     observed: float | None, reported: float | None, *, meter_complete: bool, cli_complete: bool
@@ -66,6 +77,7 @@ def reconcile(
         "http_429": rejected,
         "unresolved": unresolved,
         "truncated": truncated,
+        "session_uplift": any("session_uplift_usd" in event for event in events),
         **compare_bills(total, reported, meter_complete=unresolved == 0 and not truncated, cli_complete=cli_complete),
     }
 
@@ -102,17 +114,7 @@ def record_proxy_attempt(
     complete: bool,
 ) -> dict[str, Any]:
     """Settle the journal at listener shutdown, then enrich the same attempt with CLI diagnostics."""
-    truncated = False
-    rows = []
-    if journal.is_file():
-        with journal.open(encoding="utf-8") as stream:
-            for line in stream:
-                if not line.endswith("\n"):
-                    # Cancellation during a write leaves the last call open.
-                    truncated = True
-                    break
-                rows.append(json.loads(line))
-    audit = reconcile(rows, reported, cli_complete=complete, truncated=truncated)
+    audit = journal_bill(journal, reported, complete=complete)
     # A new component would reopen a settled attempt. Both reports describe
     # the entire journal, even if the CLI failed before producing usage.
     emit_provider_event(
@@ -125,3 +127,17 @@ def record_proxy_attempt(
         "proxy": audit,
         COST_SOURCE: "proxy",
     }
+
+
+def journal_bill(journal: Path, reported: float | None, *, complete: bool) -> dict[str, Any]:
+    truncated = False
+    rows = []
+    if journal.is_file():
+        with journal.open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.endswith("\n"):
+                    # Cancellation during a write leaves the last call open.
+                    truncated = True
+                    break
+                rows.append(json.loads(line))
+    return reconcile(rows, reported, cli_complete=complete, truncated=truncated)

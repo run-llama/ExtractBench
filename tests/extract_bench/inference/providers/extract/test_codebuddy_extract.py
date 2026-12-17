@@ -269,3 +269,15 @@ def test_cost_limit_stops_the_cli_mid_run(tmp_path: Path) -> None:
     config = {**_BASE_CONFIG, "codebuddy_bin": str(script), "max_cost_usd": 1.0}
     with pytest.raises(ProviderPermanentError, match="max_cost_usd"):
         CodeBuddyExtractProvider("codebuddy_extract", config).run_inference(_spec(config), _request(tmp_path))
+
+
+@pytest.mark.parametrize("bad", [None, 2.5, False])
+def test_invalid_terminal_counter_keeps_known_stage_usage(bad: object) -> None:
+    usage, observed, complete = usage_from_events(
+        [
+            json.loads(_stage_event("model:m1", input_tokens=1000, output_tokens=100)),
+            {"type": "result", "usage": {"input_tokens": 1000, "output_tokens": bad}},
+        ]
+    )
+    assert observed and not complete
+    assert usage["output_tokens"] == 100

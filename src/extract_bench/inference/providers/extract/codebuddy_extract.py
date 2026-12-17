@@ -111,11 +111,14 @@ _EMPTY_USAGE = {
 def _normalize_usage(raw_usage: Mapping[str, Any]) -> dict[str, int]:
     if not all(key in raw_usage for key in ("input_tokens", "output_tokens")):
         raise ValueError("Incomplete CodeBuddy usage")
-    input_tokens = int(raw_usage.get("input_tokens", 0) or 0)
-    cache_read = int(raw_usage.get("cache_read_input_tokens", 0) or 0)
-    output_tokens = int(raw_usage.get("output_tokens", 0) or 0)
-    if min(input_tokens, cache_read, output_tokens) < 0 or cache_read > input_tokens:
+    counters = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+    if any(type(raw_usage.get(key, 0)) is not int or raw_usage.get(key, 0) < 0 for key in counters):
         raise ValueError("Invalid CodeBuddy counters")
+    input_tokens = raw_usage["input_tokens"]
+    cache_read = raw_usage.get("cache_read_input_tokens", 0)
+    output_tokens = raw_usage["output_tokens"]
+    if cache_read > input_tokens:
+        raise ValueError("Invalid CodeBuddy cache count")
     return {
         "input_tokens": input_tokens,
         "uncached_input_tokens": max(0, input_tokens - cache_read),
@@ -158,16 +161,22 @@ def _usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, i
     """
     result_event = next((e for e in reversed(events) if e.get("type") == "result"), None)
     if result_event is not None and isinstance(result_event.get(USAGE), dict):
-        return _normalize_usage(result_event[USAGE]), True, not bool(result_event.get("is_error"))
+        try:
+            return _normalize_usage(result_event[USAGE]), True, not bool(result_event.get("is_error"))
+        except ValueError:
+            # A malformed terminal total leaves only partial stage telemetry.
+            pass
 
     stages: dict[str, Mapping[str, Any]] = {}
     snapshot: Mapping[str, Any] | None = None
     for event in events:
         update = _stage_update(event)
         if update is not None:
-            stages[update[0]] = update[1]
-            continue
-        if event.get("type") == "system" and event.get("subtype") == "usage_update":
+            try:
+                stages[update[0]] = _normalize_usage(update[1])
+            except ValueError:
+                continue
+        elif event.get("type") == "system" and event.get("subtype") == "usage_update":
             meta = event.get("_meta")
             turn_usage = meta.get(_TURN_USAGE_KEY) if isinstance(meta, dict) else None
             if isinstance(turn_usage, dict) and turn_usage.get("kind") == "snapshot":

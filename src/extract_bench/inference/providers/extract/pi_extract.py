@@ -180,17 +180,17 @@ def summarize_pi_events(lines: list[str]) -> PiEventSummary:
             turn_cost = turn_usage.get("cost")
             turn_total = pi_reported_cost(turn_usage)
             if turn_total is not None and isinstance(turn_cost, dict):
+                cost_observed = True
+                cost["total"] += turn_total
                 if any(
                     _valid_cost(turn_cost.get(k, 0)) is None for k in ("input", "output", "cacheRead", "cacheWrite")
                 ):
                     cost_complete = False
                     continue
-                cost_observed = True
                 cost["input"] += float(turn_cost.get("input") or 0)
                 cost["output"] += float(turn_cost.get("output") or 0)
                 cost["cache_read"] += float(turn_cost.get("cacheRead") or 0)
                 cost["cache_write"] += float(turn_cost.get("cacheWrite") or 0)
-                cost["total"] += turn_total
             else:
                 cost_complete = False
 

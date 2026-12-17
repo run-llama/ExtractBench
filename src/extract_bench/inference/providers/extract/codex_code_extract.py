@@ -157,6 +157,8 @@ def codex_usage_accounting(events: Iterable[Mapping[str, Any]]) -> tuple[dict[st
             valid = codex_turn_usage(event)
             observed = observed or "input_tokens" in valid or "output_tokens" in valid
             complete = complete and "input_tokens" in valid and "output_tokens" in valid
+            if "input_tokens" in valid:
+                usage["max_turn_input_tokens"] = max(usage.get("max_turn_input_tokens", 0), valid["input_tokens"])
             for key, value in valid.items():
                 usage[key] += value
     usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
@@ -239,8 +241,9 @@ class CodexCodeExtractProvider(Provider):
         """OpenAI applies a full-session uplift above the 272K input-token threshold."""
         if not cls._has_long_context_tier(model):
             return False
-        input_tokens = int(usage.get("input_tokens", 0) or 0)
-        return input_tokens > _LONG_CONTEXT_THRESHOLD_TOKENS
+        # Direct CLI accounting only exposes turn totals. Legacy artifacts
+        # predate the peak-turn counter and retain their original estimate.
+        return usage.get("max_turn_input_tokens", usage.get("input_tokens", 0)) > _LONG_CONTEXT_THRESHOLD_TOKENS
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
@@ -704,7 +707,9 @@ class CodexCodeExtractProvider(Provider):
         )
 
     def _pricing_snapshot(self, usage: dict[str, int]) -> dict[str, Any]:
-        long_context = self._uses_long_context_pricing(self._model, usage)
+        return self._codex_rates(self._uses_long_context_pricing(self._model, usage))
+
+    def _codex_rates(self, long_context: bool) -> dict[str, Any]:
         input_rate = self._input_price_per_1m * (2 if long_context else 1)
         cached_input_rate = self._cached_input_price_per_1m * (2 if long_context else 1)
         cache_write_rate = self._cache_write_price_per_1m * (2 if long_context else 1)
@@ -880,7 +885,12 @@ class CodexCodeExtractProvider(Provider):
 
         cost = accounting[COST_USD]
         raw_output[COST_PER_PAGE_USD] = cost / num_pages if cost is not None and num_pages > 0 else None
-        raw_output["pricing"] = self._pricing_snapshot(usage)
+        # A CLI turn can span multiple requests. Describe the tier actually
+        # charged by the proxy, keeping the CLI estimate independent.
+        if journal is not None and self.provider_name == "codex_code_extract":
+            raw_output["pricing"] = self._codex_rates(accounting["proxy"]["session_uplift"])
+        else:
+            raw_output["pricing"] = self._pricing_snapshot(usage)
         raw_output["cost_exceeded_budget"] = (
             self._max_cost_usd is not None and cost is not None and cost > self._max_cost_usd
         )

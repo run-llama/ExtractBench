@@ -65,13 +65,16 @@ def preserve_cost_on_error(raw_output: Mapping[str, Any]) -> Generator[None]:
     try:
         yield
     except ProviderError as error:
+        usage = raw_output.get(USAGE)
+        if "proxy" in raw_output:
+            usage = {**(usage if isinstance(usage, Mapping) else {}), "proxy": raw_output["proxy"]}
         error.debug_payload = {
             **(error.debug_payload or {}),
             USAGE: raw_output.get(USAGE),
             COST_ACCOUNTING: {
                 KNOWN_COST_USD: raw_output.get(COST_USD),
                 COMPLETE: raw_output.get(RAW_COST_COMPLETE, raw_output.get(COST_USD) is not None),
-                USAGE: raw_output.get(USAGE),
+                USAGE: usage,
             },
         }
         raise

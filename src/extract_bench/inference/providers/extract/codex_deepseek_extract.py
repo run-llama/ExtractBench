@@ -16,7 +16,9 @@ from urllib.parse import urlparse
 import httpx
 from openai import DefaultHttpxClient, OpenAI
 
+from extract_bench.inference.agents.ledger import record_agent_cost
 from extract_bench.inference.agents.runtime import private_trace
+from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.inference.providers.extract.codex_code_extract import CodexCodeExtractProvider
 from extract_bench.inference.providers.extract.deepseek_extract import (
@@ -262,6 +264,10 @@ class _DeepSeekResponsesProxy:
         self.comp_hash = comp_hash
         self.input_price_per_1m, self.cached_input_price_per_1m, self.output_price_per_1m = pricing
         self.usage = _ProxyUsage()
+        self._budget = execution_budget()
+        self._pending = threading.Condition()
+        self._inflight = 0
+        self._closing = False
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -298,12 +304,27 @@ class _DeepSeekResponsesProxy:
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
 
-    def stop(self) -> None:
+    def settle(self) -> dict[str, Any]:
+        """Stop admission and drain upstream bills, independently of downstream SSE writes."""
+        with self._pending:
+            self._closing = True
         if self._server is not None:
             self._server.shutdown()
             self._server.server_close()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+            self._server = None
+        with self._pending:
+            self._pending.wait_for(
+                lambda: self._inflight == 0,
+                timeout=max(0, self._budget.deadline - time.monotonic()),
+            )
+        return self.usage.snapshot()
+
+    def stop(self) -> None:
+        # An exception in the CLI or its parser can bypass the normal meter callback.
+        if not self._closing:
+            meter = self.settle()
+            if meter["requests"] > 0:
+                record_agent_cost(None, None, {}, complete=False, meter=meter)
 
     def _handle_get(self, handler: BaseHTTPRequestHandler) -> None:
         parsed = urlparse(handler.path)
@@ -362,9 +383,20 @@ class _DeepSeekResponsesProxy:
         try:
             length = int(handler.headers.get("content-length") or 0)
             body = json.loads(handler.rfile.read(length))
-            self.usage.begin()
-            response = self._call_deepseek(body)
-            self._send_sse_response(handler, response)
+            with self._pending:
+                if self._closing:
+                    raise RuntimeError("Codex attempt has ended")
+                self._budget.remaining()
+                self._inflight += 1
+                self.usage.begin()
+            try:
+                response = self._call_deepseek(body)
+                usage = self._record_response(response)
+            finally:
+                with self._pending:
+                    self._inflight -= 1
+                    self._pending.notify_all()
+            self._send_sse_response(handler, response, usage)
         except Exception as e:  # noqa: BLE001 - preserve the provider error in Codex stderr/retry logs.
             self.usage.set_error(str(e))
             self._send_json(handler, 500, {"error": {"message": str(e)}})
@@ -406,7 +438,7 @@ class _DeepSeekResponsesProxy:
         with OpenAI(
             api_key=self.api_key,
             base_url=self.base_url,
-            timeout=self.timeout_s,
+            timeout=min(self.timeout_s, self._budget.remaining()),
             max_retries=0,
             http_client=DefaultHttpxClient(event_hooks=hooks),
         ) as client:
@@ -425,7 +457,7 @@ class _DeepSeekResponsesProxy:
                     with private_trace(self.trace_dir / (trace["request_id"] + ".wire.jsonl.gz")) as output:
                         output.write(json.dumps(trace).encode() + b"\n")
 
-    def _send_sse_response(self, handler: BaseHTTPRequestHandler, chat_response: Any) -> None:
+    def _record_response(self, chat_response: Any) -> dict[str, int]:
         usage = _usage_from_chat_response(chat_response)
         counters = getattr(chat_response, "usage", None)
         prompt = getattr(counters, "prompt_tokens", getattr(counters, "input_tokens", None))
@@ -438,6 +470,14 @@ class _DeepSeekResponsesProxy:
             and 0 <= usage["cached_input_tokens"] <= prompt
         ):
             self.usage.add(usage, self._estimate_cost_usd(usage))
+        return usage
+
+    def _send_sse_response(
+        self,
+        handler: BaseHTTPRequestHandler,
+        chat_response: Any,
+        usage: dict[str, int],
+    ) -> None:
         choice = chat_response.choices[0]
         message = choice.message
 
@@ -794,7 +834,7 @@ class CodexDeepSeekExtractProvider(CodexCodeExtractProvider):
         proxy.start(request, pipeline)
         try:
             self._thread_state.proxy_url = proxy.url
-            raw = self._run_metered(pipeline, request, meter=proxy.usage.snapshot)
+            raw = self._run_metered(pipeline, request, meter=proxy.settle)
             raw.raw_output["model_provider"] = "deepseek_proxy"
             raw.raw_output["deepseek_model_cost_usd"] = raw.raw_output.get("cost_usd")
             return raw
@@ -918,7 +958,7 @@ class CodexGLMExtractProvider(CodexCodeExtractProvider):
         proxy.start(request, pipeline)
         try:
             self._thread_state.proxy_url = proxy.url
-            raw = self._run_metered(pipeline, request, meter=proxy.usage.snapshot)
+            raw = self._run_metered(pipeline, request, meter=proxy.settle)
             raw.raw_output["model_provider"] = "glm_proxy"
             raw.raw_output["glm_model_cost_usd"] = raw.raw_output.get("cost_usd")
             return raw

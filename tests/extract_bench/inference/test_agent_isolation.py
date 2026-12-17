@@ -7,6 +7,7 @@ from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -171,7 +172,72 @@ with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as respo
 def test_same_tag_cannot_resume_with_different_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     images = iter(["first", "first", "rebuilt"])
     monkeypatch.setattr(runtime, "resolve_image", lambda name: next(images))
-    runtime.pin_image(tmp_path, "tag", "1.0.0")
-    assert runtime.pin_image(tmp_path, "tag", "1.0.0") == "first"
+    runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"})
+    assert runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"}) == "first"
     with pytest.raises(ProviderConfigError, match="fresh output directory"):
-        runtime.pin_image(tmp_path, "tag", "1.0.0")
+        runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"})
+
+
+def test_staged_input_has_a_private_host_parent(tmp_path: Path) -> None:
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o755)
+    shared.chmod(0o755)
+    (tmp_path / "input.pdf").write_bytes(b"synthetic")
+    with (
+        patch.object(runtime, "resolve_image", return_value="image"),
+        patch.object(runtime.tempfile, "tempdir", str(shared)),
+        patch.object(runtime, "_docker") as docker,
+        patch.object(runtime, "_remove"),
+        patch.object(runtime.ProxyHost, "listen", side_effect=ProviderConfigError("stop before launch")),
+    ):
+
+        def check_mount(*args: str) -> bytes:
+            if args[0] == "create":
+                mount = args[args.index("--mount") + 1]
+                root = Path(mount.split("src=")[1].split(",")[0])
+                assert root.parent.stat().st_mode & 0o077 == 0
+                assert (root / "work" / "input.pdf").read_bytes() == b"synthetic"
+            return b""
+
+        docker.side_effect = check_mount
+        with pytest.raises(ProviderConfigError, match="stop before launch"):
+            IsolatedAgent("image", tmp_path).run(
+                proxy=Proxy(tmp_path / "proxy.py", {}),
+                cmd=["agent"],
+                env={},
+                prompt="",
+                workdir=tmp_path,
+                inputs=["input.pdf"],
+                home_files={},
+                outputs=[],
+                lines=[],
+            )
+
+
+def test_alias_cannot_mix_isolated_settings_or_direct_outputs(tmp_path: Path) -> None:
+    from extract_bench.inference.cli import InferenceCLI
+
+    def reaches_dataset(level: str, isolated: bool) -> bool:
+        with (
+            patch.object(runtime, "resolve_image", return_value="image"),
+            patch("extract_bench.inference.cli.load_test_cases", side_effect=ValueError("stop at dataset")) as load,
+        ):
+            InferenceCLI().run(
+                f"codex_code_extract_gpt_5_5_{level}",
+                input_dir=tmp_path,
+                output_dir=tmp_path if isolated else tmp_path / "isolated",
+                pipeline_name_override="alias",
+                harness_version="1.0.0",
+                isolated_image="image" if isolated else None,
+                force_exit_on_completion=False,
+            )
+            return load.called
+
+    assert reaches_dataset("low", True)
+    assert reaches_dataset("low", True)
+    assert not reaches_dataset("high", True)
+    assert not reaches_dataset("low", False)
+    output = tmp_path / "isolated" / "alias"
+    (output / "_agent.json").unlink()
+    (output / "old.result.json").write_text("{}", encoding="utf-8")
+    assert not reaches_dataset("low", True)

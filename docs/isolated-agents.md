@@ -34,8 +34,9 @@ and run commands. Muse Code requires a Linux image with the `muse` binary.
 For comparable latency, run one document at a time per dedicated VM and
 parallelize across VMs. Containers on the same host share CPU.
 
-To resume, reuse `<output_dir>/isolated/<pipeline>/` with the configuration
-in `_agent.json`. Change `--output_dir` when changing the image or CLI.
+Resume with the same pipeline, settings, image and CLI. The runner checks
+`_agent.json` under `<output_dir>/isolated/<pipeline>/` even if you override the
+pipeline name. Use a fresh `--output_dir` for a changed or unpinned run.
 Archive the built image for exact replays.
 
 ## Cost coverage
@@ -46,6 +47,7 @@ and Codex with DeepSeek or GLM use host-side recorders without Docker isolation.
 
 With a recorder, measured requests determine cost. The CLI bill is a
 cross-check. Retries include every attempt, even if output collection fails.
+After an interruption the runner recovers journaled charges on resume.
 When `_cost_complete` is false, `cost_usd` is a known subtotal or null.
 The isolated proxy stops further calls on missing usage except for HTTP 429
 rejections. In-flight requests can exceed a spending limit.

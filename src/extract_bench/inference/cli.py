@@ -283,17 +283,19 @@ class InferenceCLI:
                 # The runner resumes by filename. Keep direct CLI results out of this run.
                 output_dir = output_dir / "isolated"
 
-            # Allow pipeline_name override
-            if pipeline_name_override:
-                pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
-
-            # Append pipeline_name to output_dir
-            actual_output_dir = output_dir / pipeline_spec.pipeline_name
+            actual_output_dir = output_dir / (pipeline_name_override or pipeline_spec.pipeline_name)
             if isolated_image is not None and harness_version is not None:
-                image_id = pin_image(actual_output_dir, isolated_image, harness_version)
+                settings = pipeline_spec.model_dump(mode="json")
+                if per_file_timeout is not None:
+                    settings["per_file_timeout"] = per_file_timeout
+                image_id = pin_image(actual_output_dir, isolated_image, harness_version, settings=settings)
                 pipeline_spec = pipeline_spec.model_copy(
                     update={"config": {**pipeline_spec.config, "isolated_image": image_id}},
                 )
+            elif (actual_output_dir / "_agent.json").exists():
+                raise ValueError("Cannot mix direct and isolated results. Use a fresh output directory.")
+            if pipeline_name_override:
+                pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
 
             product_type_enum = pipeline_spec.product_type
             if not isinstance(product_type_enum, ProductType):
