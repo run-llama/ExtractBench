@@ -173,7 +173,32 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
             cmd += ["-c", override]
         if image_path is not None:
             cmd += ["--image", str(image_path)]
-        return [*cmd, *self._extra_flags]
+        cmd.extend(self._extra_flags)
+        if isolated:
+            # The proxy serves inference only. Pin the Ember profile locally so Muse
+            # can resolve the requested effort even when catalog discovery fails.
+            # https://dev.meta.ai/docs/muse-code/cloud-providers
+            model = {
+                "provider_id": "meta",
+                "profile_id": "tbh",
+                "model_id": self._model,
+                "display_label": self._model,
+                "context_limit": 1_007_997,
+                "reasoning_effort_variants": [
+                    {"tier": tier} for tier in ("minimal", "low", "medium", "high", "xhigh", "max")
+                ],
+                "is_default": True,
+            }
+            transport = {"base_url": BASE_URL, "auth": "bearer"}
+            cmd.extend(
+                [
+                    "-c",
+                    f"endpoint_transport={json.dumps(transport)}",
+                    "-c",
+                    f"model_catalog={json.dumps([model])}",
+                ]
+            )
+        return cmd
 
     def _run_isolated(
         self,
@@ -215,7 +240,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
                 self._max_cost_usd,
                 request_tier=tier,
             ),
-            cmd=["/bin/sh", "-c", wrapper, "muse-run", self._thread_state.session_id, *cmd, "--base-url", BASE_URL],
+            cmd=["/bin/sh", "-c", wrapper, "muse-run", self._thread_state.session_id, *cmd],
             env={"MUSE_NO_AUTO_UPDATE": "1", _META_ENV_KEY: "local-proxy"},
             prompt="",
             workdir=workdir,

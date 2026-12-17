@@ -10,6 +10,7 @@ import pytest
 
 pytest.importorskip("pypdf", reason="runners extra required")
 
+from extract_bench.inference.agents.runtime import BASE_URL
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.inference.providers.extract.muse_code_extract import (
@@ -103,6 +104,18 @@ def test_each_pipeline_runs_the_model_and_effort_in_its_name(name: str, tmp_path
     assert cmd[cmd.index("--model") + 1] == model
     assert cmd[cmd.index("--reasoning-effort") + 1] == effort
     assert "--disable-web-tools" in cmd
+
+
+def test_isolated_muse_resolves_max_effort_without_a_catalog_endpoint(tmp_path: Path) -> None:
+    spec = get_pipeline("muse_code_extract_ember_1_1_max_evidence")
+    provider = MuseCodeExtractProvider(spec.provider_name, {**spec.config, "isolated_image": "fixture"})
+    cmd = provider._build_cmd(workdir=tmp_path, last_message_path=tmp_path / "last.txt")
+    settings = dict(cmd[i + 1].split("=", 1) for i, arg in enumerate(cmd) if arg == "-c")
+
+    (model,) = json.loads(settings["model_catalog"])
+    assert model["model_id"] == spec.config["model"]
+    assert spec.config["reasoning_effort"] in {v["tier"] for v in model["reasoning_effort_variants"]}
+    assert json.loads(settings["endpoint_transport"]) == {"base_url": BASE_URL, "auth": "bearer"}
 
 
 def test_version_probe_reads_muse_output_and_enforces_the_pin(tmp_path: Path) -> None:
