@@ -155,6 +155,7 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
     assert request["stream"] is True
     assert "stream_options" not in request
     assert "max_tokens" not in request
+    assert "temperature" not in request
     user_blocks = request["messages"][1]["content"]
     assert sorted(block["type"] for block in user_blocks) == ["document_url", "text"]
     (document,) = (block["document_url"] for block in user_blocks if block["type"] == "document_url")

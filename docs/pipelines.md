@@ -124,8 +124,8 @@ cp .env.example .env
 
 Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`. Both pipelines
 send the original PDF bytes as an inline `document_url` in one streamed Chat Completions request.
-Mistral runs OCR server-side and passes the extracted text and images to the model. A size rejection
-fails the document. [Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
+Mistral runs OCR server-side and passes the extracted text and images to the model. Mistral 5 controls
+sampling temperature through its reasoning setting. A size rejection fails the document. [Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
 
 The cost estimate uses reported chat usage at the [preview token rates](https://mistral.ai/fr/news/mistral-5/).
 

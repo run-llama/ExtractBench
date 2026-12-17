@@ -26,6 +26,8 @@ class MistralExtractProvider(GLMZaiExtractProvider):
 
     DEFAULT_MODEL = "mistral-5-0-flash"
     DEFAULT_MAX_TOKENS = None
+    # Mistral 5 controls the sampling temperature through reasoning_effort.
+    DEFAULT_TEMPERATURE = None
     _provider_label = "mistral"
     _fit_document = False
 

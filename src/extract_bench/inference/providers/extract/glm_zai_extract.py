@@ -89,6 +89,7 @@ class GLMZaiExtractProvider(Provider):
     DEFAULT_MODEL = "glm-5.3-flash"
     # z.ai accepts up to 131072 tokens for GLM-5.3-Flash, including reasoning.
     DEFAULT_MAX_TOKENS: int | None = 131072
+    DEFAULT_TEMPERATURE: float | None = 0
     _provider_label = "glm_zai"
     _fit_document = True
     _dpi: int | None = None
@@ -108,7 +109,8 @@ class GLMZaiExtractProvider(Provider):
         self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
-        self._temperature: float = float(self.base_config.get("temperature", 0))
+        temperature = self.base_config.get("temperature", self.DEFAULT_TEMPERATURE)
+        self._temperature = float(temperature) if temperature is not None else None
         self._reasoning_effort: str | None = self.base_config.get("reasoning_effort")
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
         self._api_timeout_s: float = float(
@@ -197,7 +199,6 @@ class GLMZaiExtractProvider(Provider):
     def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
-            "temperature": self._temperature,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {
@@ -210,6 +211,8 @@ class GLMZaiExtractProvider(Provider):
             ],
             "response_format": self._response_format(schema),
         }
+        if self._temperature is not None:
+            kwargs["temperature"] = self._temperature
         if self._max_tokens is not None:
             kwargs["max_tokens"] = self._max_tokens
         if self._reasoning_effort:
