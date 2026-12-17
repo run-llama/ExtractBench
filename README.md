@@ -58,7 +58,7 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 1 | PageIndex Page Extract 2 | Specialized APIs | **98.35** | **98.41** | **98.23** | **98.33** | 0.001574 | 3.00¢ |
 | 2 | LlamaExtract Agentic Plus | LlamaExtract | <u>97.93</u> | <u>98.21</u> | 97.42 | 96.90 | 0.007808 | 7.50¢ |
 | 3 | Datalab Accurate | Specialized APIs | 97.59 | 97.52 | <u>97.69</u> | 97.93 | 0.0009026 | 1.50¢ |
-| 4 | Extend Operator | Specialized APIs | 97.54 | 97.86 | 96.58 | <u>98.19</u> | — | 6.00¢ |
+| 4 | Extend Operator | Specialized APIs | 97.54 | 97.86 | 96.58 | <u>98.19</u> | 0.008688 | 6.00¢ |
 | 5 | LlamaExtract Agentic | LlamaExtract | 97.41 | 97.27 | 97.66 | 97.79 | 0.007687 | 3.12¢ |
 | 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 6.35¢ |
 | 7 | Datalab Balanced | Specialized APIs | 97.16 | 97.21 | 97.20 | 96.33 | 0.01245 | 0.75¢ |
@@ -102,7 +102,7 @@ The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cos
 | Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|
 | 1 | Datalab Accurate | Specialized APIs | **66** | 92.63 | 52.14 | 0.04844 | 1.50¢ |
-| 2 | Extend Operator | Specialized APIs | <u>65</u> | 89.02 | 56.24 | — | 25.38¢ |
+| 2 | Extend Operator | Specialized APIs | <u>65</u> | 89.02 | 56.24 | 0.008547 | 25.38¢ |
 | 3 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 63 | <u>93.16</u> | 63.85 | 0.001349 | 35.59¢ |
 | 4 | Codex GPT-6 Astra | Coding Agents | 58 | **94.53** | **70.97** | — | 95.20¢ |
 | 5 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |

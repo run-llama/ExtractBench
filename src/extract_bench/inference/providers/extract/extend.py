@@ -1162,8 +1162,17 @@ class ExtendProvider(Provider):
         if primitive_array_paths or renamed_props:
             extracted_data = _adapt_result_from_extend(extracted_data, primitive_array_paths, renamed_props)
 
-        advanced_options = raw_result.pipeline.config.get("advancedOptions", {})
-        review_agent_enabled = advanced_options.get("reviewAgent", {}).get("enabled") is True
+        advanced_options = raw_result.pipeline.config.get("advancedOptions") or {}
+        run_config = processor_run.get("config") or {}
+        run_advanced_options = run_config.get("advancedOptions") or {}
+        base_processor = raw_result.pipeline.config.get("baseProcessor") or run_config.get("baseProcessor")
+        # Operator manages review natively and returns reviewAgentScore without
+        # requiring advancedOptions.reviewAgent.enabled in the request config.
+        review_agent_enabled = (
+            (advanced_options.get("reviewAgent") or {}).get("enabled") is True
+            or (run_advanced_options.get("reviewAgent") or {}).get("enabled") is True
+            or base_processor == "extraction_operator"
+        )
         field_citations = extract_extend_field_citations(raw_result.raw_output, review_agent=review_agent_enabled)
         if primitive_array_paths or renamed_props:
             for citation in field_citations:
