@@ -13,10 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from ipaddress import IPv4Network
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from extract_bench.inference.agents import chat
 from extract_bench.inference.agents.chat import MESSAGES, PATH, RESPONSES, Gateway
 from extract_bench.inference.agents.ledger import reconcile
 from extract_bench.inference.agents.runtime import _drain, wire_path
@@ -131,6 +133,7 @@ def proxy() -> Iterator[tuple[Gateway, VendorServer]]:
                 return http.client.HTTPConnection("127.0.0.1", vendor.server_port, timeout=3)
 
         config = {
+            "remaining_s": 900,
             "url": "https://example.invalid/vendor/chat",
             "key": "fixture-key",
             "model": _MODEL,
@@ -389,3 +392,29 @@ def test_keep_alive_parallel_calls_get_distinct_sockets(
     warm, first, second = vendor.calls
     assert warm in (first, second) and first != second
     assert reconcile(events(capsys), 3 * 1.262e-6)["agreement"]
+
+
+def test_new_and_reused_sockets_share_one_document_deadline(
+    proxy: tuple[Gateway, VendorServer],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    relay, vendor = proxy
+    relay.limit = None
+    now = relay.deadline - 600
+    monkeypatch.setattr(chat, "time", SimpleNamespace(monotonic=lambda: now))
+    fresh = relay.acquire()
+    assert fresh is not None and fresh.timeout == 600
+    fresh.close()
+    assert b"[DONE]" in request(relay, "keep_alive")[1]
+
+    now += 575
+    conn = relay.acquire()
+    assert conn is not None and conn.sock is not None
+    try:
+        assert conn.sock.gettimeout() == 25
+    finally:
+        conn.close()
+
+    now += 25
+    assert request(relay, "keep_alive")[0] == 504
+    assert len(vendor.calls) == 1

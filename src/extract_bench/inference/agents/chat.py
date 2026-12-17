@@ -204,6 +204,9 @@ class Gateway(ThreadingHTTPServer):
     daemon_threads = False
 
     def __init__(self, address: tuple[str, int], config: dict[str, Any]) -> None:
+        # Host and container monotonic clocks need not share an epoch. The outer
+        # process deadline still bounds the entire stream, including active reads.
+        self.deadline = time.monotonic() + config["remaining_s"]
         interface = IPv4Interface(address[0])
         self.clients = interface.network
         self.wire: BinaryIO | None = None
@@ -241,30 +244,40 @@ class Gateway(ThreadingHTTPServer):
         return IPv4Address(client_address[0]) in self.clients
 
     def upstream(self) -> http.client.HTTPConnection:
-        return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, timeout=300, context=self.tls)
+        return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, context=self.tls)
 
-    def acquire(self) -> http.client.HTTPConnection:
+    def acquire(self) -> http.client.HTTPConnection | None:
+        # Streaming requests can spend most of their time waiting for HTTP headers.
+        remaining = self.deadline - time.monotonic()
+        if remaining <= 0:
+            return None
         # Readability before sending a request means an idle peer closed the
         # socket or sent unexpected data. Never retry a POST after sending it.
         with self.lock:
             while len(self._idle) > 0:
                 conn = self._idle.pop()
                 if conn.sock is not None and len(select.select([conn.sock], [], [], 0)[0]) == 0:
-                    return conn
+                    break
                 conn.close()
-        return self.upstream()
+            else:
+                conn = self.upstream()
+        # HTTPConnection reads timeout on connect. An already connected socket
+        # also needs the new limit after the short response cleanup timeout.
+        conn.timeout = remaining
+        if conn.sock is not None:
+            conn.sock.settimeout(remaining)
+        return conn
 
     def release(self, conn: http.client.HTTPConnection, response: http.client.HTTPResponse | None) -> None:
         if response is not None and conn.sock is not None and not response.will_close:
             # The last SSE data line precedes the blank line and HTTP chunk
             # terminator. Only cache a fully consumed response. Bound cleanup
-            # so a missing terminator cannot hold the CLI open for 300 seconds.
+            # so a missing terminator cannot consume the rest of the budget.
             try:
                 conn.sock.settimeout(0.1)
                 # Read past a possible CRLF to confirm the HTTP body ended.
                 tail = response.read(3)
                 if response.isclosed() and response.length in (None, 0) and tail in (b"", b"\n", b"\r\n"):
-                    conn.sock.settimeout(conn.timeout)
                     with self.lock:
                         if len(self._idle) < 2:
                             self._idle.append(conn)
@@ -336,7 +349,10 @@ class Handler(BaseHTTPRequestHandler):
         if gateway.endpoint.hostname != "api.meta.ai" or self.path != "/muse-code/models":
             self.send_error(404)
             return
-        upstream = gateway.upstream()
+        upstream = gateway.acquire()
+        if upstream is None:
+            self.send_error(504)
+            return
         try:
             upstream.request("GET", self.path, headers={"Authorization": f"Bearer {gateway.key}"})
             response = upstream.getresponse()
@@ -400,6 +416,9 @@ class Handler(BaseHTTPRequestHandler):
         request_id = None
         reason = None
         upstream = gateway.acquire()
+        if upstream is None:
+            self.send_error(504)
+            return
         reusable = None
         gateway.record(call, "start", model=gateway.model, connection_reused=upstream.sock is not None)
         try:
