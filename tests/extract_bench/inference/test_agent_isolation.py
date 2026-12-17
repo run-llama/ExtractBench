@@ -171,6 +171,40 @@ with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as respo
     assert a["address"] != b["address"]
 
 
+def test_slow_docker_reader_receives_entire_prompt_after_cancellation_poll(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Delay the first read past the one-second cancellation poll with more
+    # input than fits in a pipe. The reader must get the full prompt and EOF.
+    docker = tmp_path / "docker"
+    docker.write_text("#!/bin/sh\nsleep 1.25\ncat\n", encoding="utf-8")
+    docker.chmod(0o700)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    prompt = "字段" * 200_000
+    lines: list[str] = []
+    with (
+        runtime.ExecutionBudget(8).activate(),
+        patch.object(runtime, "resolve_image", return_value="image"),
+        patch.object(runtime, "_docker"),
+        patch.object(runtime, "_docker_resources"),
+        patch.object(runtime.ProxyHost, "listen"),
+    ):
+        code, stderr = IsolatedAgent("image", tmp_path).run(
+            proxy=Proxy(tmp_path / "proxy.py", {}),
+            cmd=["agent"],
+            env={},
+            prompt=prompt,
+            workdir=tmp_path,
+            inputs=[],
+            home_files={},
+            outputs=[],
+            lines=lines,
+        )
+    assert code == 0, stderr
+    assert lines == [prompt]
+
+
 def test_controller_exit_reclaims_shared_proxy_and_network() -> None:
     if os.environ.get("EXTRACT_BENCH_TEST_IMAGE") is None:
         pytest.skip("Set EXTRACT_BENCH_TEST_IMAGE to exercise the Docker boundary")

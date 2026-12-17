@@ -463,21 +463,24 @@ class IsolatedAgent:
                 # Close the listener and drain the journal before settling the bill, even on failure.
                 session.callback(record_proxy_attempt, self.journal, None, {}, complete=False)
                 session.enter_context(self.host.listen(proxy, self.name, self.journal, self.budget))
+                # Docker must be able to finish reading stdin across cancellation polls.
+                stdin = session.enter_context(tempfile.TemporaryFile())
+                stdin.write(prompt.encode("utf-8"))
+                stdin.seek(0)
                 with subprocess.Popen(
                     ["docker", "start", "-ai", self.name],
-                    stdin=subprocess.PIPE,
+                    stdin=stdin,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.PIPE,
                     text=True,
                 ) as proc:
                     try:
-                        data: str | None = prompt
                         while True:
                             try:
-                                stdout, stderr = proc.communicate(data, timeout=min(1, self.budget.remaining()))
+                                stdout, stderr = proc.communicate(timeout=min(1, self.budget.remaining()))
                                 break
                             except subprocess.TimeoutExpired:
-                                data = None
+                                continue
                     finally:
                         if proc.poll() is None:
                             proc.kill()
