@@ -46,7 +46,7 @@ uv run extract-bench run <pipeline_name>
 | `pi_extract_hy4_vision_evidence` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#pi) |
 | `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
 | `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
-| `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.185.0 | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#codebuddy-code) |
+| `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.191.1 (v1.2) | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#codebuddy-code) |
 | `reducto_extract` / `reducto_deep_extract` | Reducto | Standard / Deep Extract, with citations and numerical confidence |
 | `extend_extract` | Extend Performance + Review Agent | latest stable model, Review Agent scores, line/property citations; async API 2026-02-09 |
 | `extend_extract_max` | Extend Max Context + Review Agent | same settings as Performance, with `large_array_max_context` |
@@ -113,7 +113,7 @@ These pipelines use a separately installed CLI to inspect documents and write ex
 
 Run the commands below from the repository root, with Node.js 22+ and npm installed. Replace `X.Y.Z` in each example with the exact CLI release to use. Each example runs the full public Pro dataset at concurrency 1; the benchmark downloads it automatically. For a single document, replace `--dataset pro` with `--file /path/to/document.pdf`, keeping its matching `document.test.json` beside it. Omit `--dataset pro` to use original ExtractBench.
 
-See [agent cost coverage](isolated-agents.md#cost-coverage) for each CLI's native bill, independent request recorder and isolation options. When a recorder is active, it alone supplies benchmark cost. The native CLI figures below serve as cross-checks in those runs.
+See [Isolated coding agents](isolated-agents.md) for Docker setup and [cost coverage](isolated-agents.md#cost-coverage) for how each pipeline measures spend.
 
 Set `harness_version` in pipeline config, or pass `--harness_version X.Y.Z` to `extract-bench run` or `extract-bench inference run`; the flag becomes part of the saved pipeline config. Claude Code, Codex (including DeepSeek/GLM variants), Gemini CLI, Antigravity CLI, pi, and Muse Code verify the installed executable before extraction and reject mismatches. Install the same exact release separately and use the matching `claude_bin`, `codex_bin`, `gemini_bin`, `agy_bin`, `pi_bin`, or `muse_bin` config key for a non-default installation. Each attempt records its version and executable in `traces/<harness>/*.harness.json`; successful outputs also include `raw_output.harness`. Probe failures retain a record with an unknown actual version and the error. For a rerun, install and require the original attempt's recorded version. Omitting the pin records the installed version without requiring one. KYNEX already verifies its fixed Git revision.
 
@@ -184,8 +184,6 @@ The pipeline reuses the Gemini CLI prompt, recorder, citations, journals and cos
 
 #### pi
 
-For per-document Docker isolation and request accounting, see [Isolated coding agents](isolated-agents.md).
-
 Install the [pi coding agent](https://github.com/earendil-works/pi) and set a Tencent TokenHub API key with access to Hy4:
 
 ```bash
@@ -200,8 +198,6 @@ uv run extract-bench run pi_extract_hy4_vision_evidence \
 Each request gets its own pi `models.json` (endpoint, key and prices) outside the agent's working directory, and pi runs without skills, extensions, prompt templates or context files. The pipeline pins reasoning to `high`, lets the model read rendered pages as images and writes `citations.json` evidence. It calls TokenHub's OpenAI-compatible endpoint, set by `base_url` in the pipeline config. pi reports cost at TokenHub's configured list rates. Direct runs flag `max_cost_usd` after completion. The isolated proxy stops new calls once measured spend reaches the limit.
 
 #### CodeBuddy Code
-
-For per-document Docker isolation and request accounting, see [Isolated coding agents](isolated-agents.md).
 
 Install Tencent's [CodeBuddy Code CLI](https://www.npmjs.com/package/@tencent-ai/codebuddy-code) and set a Tencent TokenHub API key with access to Hy4 Flash:
 
