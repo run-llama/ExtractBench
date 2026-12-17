@@ -165,7 +165,7 @@ def test_proxy_spend_survives_failed_collection_and_retry(tmp_path: Path, failur
             elif fail and failure != "nonzero":
                 collect.side_effect = ProviderPermanentError("invalid output")
             code, _ = agent.run(
-                proxy=runtime.Proxy(tmp_path / "proxy.py", {}),
+                proxy=runtime.Proxy({}),
                 cmd=["agent"],
                 env={},
                 prompt="",

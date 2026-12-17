@@ -104,8 +104,8 @@ def test_selected_version_reaches_output_and_survives_launcher_change(
     provider, pipeline, request, target = attempt
     prepare = provider._harness.prepare
 
-    def swing_launcher(*args: Any) -> Any:
-        record = prepare(*args)
+    def swing_launcher(*args: Any, **kwargs: Any) -> Any:
+        record = prepare(*args, **kwargs)
         launcher = target.parent / "cli"
         launcher.unlink()
         launcher.symlink_to(target.parent / "nonexistent-new-version")

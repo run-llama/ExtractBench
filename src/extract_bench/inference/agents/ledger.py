@@ -63,10 +63,16 @@ def reconcile(
     rejected = unresolved = 0
     charges = []
     for rows in requests.values():
-        phases = [row["phase"] for row in rows]
+        # Gemini sends cumulative usage updates before EOF. Recover the last known
+        # amount if the stream or worker dies before the final usage event.
+        phases = [row["phase"] for row in rows if row["phase"] != "progress"]
         amounts = [row["cost_usd"] for row in rows if row["phase"] == "usage"]
         if len(amounts) > 0:
             charges.append(amounts[0])
+        else:
+            progress = [row["cost_usd"] for row in rows if row["phase"] == "progress"]
+            if len(progress) > 0:
+                charges.append(progress[-1])
         if phases == ["start", "end"] and rows[-1]["upstream_status"] == 429:
             rejected += 1
         elif phases != ["start", "usage", "end"] or rows[-1]["reason"] is not None:
@@ -88,19 +94,8 @@ def record_agent_cost(
     usage: Mapping[str, Any],
     *,
     complete: bool,
-    meter: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Use native prices only for direct runs without an independent recorder."""
-    if meter is not None:
-        audit = compare_bills(
-            meter["cost_usd"],
-            reported,
-            meter_complete=meter["unresolved"] == 0,
-            cli_complete=complete,
-        )
-        audit.update(requests=meter["requests"], unresolved=meter["unresolved"])
-        ledger = record_response_cost(audit["observed_usd"], {**usage, "proxy": audit}, complete=audit["complete"])
-        return {**ledger, "proxy": audit, COST_SOURCE: "proxy", "_proxy_usage": dict(meter)}
     if journal is None:
         return {**record_response_cost(reported, usage, complete=complete), COST_SOURCE: "cli"}
     return record_proxy_attempt(journal, reported, usage, complete=complete)

@@ -32,7 +32,7 @@ Provider = codex_code_extract.CodexCodeExtractProvider
 def mock_external_version_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     from extract_bench.inference.providers.extract.cli_harness import CliHarness
 
-    monkeypatch.setattr(CliHarness, "prepare", lambda *args: {"executable": "codex", "version": "0.123.0"})
+    monkeypatch.setattr(CliHarness, "prepare", lambda *args, **kwargs: {"executable": "codex", "version": "0.123.0"})
 
 
 def _pipeline() -> PipelineSpec:
@@ -556,89 +556,70 @@ def test_recompute_cost_leaves_codex_cost_alone_without_usage() -> None:
     assert raw_output["cost_usd"] == 1.23
 
 
-def test_proxy_bill_survives_missing_cli_counters_and_renormalization(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    pytest.importorskip("openai")
-    from extract_bench.inference.providers.extract.codex_deepseek_extract import _ProxyUsage
-
-    def fake_run(*args: Any) -> tuple[int, str]:
-        _, _, _, workdir, _, trace = args
-        trace.append(json.dumps({"type": "turn.completed"}))
-        (workdir / "output.json").write_text("{}", encoding="utf-8")
-        return 0, ""
-
-    monkeypatch.setattr(Provider, "_run_cli", fake_run)
-    provider = Provider("codex_code_extract", {"model": "gpt-5.4", "api_key": "fixture"})
-    meter = _ProxyUsage()
-    meter.begin()
-    meter.add({"input_tokens": 1000}, 0.0025)
-    events: list[Mapping[str, Any]] = []
-    with bind_provider_event_sink(lambda name, payload: events.append(payload)):
-        raw = provider._run_metered(_pipeline(), _request(str(_png(tmp_path))), meter=meter.snapshot).raw_output
-    provider.recompute_cost(raw)
-    assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE]
-    assert raw[RAW_COST_USAGE_OBSERVED]
-    assert raw[COST_USD] == 0.0025
-    assert [event[COST_USD] for event in events] == [raw[COST_USD]]
-
-    meter.begin()
-    assert meter.snapshot()["unresolved"] == 1
-
-
-def test_translator_collects_a_late_upstream_bill_after_codex_exits(
+@pytest.mark.parametrize("vendor", ["deepseek", "glm"])
+def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
+    vendor: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    vendor_url: Any,
 ) -> None:
-    import threading
-    from concurrent.futures import ThreadPoolExecutor
-    from types import SimpleNamespace
+    import gzip
     from urllib.request import urlopen
 
     pytest.importorskip("openai")
     from extract_bench.inference.providers.extract.codex_deepseek_extract import (
         CodexDeepSeekExtractProvider,
-        _DeepSeekResponsesProxy,
+        CodexGLMExtractProvider,
     )
 
-    started = threading.Event()
-    provider = CodexDeepSeekExtractProvider("codex_deepseek_extract", {"api_key": "fixture"})
+    requests = []
 
-    def delayed(proxy: _DeepSeekResponsesProxy, body: dict[str, Any]) -> SimpleNamespace:
-        started.set()
-        # Keep a paid call in flight until the local listener stops accepting requests.
-        assert proxy._thread is not None
-        proxy._thread.join(timeout=5)
-        assert not proxy._thread.is_alive()
-        return SimpleNamespace(
-            usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=100),
-            choices=[SimpleNamespace(message=SimpleNamespace(content="answer"))],
-        )
+    def upstream(handler: Any) -> None:
+        body = json.loads(handler.rfile.read(int(handler.headers["content-length"])))
+        requests.append(body)
+        reply = {
+            "model": body["model"],
+            "choices": [{"message": {"content": "hello"}}],
+            "usage": {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "completion_tokens": 100},
+        }
+        handler.send_response(200)
+        handler.send_header("Content-Type", "application/json")
+        handler.end_headers()
+        handler.wfile.write(json.dumps(reply).encode())
 
-    def pending_call(url: str) -> None:
-        with urlopen(url + "/responses", data=b"{}", timeout=8) as response:
-            response.read()
+    provider_cls = CodexDeepSeekExtractProvider if vendor == "deepseek" else CodexGLMExtractProvider
+    provider = provider_cls(
+        f"codex_{vendor}_extract",
+        {"api_key": "fixture-key", "base_url": vendor_url(upstream), "thinking_type": "enabled"},
+    )
 
-    futures = []
-    with ThreadPoolExecutor(max_workers=1) as pool:
+    def run(cmd: list[str], prompt: str, workdir: Path, example_id: str, lines: list[str]) -> tuple[int, str]:
+        base = json.loads(next(arg.split("=", 1)[1] for arg in cmd if ".base_url=" in arg))
+        with urlopen(base + "/models", timeout=5) as response:
+            model = json.load(response)["models"][0]["slug"]
+        data = json.dumps({"model": model, "input": "test", "stream": True}).encode()
+        with urlopen(base + "/responses", data=data, timeout=5) as response:
+            assert b"response.completed" in response.read()
+        lines.append(json.dumps({"type": "turn.completed"}))
+        (workdir / "output.json").write_text("{}", encoding="utf-8")
+        return 0, ""
 
-        def exit_early(
-            cmd: list[str], prompt: str, workdir: Path, example_id: str, lines: list[str]
-        ) -> tuple[int, str]:
-            futures.append(pool.submit(pending_call, provider._thread_state.proxy_url))
-            assert started.wait(timeout=4)
-            (workdir / "output.json").write_text("{}", encoding="utf-8")
-            return 0, ""
-
-        monkeypatch.setattr(_DeepSeekResponsesProxy, "_call_deepseek", delayed)
-        monkeypatch.setattr(provider, "_run_cli", exit_early)
-        raw = provider.run_inference(_pipeline(), _request(str(_png(tmp_path)))).raw_output
-    for future in futures:
-        future.result()
-    assert raw["proxy"]["requests"] == 1
-    assert raw["proxy"]["unresolved"] == 0
-    assert raw[RAW_COST_COMPLETE] and raw[COST_USD] > 0
+    monkeypatch.setattr(provider, "_run_cli", run)
+    request = _request(str(_png(tmp_path))).model_copy(update={"artifact_dir": str(tmp_path)})
+    raw = provider.run_inference(_pipeline(), request).raw_output
+    provider.recompute_cost(raw)
+    assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE]
+    assert raw[RAW_COST_USAGE_OBSERVED] and raw["proxy"]["requests"] == 1
+    assert raw[COST_USD] == pytest.approx(0.00011312 if vendor == "deepseek" else 0.001384)
+    assert requests[0]["messages"][0]["content"] == "test"
+    assert ("thinking" in requests[0]) == (vendor == "deepseek")
+    (path,) = tmp_path.glob("*.wire.jsonl.gz")
+    with gzip.open(path, "rt", encoding="utf-8") as trace:
+        sent, received = map(json.loads, trace)
+    assert sent["body"] == requests[0] and received["body"]["choices"][0]["message"]["content"] == "hello"
+    (journal,) = tmp_path.glob("*.requests.jsonl")
+    end = json.loads(journal.read_text(encoding="utf-8").splitlines()[-1])
+    assert end["headers_ms"] <= end["first_output_ms"] <= end["elapsed_ms"]
 
 
 def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
@@ -647,3 +628,58 @@ def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
     usage, _, _ = provider._usage_accounting([turn, turn])
     assert provider._estimate_cost_usd(usage) == pytest.approx(0.73)
     assert not provider._pricing_snapshot(usage)["long_context_applied"]
+
+
+def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
+    tmp_path: Path,
+    vendor_url: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from urllib.request import urlopen
+
+    from extract_bench.inference.agents.chat import Gateway
+    from extract_bench.inference.agents.runtime import local_proxy
+
+    pytest.importorskip("openai")
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import CodexDeepSeekExtractProvider
+
+    entered, release = threading.Event(), threading.Event()
+
+    def upstream(request: Any) -> None:
+        request.rfile.read(int(request.headers["content-length"]))
+        entered.set()
+        assert release.wait(5)
+        request.send_response(200)
+        request.end_headers()
+        request.wfile.write(
+            b'{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":1000,"completion_tokens":100}}'
+        )
+
+    shutdown = Gateway.shutdown
+
+    def closing(gateway: Gateway) -> None:
+        release.set()
+        shutdown(gateway)
+
+    monkeypatch.setattr(Gateway, "shutdown", closing)
+    provider = CodexDeepSeekExtractProvider(
+        "codex_deepseek_extract", {"api_key": "fixture", "base_url": vendor_url(upstream)}
+    )
+    events: list[Mapping[str, Any]] = []
+
+    def call(url: str) -> None:
+        body = json.dumps({"model": provider.DEFAULT_MODEL, "stream": True, "input": "test"}).encode()
+        with urlopen(url + "/v1/responses", data=body, timeout=7) as response:
+            response.read()
+
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        bind_provider_event_sink(lambda name, payload: events.append(payload)),
+    ):
+        with local_proxy(provider._inference_proxy(), tmp_path / "attempt.requests.jsonl") as url:
+            pending = pool.submit(call, url)
+            assert entered.wait(4)
+        pending.result()
+    assert events[-1]["known_cost_usd"] == pytest.approx(0.000168)

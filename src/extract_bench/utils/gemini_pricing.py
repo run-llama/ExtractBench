@@ -85,6 +85,15 @@ def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | Non
         return None
     if usage.get("toolUsePromptTokenCount", 0) != 0:
         return None
+    rates = cli_rates(model, prompt)
+    if rates is None:
+        return None
+    input_rate, output_rate, cache_rate = rates
+    return float(((prompt - cached) * input_rate + cached * cache_rate + (total - prompt) * output_rate) / 1e6)
+
+
+def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
+    """Per-million input, output and cache rates for a native Gemini CLI call."""
     if model.startswith("gemini-4-argon"):
         input_rate, output_rate, cache_rate = (4.0, 20.0, 0.2)
     elif model.startswith("gemini-4-hydrogen"):
@@ -96,4 +105,4 @@ def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | Non
             input_rate, output_rate, cache_rate = (4.0, 18.0, 0.4)
     else:
         return None
-    return float(((prompt - cached) * input_rate + cached * cache_rate + (total - prompt) * output_rate) / 1e6)
+    return input_rate, output_rate, cache_rate

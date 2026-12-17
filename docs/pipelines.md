@@ -162,11 +162,11 @@ uv run extract-bench run gemini_cli_extract_gemini_4_argon_medium_thinking_visio
   --dataset pro --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-This pipeline uses medium thinking, an isolated CLI home, local tools and `citations.json` evidence. The runner enforces a 1,800-second deadline without restarting failed documents. `max_cost_usd` is a post-hoc flag, not a spending limit.
+This pipeline uses medium thinking, a private CLI home, local tools and `citations.json` evidence. The default document deadline is three hours. The proxy stops admitting calls once measured usage reaches `max_cost_usd`. In-flight calls can exceed the limit.
 
-Requests use Google's native Gemini API. To use a native Gemini-compatible gateway, set `GOOGLE_GEMINI_BASE_URL` and any required `GEMINI_CLI_CUSTOM_HEADERS` (`name: value, name: value`). Credentials remain in the recorder, outside CLI/tool subprocess environments.
+Requests use Google's native Gemini API. To use a native Gemini-compatible gateway, set `GOOGLE_GEMINI_BASE_URL` and any required `GEMINI_CLI_CUSTOM_HEADERS` (`name: value, name: value`). The proxy supplies credentials.
 
-Incremental JSONL journals under the output directory's `traces/` contain prompts, CLI events, native request/response content, timing, usage and outcomes. Each event is flushed and synced; use a durable output volume to survive machine loss. Costs include helper models, thinking tokens and observed failed-request usage. Missing usage stays unknown: `known_cost_usd` records the measured subtotal, while `total_cost_usd` is populated only when accounting is complete. Separate attempts have separate journals; include all applicable attempts when reporting total spend.
+Gemini CLI and Antigravity use the [shared proxy and request journals](isolated-agents.md#cost-coverage) in both direct and isolated runs. Costs include helper models, thinking tokens and measured usage from failed requests. Keep the output volume across restarts to recover interrupted attempts.
 
 #### Antigravity CLI
 
@@ -180,7 +180,7 @@ uv run extract-bench run agy_extract_gemini_4_hydrogen_high_thinking_vision_evid
   --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-The pipeline reuses the Gemini CLI prompt, recorder, citations, journals and cost accounting. agy runs in Gemini API-key mode (`--settings '{"modelProvider": "gemini"}'`) with a private `HOME`, receives the prompt on stdin as one stream-json message, and selects high thinking through its model ID (`gemini-4-hydrogen-high`). Its requests are priced as `gemini-4-hydrogen`. Web search is off, as in Gemini CLI: a `PreToolUse` hook in the private home denies `search_web` and browser tools, because agy has no setting that removes a tool and ignores `permissions.deny` under `--dangerously-skip-permissions`.
+The pipeline reuses the Gemini CLI prompt and citations. agy runs in Gemini API-key mode (`--settings '{"modelProvider": "gemini"}'`) with a private `HOME`, receives the prompt on stdin as one stream-json message, and selects high thinking through its model ID (`gemini-4-hydrogen-high`). Its requests are priced as `gemini-4-hydrogen`. Web search is off, as in Gemini CLI: a `PreToolUse` hook in the private home denies `search_web` and browser tools, because agy has no setting that removes a tool and ignores `permissions.deny` under `--dangerously-skip-permissions`.
 
 #### pi
 

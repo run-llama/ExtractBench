@@ -10,7 +10,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Network
 from pathlib import Path
 from types import SimpleNamespace
@@ -82,7 +82,11 @@ class Vendor(BaseHTTPRequestHandler):
             chunks = (
                 [
                     {"type": "message_start", "message": {"model": _MODEL, "usage": initial}},
-                    {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 7}},
+                    {
+                        "type": "message_delta",
+                        "delta": {"stop_reason": "end_turn"},
+                        "usage": {"output_tokens": 7, "cache_read_input_tokens": None},
+                    },
                     {"type": "message_stop"},
                 ]
                 if scenario == MESSAGES
@@ -93,6 +97,9 @@ class Vendor(BaseHTTPRequestHandler):
             if scenario == MESSAGES and request["model"] == "interrupted":
                 chunks[0]["message"]["model"] = "interrupted"
                 chunks.pop()
+            if scenario == RESPONSES and request["model"] == "failed":
+                chunks[0]["type"] = "response.failed"
+                chunks[0]["response"]["model"] = "failed"
             if scenario == RESPONSES and request["model"] == "gpt-5.4":
                 chunks[0]["response"]["model"] = "gpt-5.4-2026-03-05"
             for chunk in chunks:
@@ -350,41 +357,6 @@ def test_unmetered_output_has_private_trace_and_independent_timeline(
     assert frames[1]["elapsed_ms"] <= frames[-1]["elapsed_ms"] <= end["elapsed_ms"]
 
 
-def test_codex_translator_captures_translated_upstream_body_and_timing(tmp_path: Path) -> None:
-    pytest.importorskip("openai")
-    from extract_bench.inference.providers.extract.codex_deepseek_extract import _DeepSeekResponsesProxy
-
-    class Completion(BaseHTTPRequestHandler):
-        def do_POST(self) -> None:
-            self.rfile.read(int(self.headers["Content-Length"]))
-            self.send_response(200)
-            self.send_header("content-type", "application/json")
-            self.end_headers()
-            self.wfile.write(b'{"id":"mock","choices":[{"message":{"role":"assistant","content":"hello"}}]}')
-
-    with HTTPServer(("127.0.0.1", 0), Completion) as server:
-        threading.Thread(target=server.handle_request, daemon=True).start()
-        proxy = _DeepSeekResponsesProxy(
-            api_key="fixture-key",
-            base_url=f"http://127.0.0.1:{server.server_port}",
-            model=_MODEL,
-            pricing=(0, 0, 0),
-            timeout_s=5,
-            max_tokens=None,
-            thinking_type="enabled",
-        )
-        proxy.trace_dir = tmp_path
-        proxy._call_deepseek({"input": "test"})
-    (path,) = tmp_path.glob("*.wire.jsonl.gz")
-    data = gzip.decompress(path.read_bytes())
-    assert b"fixture-key" not in data
-    row = json.loads(data)
-    assert row["request"]["messages"][0]["content"] == "test"
-    assert row["request"]["thinking"]["type"] == "enabled"
-    assert row["response"]["choices"][0]["message"]["content"] == "hello"
-    assert row["headers_ms"] <= row["elapsed_ms"]
-
-
 def test_keep_alive_reuses_drained_stream_and_replaces_idle_eof(
     proxy: tuple[Gateway, VendorServer],
     capsys: pytest.CaptureFixture[str],
@@ -516,3 +488,16 @@ def test_claude_usage_survives_missing_stop_without_claiming_complete_coverage(
     assert audit["observed_usd"] == pytest.approx(90 / 1e6)
     assert not audit["complete"] and audit["unresolved"] == 1
     assert gateway.stopped.is_set()
+
+
+def test_failed_response_retains_known_charge_without_claiming_success(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    gateway, _ = proxy
+    gateway.route = RESPONSES
+    gateway.model = "failed"
+    gateway.rates = {"input": 2, "cached": 1, "write": 3, "output": 10}
+    request(gateway, RESPONSES, path=RESPONSES, model="failed")
+    audit = reconcile(events(capsys), None)
+    assert audit["observed_usd"] == pytest.approx(89e-6) and not audit["complete"]

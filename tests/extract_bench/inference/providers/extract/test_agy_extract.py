@@ -14,7 +14,6 @@ pytest.importorskip("pypdf")
 
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.extract.agy_extract import AgyExtractProvider
-from extract_bench.inference.providers.extract.gemini_cli_trace import GeminiCliTrace
 
 # Mimics agy: one stream-json user message on stdin, then init/step_update/result events.
 FAKE_AGY = r"""
@@ -51,7 +50,6 @@ def test_agy_prompt_arrives_as_one_stream_json_user_message_and_success_result_p
         lines,
         prompt,
         base_url="http://127.0.0.1:1",
-        trace=GeminiCliTrace(tmp_path / "trace", {"example_id": "doc"}),
         tool_usage=tool_usage,
     )
     events = provider._events(lines)

@@ -15,7 +15,6 @@ from extract_bench.inference.providers.extract.gemini_cli_extract import (
     GeminiCliExtractProvider,
     cost_from_request_usage,
 )
-from extract_bench.inference.providers.extract.gemini_cli_trace import GeminiCliTrace
 
 
 @pytest.mark.parametrize(
@@ -75,7 +74,6 @@ def test_child_cannot_inherit_direct_google_credentials_or_bypass_recorder(tmp_p
     home.mkdir()
     lines = deque(maxlen=20)
     script = "import os,json,sys;sys.stdin.read();print(json.dumps(dict(os.environ)))"
-    trace = GeminiCliTrace(tmp_path, {"example_id": "doc"})
     code, _ = provider._run_cli(
         [sys.executable, "-c", script],
         tmp_path,
@@ -84,7 +82,6 @@ def test_child_cannot_inherit_direct_google_credentials_or_bypass_recorder(tmp_p
         lines,
         "prompt",
         base_url="http://127.0.0.1:12345",
-        trace=trace,
         tool_usage={"tool_counts": {}, "shell_commands": [], "failed_tool_calls": 0},
     )
     env = json.loads(lines[0])
@@ -96,14 +93,14 @@ def test_child_cannot_inherit_direct_google_credentials_or_bypass_recorder(tmp_p
 
 
 @pytest.mark.parametrize("write_output", [True, False])
-def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(tmp_path, monkeypatch, write_output):
+def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
+    tmp_path, monkeypatch, write_output, vendor_url
+):
     """Exercise the public request/artifact boundary, subprocess protocol, normalizer and failure journal."""
-    import httpx
     from pypdf import PdfWriter
 
     from extract_bench.inference.pipelines import get_pipeline
     from extract_bench.inference.providers.base import ProviderPermanentError
-    from extract_bench.inference.providers.extract import gemini_cli_transport
     from extract_bench.inference.providers.registry import create_provider
     from extract_bench.inference.runner import InferenceRunner
     from extract_bench.schemas.pipeline_io import InferenceRequest
@@ -113,20 +110,19 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
     monkeypatch.delenv("GOOGLE_GEMINI_API_KEY", raising=False)
     monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "https://gateway.test/genai")
     monkeypatch.setenv("GEMINI_CLI_CUSTOM_HEADERS", "x-model-provider: gemini, authorization: gateway-secret")
-    pipeline = get_pipeline("gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence")
-    provider = create_provider(pipeline)
-    original_client = httpx.Client
     forwarded = []
 
     def upstream(request):
-        forwarded.append(request)
-        return httpx.Response(200, json={"usageMetadata": {"promptTokenCount": 1000, "totalTokenCount": 1200}})
+        forwarded.append(request.headers)
+        request.rfile.read(int(request.headers["content-length"]))
+        request.send_response(200)
+        request.send_header("Content-Type", "application/json")
+        request.end_headers()
+        request.wfile.write(b'{"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1200}}')
 
-    monkeypatch.setattr(
-        gemini_cli_transport.httpx,
-        "Client",
-        lambda **kwargs: original_client(transport=httpx.MockTransport(upstream), trust_env=False),
-    )
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", vendor_url(upstream) + "/genai")
+    pipeline = get_pipeline("gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence")
+    provider = create_provider(pipeline)
     source = tmp_path / "doc.pdf"
     writer = PdfWriter()
     writer.add_blank_page(width=100, height=100)
@@ -145,7 +141,7 @@ if sys.argv[1] == "True":
 Path("citations.json").write_text('[{"field_path":"name","page":1,"bbox":[0.1,0.2,0.3,0.4]}]')
 print(json.dumps({"type":"result", "status":"success", "stats":{}}))
 """
-    monkeypatch.setattr(provider._harness, "prepare", lambda *args: {"executable": sys.executable})
+    monkeypatch.setattr(provider._harness, "prepare", lambda *args, **kwargs: {"executable": sys.executable})
     monkeypatch.setattr(provider, "_build_cmd", lambda: [sys.executable, "-c", script, str(write_output)])
     runner = InferenceRunner(provider, pipeline, tmp_path / "output", max_concurrent=1, use_rich=False)
     request = InferenceRequest(
@@ -168,13 +164,12 @@ print(json.dumps({"type":"result", "status":"success", "stats":{}}))
             assert Path(error.value.debug_payload["trace_path"]).exists()
         journal = next((tmp_path / "output" / "traces").glob("*.jsonl"))
         events = [json.loads(line) for line in journal.read_text().splitlines()]
-        assert events[-1]["event"] == "attempt.finished"
-        assert events[-1]["outcome"] == ("success" if write_output else "error")
-        assert events[-1]["cost_usd"] > 0
-        assert events[-1]["cost_complete"] is True
-        assert forwarded[0].headers["x-goog-api-key"] == "configured-test-key"
-        assert forwarded[0].headers["authorization"] == "gateway-secret"
-        assert forwarded[0].headers["x-model-provider"] == "gemini"
+        bill = json.loads((runner.output_dir / "group/doc.cost.json").read_text(encoding="utf-8"))
+        assert bill["known_cost_usd"] == bill["total_cost_usd"] == pytest.approx(0.008)
+        assert [e["cost_usd"] for e in events if e["phase"] == "usage"] == [pytest.approx(0.008)]
+        assert forwarded[0]["x-goog-api-key"] == "configured-test-key"
+        assert forwarded[0]["authorization"] == "gateway-secret"
+        assert forwarded[0]["x-model-provider"] == "gemini"
         assert "configured-test-key" not in journal.read_text()
         assert "gateway-secret" not in journal.read_text()
     finally:

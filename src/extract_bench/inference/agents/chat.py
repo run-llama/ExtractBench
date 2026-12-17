@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import http.client
 import json
 import re
@@ -11,12 +12,17 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Generator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, BinaryIO, cast
 from urllib.parse import urlsplit
+
+from extract_bench.inference.agents import gemini, translated
+from extract_bench.utils.gemini_pricing import cost_from_request_usage
 
 PATH = "/v1/chat/completions"
 MESSAGES = "/v1/messages"
@@ -119,6 +125,11 @@ class Stream:
     """Observe SSE deltas without persisting their contents or inferring token counts."""
 
     def __init__(self) -> None:
+        self.started = time.monotonic()
+        self.first_event_ms: float | None = None
+        self.first_output_ms: float | None = None
+        self.charged = False
+        self.reason: str | None = None
         self.events = 0
         self.content = 0
         self.reasoning = 0
@@ -130,6 +141,15 @@ class Stream:
         self.message: dict[str, Any] | None = None
         self.final_delta = False
         self.client_disconnected = False
+
+    def elapsed_ms(self) -> float:
+        return (time.monotonic() - self.started) * 1000
+
+    def event_time(self) -> float:
+        elapsed = self.elapsed_ms()
+        if self.first_event_ms is None:
+            self.first_event_ms = elapsed
+        return elapsed
 
     def observe(self, event: dict[str, Any]) -> None:
         self.events += 1
@@ -184,10 +204,12 @@ class Stream:
     def native(self, path: str, event: dict[str, Any], model: str, rates: dict[str, float]) -> dict[str, Any] | None:
         """Responses reports a final bill. Messages splits cumulative usage across start and delta."""
         kind = event["type"]
-        if self.done or kind in ("error", "response.failed"):
+        if self.done or kind == "error":
             raise StreamError("unexpected_event")
         if path == RESPONSES:
-            if kind not in ("response.completed", "response.incomplete"):
+            if kind == "response.failed":
+                self.reason = "response_failed"
+            elif kind not in ("response.completed", "response.incomplete"):
                 return None
             response = event["response"]
             if response["model"] not in (model, _RESPONSE_SNAPSHOTS.get(model, model)):
@@ -206,7 +228,7 @@ class Stream:
         elif kind == "message_delta" and self.message is not None:
             if self.final_delta:
                 raise StreamError("unexpected_event")
-            self.message.update(event["usage"])
+            self.message.update({k: v for k, v in event["usage"].items() if v is not None})
             # A terminal delta already contains the final counters. Persist the
             # charge before waiting for the separate message_stop delimiter.
             if event.get("delta", {}).get("stop_reason") is not None:
@@ -244,10 +266,16 @@ class Gateway(ThreadingHTTPServer):
         self.deadline = time.monotonic() + config["remaining_s"]
         interface = IPv4Interface(address[0])
         self.clients = interface.network
-        self.wire: BinaryIO | None = None
+        self.wire: BinaryIO | gzip.GzipFile | None = None
+        self.journal: BinaryIO | None = None
+        self.translation = config.get("translation")
+        self.google = config.get("gemini")
+        self.attempt = config.get("attempt", "")
+        self.closing = threading.Event()
+        self.failure: Exception | None = None
         self.endpoint = urlsplit(config["url"])
         if (
-            self.endpoint.scheme != "https"
+            (self.endpoint.scheme != "https" and not (self.endpoint.scheme == "http" and interface.ip.is_loopback))
             or self.endpoint.hostname is None
             or self.endpoint.username is not None
             or self.endpoint.query
@@ -256,7 +284,7 @@ class Gateway(ThreadingHTTPServer):
         ):
             raise ValueError("Expected a fixed HTTPS endpoint")
         self.route = config.get("route", PATH)
-        if self.route not in (PATH, MESSAGES, RESPONSES):
+        if self.route not in (PATH, MESSAGES, RESPONSES, "gemini"):
             raise ValueError("Unsupported proxy route")
         self.request_tier = config.get("request_tier")
         self.threshold = config.get("session_threshold")
@@ -267,6 +295,7 @@ class Gateway(ThreadingHTTPServer):
         self.rates = config["rates"]
         self.limit = config["max_cost_usd"]
         self.spent = Decimal(0)
+        self.pending: dict[str, Decimal] = {}
         self.lock = threading.Lock()
         self.tls = ssl.create_default_context()
         self.tls.set_alpn_protocols(["http/1.1"])
@@ -279,6 +308,8 @@ class Gateway(ThreadingHTTPServer):
         return IPv4Address(client_address[0]) in self.clients
 
     def upstream(self) -> http.client.HTTPConnection:
+        if self.endpoint.scheme == "http":
+            return http.client.HTTPConnection(self.endpoint.hostname, self.endpoint.port)
         return http.client.HTTPSConnection(self.endpoint.hostname, self.endpoint.port, context=self.tls)
 
     def acquire(self) -> http.client.HTTPConnection | None:
@@ -296,6 +327,8 @@ class Gateway(ThreadingHTTPServer):
                 conn.close()
             else:
                 conn = self.upstream()
+        if self.translation is not None:
+            remaining = min(remaining, self.translation["timeout_s"])
         # HTTPConnection reads timeout on connect. An already connected socket
         # also needs the new limit after the short response cleanup timeout.
         conn.timeout = remaining
@@ -334,17 +367,27 @@ class Gateway(ThreadingHTTPServer):
             return
         # Only parsed model traffic goes into the trace. Never include HTTP headers,
         # raw error bodies or the credential even if a provider echoes it.
-        if self.key.encode() in payload:
+        secrets = [self.key]
+        if self.google is not None:
+            secrets.extend(self.google["headers"].values())
+        if any(len(secret) > 0 and secret.encode() in payload for secret in secrets):
             payload = b'{"redacted":true}'
         with self.lock:
             meta = {"request_id": call, "time": datetime.now(UTC).isoformat(), "kind": kind, "elapsed_ms": elapsed_ms}
             line = json.dumps(meta).encode()[:-1] + b',"body":' + payload + b"}\n"
-            self.wire.write(b"@" + line)
+            self.wire.write((b"@" if self.journal is None else b"") + line)
             self.wire.flush()
 
     def record(self, request_id: str, phase: str, **fields: Any) -> None:
         with self.lock:
+            # Gemini updates are cumulative. Include the current subtotal in
+            # admission decisions even if the stream is cut before its final bill.
+            if phase == "progress":
+                self.pending[request_id] = Decimal(str(fields["cost_usd"]))
+            if phase == "end" and request_id in self.pending:
+                self.spent += self.pending.pop(request_id)
             if phase == "usage":
+                self.pending.pop(request_id, None)
                 if self.request_tier is not None:
                     threshold, premium = self.request_tier
                     tokens = fields["tokens"]
@@ -368,10 +411,44 @@ class Gateway(ThreadingHTTPServer):
                         fields["cost_usd"] += float(self.uplift)
                         self.uplift = Decimal(0)
                 self.spent += Decimal(str(fields["cost_usd"]))
-                if self.limit is not None and self.spent >= Decimal(str(self.limit)):
-                    self.stopped.set()
+            if self.limit is not None and self.spent + sum(self.pending.values()) >= Decimal(str(self.limit)):
+                self.stopped.set()
             event = {"time": datetime.now(UTC).isoformat(), "request_id": request_id, "phase": phase, **fields}
-            print(json.dumps(event, allow_nan=False), flush=True)
+            data = json.dumps(event, allow_nan=False)
+            if self.journal is None:
+                print(data, flush=True)
+            else:
+                try:
+                    self.journal.write(data.encode() + b"\n")
+                    self.journal.flush()
+                except OSError as error:
+                    self.failure = error
+                    self.stopped.set()
+                    raise
+
+
+@contextmanager
+def serving(gateway: Gateway) -> Generator[None]:
+    """Stop accepting calls before draining workers so the final bill includes late replies."""
+    with gateway:
+        gateway.record(
+            "",
+            "ready",
+            model=gateway.model,
+            usd_per_million=gateway.rates,
+            request_tier=gateway.request_tier,
+            session_threshold=gateway.threshold,
+        )
+        thread = threading.Thread(target=gateway.serve_forever, args=(0.05,))
+        thread.start()
+        try:
+            yield
+        finally:
+            gateway.closing.set()
+            gateway.shutdown()
+            thread.join()
+    if gateway.failure is not None:
+        raise RuntimeError("Proxy journal failed") from gateway.failure
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -380,8 +457,18 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def do_GET(self) -> None:
-        # Muse resolves the selected model before opening a Responses stream.
         gateway = cast(Gateway, self.server)
+        if gateway.google is not None:
+            self._handle()
+            return
+        if gateway.translation is not None and urlsplit(self.path).path == "/v1/models":
+            body = json.dumps(translated.catalog(gateway.translation)).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if gateway.endpoint.hostname != "api.meta.ai" or self.path != "/muse-code/models":
             self.send_error(404)
             return
@@ -402,167 +489,144 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(catalog)
         finally:
-            upstream.close()
+            gateway.release(upstream, None)
 
     def do_POST(self) -> None:
+        self._handle()
+
+    def _prepare(self) -> tuple[str, str, dict[str, str], dict[str, Any], gemini.Relay | None, bool]:
         gateway = cast(Gateway, self.server)
         self.connection.settimeout(60)
-        if (
-            self.path not in ({MESSAGES, MESSAGES + "?beta=true"} if gateway.route == MESSAGES else {gateway.route})
-            or self.headers.get("Transfer-Encoding") is not None
-        ):
-            self.send_error(400)
-            return
+        if self.headers.get("Transfer-Encoding") is not None:
+            raise ValueError
+        path = gateway.endpoint.path
+        model = gateway.model
+        headers = {"Content-Type": "application/json"}
+        relay = None
+        billable = True
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 <= size <= 128 * 1024 * 1024:
+            raise ValueError
+        body = json.loads(self.rfile.read(size)) if self.command == "POST" else {}
+        if not isinstance(body, dict) or _requests_web(body):
+            raise ValueError
+        if gateway.google is not None:
+            relative, model, billable = gemini.target(self.command, self.path, body)
+            path = path.rstrip("/") + relative
+            early = gateway.google["early_headers"] and urlsplit(relative).path.endswith(":streamGenerateContent")
+            relay = gemini.Relay(self, early, gateway.closing)
+            headers.update({"x-goog-api-key": gateway.key, **gateway.google["headers"]})
+            for name in ("accept", "user-agent", "x-goog-api-client"):
+                if name in self.headers:
+                    headers[name] = self.headers[name]
+        else:
+            if self.path not in ({MESSAGES, MESSAGES + "?beta=true"} if gateway.route == MESSAGES else {gateway.route}):
+                raise ValueError
+            if body.get("model") != model or body.get("stream") is not True:
+                raise ValueError
+            if gateway.route == PATH:
+                body["stream_options"] = {"include_usage": True}
+            elif (
+                body.get("service_tier") not in (None, "auto", "default", "standard_only")
+                or body.get("speed") is not None
+            ):
+                raise ValueError
+            if gateway.translation is not None:
+                body = translated.request(body, gateway.translation)
+            if gateway.route == MESSAGES:
+                headers["x-api-key"] = gateway.key
+                headers["anthropic-version"] = "2023-06-01"
+                if "anthropic-beta" in self.headers:
+                    headers["anthropic-beta"] = self.headers["anthropic-beta"]
+            else:
+                headers["Authorization"] = f"Bearer {gateway.key}"
+        return path, model, headers, body, relay, billable
+
+    def _handle(self) -> None:
+        gateway = cast(Gateway, self.server)
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 128 * 1024 * 1024:
-                raise ValueError
-            body = json.loads(self.rfile.read(size))
-            if not isinstance(body, dict) or body.get("model") != gateway.model or body.get("stream") is not True:
-                raise ValueError
+            path, model, headers, body, relay, billable = self._prepare()
         except ValueError:
             self.send_error(400)
-            return
-        if _requests_web(body):
-            self.send_error(400, "Web tools are disabled")
             return
         if gateway.stopped.is_set():
             self.send_error(402)
             return
-        if gateway.route == PATH:
-            body["stream_options"] = {"include_usage": True}
-        elif (
-            body.get("service_tier") not in (None, "auto", "default", "standard_only") or body.get("speed") is not None
-        ):
-            self.send_error(400)
-            return
-        headers = {"Content-Type": "application/json"}
-        if gateway.route == MESSAGES:
-            headers["x-api-key"] = gateway.key
-            headers["anthropic-version"] = "2023-06-01"
-            if "anthropic-beta" in self.headers:
-                headers["anthropic-beta"] = self.headers["anthropic-beta"]
-        else:
-            headers["Authorization"] = f"Bearer {gateway.key}"
         call = uuid.uuid4().hex
-        encoded = json.dumps(body).encode()
+        if relay is not None:
+            headers["x-bf-lh-bench-request-id"] = call
+            headers["x-bf-lh-bench-attempt"] = gateway.attempt
+        encoded = json.dumps(body, separators=(",", ":")).encode()
         gateway.capture(call, "request", encoded, 0)
-        started = time.monotonic()
-        headers_ms = first_event_ms = first_output_ms = None
+        headers_ms = None
         stream = Stream()
-        charged = False
         status = None
         request_id = None
-        reason = None
         upstream = gateway.acquire()
         if upstream is None:
             self.send_error(504)
             return
         reusable = None
-        gateway.record(call, "start", model=gateway.model, connection_reused=upstream.sock is not None)
         try:
-            upstream.request(
-                "POST",
-                gateway.endpoint.path,
-                body=encoded,
-                headers=headers,
-            )
-            response = upstream.getresponse()
-            headers_ms = (time.monotonic() - started) * 1000
-            status = response.status
-            request_id = provider_id(response.getheader("x-request-id") or response.getheader("x-tc-requestid"))
+            if billable:
+                gateway.record(call, "start", model=model, connection_reused=upstream.sock is not None)
+            with relay.watch(upstream) if relay is not None else nullcontext():
+                upstream.request(self.command, path, body=encoded if self.command == "POST" else None, headers=headers)
+                if relay is not None:
+                    relay.socket = upstream.sock
+                response = upstream.getresponse()
+                headers_ms = stream.elapsed_ms()
+                status = response.status
+                request_id = provider_id(
+                    response.getheader("x-request-id")
+                    or response.getheader("x-tc-requestid")
+                    or response.getheader("x-bf-request-id")
+                )
+                if relay is not None:
+                    self._gemini(response, stream, call, model, relay, billable)
+                    if status == 200:
+                        reusable = response
+                    return
             if status != 200:
-                reason = "rate_limited" if status == 429 else "upstream_http"
+                stream.reason = "rate_limited" if status == 429 else "upstream_http"
                 self.send_error(status if 400 <= status < 600 else 502)
                 return
-            if response.headers.get_content_type() != "text/event-stream":
-                reason = "unexpected_content_type"
-                self.send_error(502)
-                return
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream")
-                self.end_headers()
-            except OSError:
-                stream.client_disconnected = True
-            for line in response:
-                if line.startswith(b"data:"):
-                    elapsed = (time.monotonic() - started) * 1000
-                    if first_event_ms is None:
-                        first_event_ms = elapsed
-                    payload = line[5:].strip()
-                    if payload == b"[DONE]" and gateway.route == PATH:
-                        gateway.capture(call, "done", b'"[DONE]"', elapsed)
-                        stream.done = True
-                        if not charged:
-                            if stream.content + stream.reasoning + stream.tools > 0:
-                                reason = "output_without_usage"
-                            elif stream.other > 0:
-                                reason = "unknown_delta_without_usage"
-                            else:
-                                reason = "empty_without_usage"
-                        break
-                    event = json.loads(payload)
-                    if not isinstance(event, dict) or "error" in event:
-                        raise StreamError("upstream_event_error")
-                    gateway.capture(call, "event", payload, elapsed)
-                    model = event.get("model", gateway.model)
-                    if model != gateway.model and not (
-                        gateway.route == RESPONSES and model == _RESPONSE_SNAPSHOTS.get(gateway.model, gateway.model)
-                    ):
-                        raise StreamError("unexpected_model")
-                    stream.observe(event)
-                    if first_output_ms is None and stream.has_output(event):
-                        first_output_ms = elapsed
-                    if gateway.route != PATH:
-                        bill = stream.native(gateway.route, event, gateway.model, gateway.rates)
-                        if bill is not None:
-                            gateway.record(call, "usage", **bill)
-                            charged = True
-                    elif event.get("usage") is not None:
-                        if charged or not isinstance(event["usage"], dict):
-                            raise StreamError("invalid_or_duplicate_usage")
-                        counts = token_usage(event["usage"], gateway.rates)
-                        gateway.record(call, "usage", **counts)
-                        charged = True
-                elif line.strip() != b"" and not line.startswith((b":", b"event:")):
-                    raise StreamError("unexpected_event")
-                if not stream.client_disconnected:
-                    try:
-                        self.wfile.write(line)
-                    except OSError:
-                        stream.client_disconnected = True
-                if stream.done:
-                    break
-            if not stream.done:
-                raise StreamError("incomplete_stream")
-            if charged:
+            if gateway.translation is not None:
+                self._translated(response, stream, call)
                 reusable = response
-        except (OSError, ValueError, TypeError, AttributeError, KeyError, http.client.HTTPException) as exc:
-            reason = str(exc) if isinstance(exc, StreamError) else type(exc).__name__
+                return
+            self._stream(response, stream, call)
+            if stream.charged:
+                reusable = response
+        except (OSError, ValueError, TypeError, AttributeError, KeyError, IndexError, http.client.HTTPException) as exc:
+            stream.reason = str(exc) if isinstance(exc, StreamError) else type(exc).__name__
             self.close_connection = True
         finally:
+            if relay is not None and relay.disconnected.is_set():
+                stream.client_disconnected = True
+                stream.reason = "client_disconnected"
             # A gap affects only this document's listener. Bound exposure even
             # when a client automatically retries requests without usage.
-            if (
+            if billable and (
                 status in {401, 402, 403}
-                or (not charged and status != 429)
-                or reason == "unexpected_model"
+                or (not stream.charged and status != 429)
+                or stream.reason == "unexpected_model"
                 or (stream.final_delta and not stream.done)
             ):
                 gateway.stopped.set()
-            gateway.record(
-                call,
-                "end",
-                upstream_status=status,
-                provider_request_id=request_id,
-                elapsed_ms=(time.monotonic() - started) * 1000,
-                headers_ms=headers_ms,
-                first_event_ms=first_event_ms,
-                first_output_ms=first_output_ms,
-                reason=reason,
-                stream=stream.result(),
-            )
+            if billable and gateway.failure is None:
+                gateway.record(
+                    call,
+                    "end",
+                    upstream_status=status,
+                    provider_request_id=request_id,
+                    elapsed_ms=stream.elapsed_ms(),
+                    headers_ms=headers_ms,
+                    first_event_ms=stream.first_event_ms,
+                    first_output_ms=stream.first_output_ms,
+                    reason=stream.reason,
+                    stream=stream.result(),
+                )
             gateway.release(upstream, reusable)
         if stream.done and not stream.client_disconnected:
             try:
@@ -570,24 +634,144 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self.close_connection = True
 
+    def _gemini(
+        self,
+        response: http.client.HTTPResponse,
+        stream: Stream,
+        call: str,
+        model: str,
+        relay: gemini.Relay,
+        billable: bool,
+    ) -> None:
+        gateway = cast(Gateway, self.server)
+        usage: dict[str, Any] = {}
+        bill = None
+        if response.status != 200:
+            stream.reason = "rate_limited" if response.status == 429 else "upstream_http"
+        for payload, raw in relay.frames(response):
+            elapsed = stream.event_time()
+            if payload not in (b"", b"[DONE]"):
+                value = json.loads(payload)
+                for item in value if isinstance(value, list) else [value]:
+                    if "error" in item:
+                        stream.reason = "response_error"
+                    if stream.first_output_ms is None and len(item.get("candidates", [])) > 0:
+                        stream.first_output_ms = elapsed
+                    if billable and "usageMetadata" in item:
+                        usage.update(item["usageMetadata"])
+                        version = provider_id(item.get("modelVersion", model))
+                        cost = cost_from_request_usage(version, usage) if version is not None else None
+                        if cost is None:
+                            bill = None
+                        else:
+                            prompt = usage["promptTokenCount"]
+                            cached = usage.get("cachedContentTokenCount", 0)
+                            tokens = {
+                                "input": prompt - cached,
+                                "cached": cached,
+                                "output": usage["totalTokenCount"] - prompt,
+                            }
+                            bill = {"cost_usd": cost, "tokens": tokens, "model": version}
+                            gateway.record(call, "progress", **bill)
+                gateway.capture(call, "event", json.dumps(value).encode(), elapsed)
+            relay.cli.write(raw)
+        if bill is not None:
+            gateway.record(call, "usage", **bill)
+            stream.charged = True
+        elif billable and stream.reason is None:
+            stream.reason = "missing_usage"
+        stream.done = True
+
+    def _translated(self, response: http.client.HTTPResponse, stream: Stream, call: str) -> None:
+        gateway = cast(Gateway, self.server)
+        reply = json.loads(response.read())
+        stream.first_event_ms = stream.elapsed_ms()
+        if reply.get("model", gateway.model) != gateway.model:
+            raise StreamError("unexpected_model")
+        bill = token_usage(translated.counters(reply["usage"]), gateway.rates)
+        gateway.record(call, "usage", **bill)
+        stream.charged = True
+        gateway.capture(call, "response", json.dumps(reply).encode(), stream.first_event_ms)
+        payload = translated.events(reply, gateway.model, bill["tokens"])
+        stream.first_output_ms = stream.first_event_ms
+        stream.done = True
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(payload)
+        except OSError:
+            stream.client_disconnected = True
+
+    def _stream(self, response: http.client.HTTPResponse, stream: Stream, call: str) -> None:
+        gateway = cast(Gateway, self.server)
+        if response.headers.get_content_type() != "text/event-stream":
+            stream.reason = "unexpected_content_type"
+            self.send_error(502)
+            return
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+        except OSError:
+            stream.client_disconnected = True
+        for line in response:
+            if line.startswith(b"data:"):
+                elapsed = stream.event_time()
+                payload = line[5:].strip()
+                if payload == b"[DONE]" and gateway.route == PATH:
+                    gateway.capture(call, "done", b'"[DONE]"', elapsed)
+                    stream.done = True
+                    if not stream.charged:
+                        if stream.content + stream.reasoning + stream.tools > 0:
+                            stream.reason = "output_without_usage"
+                        elif stream.other > 0:
+                            stream.reason = "unknown_delta_without_usage"
+                        else:
+                            stream.reason = "empty_without_usage"
+                    break
+                event = json.loads(payload)
+                if not isinstance(event, dict) or "error" in event:
+                    raise StreamError("upstream_event_error")
+                gateway.capture(call, "event", payload, elapsed)
+                model = event.get("model", gateway.model)
+                if model != gateway.model and not (
+                    gateway.route == RESPONSES and model == _RESPONSE_SNAPSHOTS.get(gateway.model, gateway.model)
+                ):
+                    raise StreamError("unexpected_model")
+                stream.observe(event)
+                if stream.first_output_ms is None and stream.has_output(event):
+                    stream.first_output_ms = elapsed
+                if gateway.route != PATH:
+                    bill = stream.native(gateway.route, event, gateway.model, gateway.rates)
+                    if bill is not None:
+                        gateway.record(call, "usage", **bill)
+                        stream.charged = True
+                elif event.get("usage") is not None:
+                    if stream.charged or not isinstance(event["usage"], dict):
+                        raise StreamError("invalid_or_duplicate_usage")
+                    counts = token_usage(event["usage"], gateway.rates)
+                    gateway.record(call, "usage", **counts)
+                    stream.charged = True
+            elif line.strip() != b"" and not line.startswith((b":", b"event:")):
+                raise StreamError("unexpected_event")
+            if not stream.client_disconnected:
+                try:
+                    self.wfile.write(line)
+                except OSError:
+                    stream.client_disconnected = True
+            if stream.done:
+                break
+        if not stream.done:
+            raise StreamError("incomplete_stream")
+
 
 def main() -> None:
     config = json.loads(sys.stdin.readline())
-    with Gateway((sys.argv[1], 8080), config) as gateway:
-        gateway.wire = sys.stdout.buffer
-        gateway.record(
-            "",
-            "ready",
-            model=gateway.model,
-            usd_per_million=gateway.rates,
-            request_tier=gateway.request_tier,
-            session_threshold=gateway.threshold,
-        )
-        thread = threading.Thread(target=gateway.serve_forever)
-        thread.start()
+    gateway = Gateway((sys.argv[1], 8080), config)
+    gateway.wire = sys.stdout.buffer
+    with serving(gateway):
         sys.stdin.read()
-        gateway.shutdown()
-        thread.join()
 
 
 if __name__ == "__main__":

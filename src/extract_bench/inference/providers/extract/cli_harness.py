@@ -74,14 +74,26 @@ class CliHarness:
         pipeline: PipelineSpec,
         request: InferenceRequest,
         image: str | None,
+        *,
+        local: bool = False,
     ) -> tuple[Mapping[str, Any], IsolatedAgent | None, Path | None]:
         if image is None:
-            return self.prepare(pipeline, request), None, None
+            if not local:
+                return self.prepare(pipeline, request), None, None
+            if request.artifact_dir is None:
+                raise ProviderConfigError("Metered agents require an artifact directory. Use the benchmark runner.")
+            journal = Path(request.artifact_dir) / (uuid.uuid4().hex + ".requests.jsonl")
+            return self.prepare(pipeline, request, journal=journal), None, journal
         isolated = IsolatedAgent(image, request.artifact_dir, host=self._proxy_host)
         return self.prepare(pipeline, request, isolated=isolated), isolated, isolated.journal
 
     def prepare(
-        self, pipeline: PipelineSpec, request: InferenceRequest, *, isolated: IsolatedAgent | None = None
+        self,
+        pipeline: PipelineSpec,
+        request: InferenceRequest,
+        *,
+        isolated: IsolatedAgent | None = None,
+        journal: Path | None = None,
     ) -> Mapping[str, Any]:
         # Persist intent before probing: even a hung --version has an attempt
         # record. UUIDs preserve separate retries and concurrent documents.
@@ -94,6 +106,8 @@ class CliHarness:
             "version": None,
             "requested_version": self.version,
         }
+        if journal is not None:
+            record.update(journal=journal.name, wire_trace=wire_path(journal).name)
         path = None
         if request.artifact_dir is not None:
             directory = Path(request.artifact_dir) / self.name

@@ -21,13 +21,13 @@ import shutil
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from extract_bench.inference.agents.ledger import record_agent_cost
-from extract_bench.inference.agents.runtime import BASE_URL, IsolatedAgent, stream_proxy
+from extract_bench.inference.agents.runtime import BASE_URL, IsolatedAgent, Proxy, local_proxy, stream_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
@@ -178,7 +178,8 @@ class CodexCodeExtractProvider(Provider):
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd", self.DEFAULT_MAX_COST_USD)
         self._codex_bin: str = self.base_config.get("codex_bin", "codex")
-        self._harness = CliHarness("codex_code_extract", self._codex_bin, self.base_config.get(HARNESS_VERSION))
+        self._translated = self.provider_name in {"codex_deepseek_extract", "codex_glm_extract"}
+        self._harness = CliHarness(provider_name, self._codex_bin, self.base_config.get(HARNESS_VERSION))
         # SECURITY: the CLI runs on the host with `--ask-for-approval never`, so
         # `sandbox` is the only thing between a benchmark document and your machine.
         # `workspace-write` confines writes to the temp workdir. Treat benchmark PDFs
@@ -314,6 +315,37 @@ class CodexCodeExtractProvider(Provider):
         cmd += ["-c", 'web_search="disabled"', "-"]
         return cmd
 
+    @staticmethod
+    def _configure_gateway(cmd: list[str], base_url: str) -> None:
+        # A custom HTTP provider keeps model traffic on the Responses SSE route.
+        for setting in (
+            'model_provider="metered"',
+            'model_providers.metered.name="Metered"',
+            f'model_providers.metered.base_url="{base_url}"',
+            'model_providers.metered.env_key="CODEX_API_KEY"',
+            'model_providers.metered.wire_api="responses"',
+            "model_providers.metered.supports_websockets=false",
+        ):
+            cmd[-1:-1] = ["-c", setting]
+
+    def _inference_proxy(self) -> Proxy:
+        if self.provider_name != "codex_code_extract" or self._api_key is None or self._input_price_per_1m <= 0:
+            raise ProviderConfigError("Isolated Codex requires a priced OpenAI model and CODEX_API_KEY")
+        long_context = self._has_long_context_tier(self._model)
+        return stream_proxy(
+            "https://api.openai.com/v1/responses",
+            self._api_key,
+            self._model,
+            {
+                "input": self._input_price_per_1m,
+                "cached": self._cached_input_price_per_1m,
+                "write": self._cache_write_price_per_1m,
+                "output": self._output_price_per_1m,
+            },
+            self._max_cost_usd,
+            session_threshold=_LONG_CONTEXT_THRESHOLD_TOKENS if long_context else None,
+        )
+
     def _run_isolated(
         self,
         isolated: IsolatedAgent,
@@ -323,33 +355,9 @@ class CodexCodeExtractProvider(Provider):
         staged_name: str,
         lines: list[str],
     ) -> tuple[int, str]:
-        if self.provider_name != "codex_code_extract" or self._api_key is None or self._input_price_per_1m <= 0:
-            raise ProviderConfigError("Isolated Codex requires a priced OpenAI model and CODEX_API_KEY")
-        # A custom HTTP provider keeps model traffic on the Responses SSE route.
-        for setting in (
-            'model_provider="metered"',
-            'model_providers.metered.name="Metered"',
-            f'model_providers.metered.base_url="{BASE_URL}"',
-            'model_providers.metered.env_key="CODEX_API_KEY"',
-            'model_providers.metered.wire_api="responses"',
-            "model_providers.metered.supports_websockets=false",
-        ):
-            cmd[-1:-1] = ["-c", setting]
-        long_context = self._has_long_context_tier(self._model)
+        self._configure_gateway(cmd, BASE_URL)
         return isolated.run(
-            proxy=stream_proxy(
-                "https://api.openai.com/v1/responses",
-                self._api_key,
-                self._model,
-                {
-                    "input": self._input_price_per_1m,
-                    "cached": self._cached_input_price_per_1m,
-                    "write": self._cache_write_price_per_1m,
-                    "output": self._output_price_per_1m,
-                },
-                self._max_cost_usd,
-                session_threshold=_LONG_CONTEXT_THRESHOLD_TOKENS if long_context else None,
-            ),
+            proxy=self._inference_proxy(),
             cmd=cmd,
             env={"CODEX_API_KEY": "local-proxy"},
             prompt=prompt,
@@ -368,10 +376,12 @@ class CodexCodeExtractProvider(Provider):
         example_id: str,
         lines: list[str],
     ) -> tuple[int, str]:
-        translated = self.provider_name in {"codex_deepseek_extract", "codex_glm_extract"}
-        env = {"PATH": os.environ["PATH"], "HOME": str(workdir)} if translated else {**os.environ}
+        env = {"PATH": os.environ["PATH"], "HOME": str(workdir)} if self._translated else {**os.environ}
         env.update(self._extra_subprocess_env())
-        if not translated and self._api_key:
+        if self._translated:
+            env.update(CODEX_API_KEY="local-proxy", CODEX_HOME=str(workdir / ".codex-home"))
+            Path(env["CODEX_HOME"]).mkdir(exist_ok=True)
+        elif self._api_key:
             env["CODEX_API_KEY"] = self._api_key
         if self._codex_home:
             env["CODEX_HOME"] = self._codex_home
@@ -750,15 +760,6 @@ class CodexCodeExtractProvider(Provider):
         }
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
-        return self._run_metered(pipeline, request, meter=None)
-
-    def _run_metered(
-        self,
-        pipeline: PipelineSpec,
-        request: InferenceRequest,
-        *,
-        meter: Callable[[], dict[str, Any]] | None,
-    ) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
             raise ProviderPermanentError(
                 f"{type(self).__name__} only supports EXTRACT product type, got {request.product_type}"
@@ -783,6 +784,7 @@ class CodexCodeExtractProvider(Provider):
             pipeline,
             request,
             self.base_config.get("isolated_image"),
+            local=self._translated,
         )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
@@ -813,7 +815,11 @@ class CodexCodeExtractProvider(Provider):
             agent_citations: Any = None
             accounting: dict[str, Any] | None = None
             try:
-                if isolated is None:
+                if isolated is None and journal is not None:
+                    with local_proxy(self._inference_proxy(), journal) as base:
+                        self._configure_gateway(cmd, base + "/v1")
+                        returncode, stderr_tail = self._run_cli(cmd, prompt, workdir, request.example_id, lines)
+                elif isolated is None:
                     returncode, stderr_tail = self._run_cli(cmd, prompt, workdir, request.example_id, lines)
                 else:
                     returncode, stderr_tail = self._run_isolated(
@@ -827,7 +833,6 @@ class CodexCodeExtractProvider(Provider):
                 usage, usage_observed, cost_complete = self._usage_accounting(lines)
                 accounting = record_agent_cost(
                     journal,
-                    meter=meter() if meter is not None else None,
                     reported=self._estimate_cost_usd(usage) if usage_observed else None,
                     usage=usage,
                     complete=cost_complete and returncode == 0,
@@ -854,7 +859,6 @@ class CodexCodeExtractProvider(Provider):
                     usage, usage_observed, _ = self._usage_accounting(lines)
                     accounting = record_agent_cost(
                         journal,
-                        meter=meter() if meter is not None else None,
                         reported=self._estimate_cost_usd(usage) if usage_observed else None,
                         usage=usage,
                         complete=False,

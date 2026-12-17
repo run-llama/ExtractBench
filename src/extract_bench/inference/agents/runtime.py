@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+from extract_bench.inference.agents.chat import PATH, RESPONSES, Gateway, serving
 from extract_bench.inference.agents.ledger import begin_proxy_attempt, record_proxy_attempt
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
@@ -41,9 +42,8 @@ _CONTAINER = (
 
 @dataclass(frozen=True)
 class Proxy:
-    """Trusted Python adapter. Its secrets travel only over the sidecar's stdin."""
+    """Per-attempt gateway settings. Keep credentials out of logs and command lines."""
 
-    script: Path
     config: Mapping[str, Any] = field(repr=False)
 
 
@@ -56,14 +56,24 @@ def stream_proxy(
     *,
     session_threshold: int | None = None,
     request_tier: tuple[int, Mapping[str, float]] | None = None,
+    translation: Mapping[str, Any] | None = None,
+    gemini: Mapping[str, Any] | None = None,
 ) -> Proxy:
     from urllib.parse import urlsplit
 
+    route = urlsplit(url).path
+    if gemini is not None:
+        route = "gemini"
+    elif translation is not None:
+        route = RESPONSES
+    elif route.endswith("/chat/completions"):
+        route = PATH
     return Proxy(
-        Path(__file__).with_name("chat.py"),
         {
             "url": url,
-            "route": urlsplit(url).path,
+            "route": route,
+            "translation": translation,
+            "gemini": gemini,
             "key": key,
             "model": model,
             "rates": dict(rates),
@@ -75,19 +85,16 @@ def stream_proxy(
 
 
 def chat_proxy(config: Mapping[str, Any], url: str, key: str, limit: float | None) -> Proxy:
-    return Proxy(
-        Path(__file__).with_name("chat.py"),
+    return stream_proxy(
+        url,
+        key,
+        config["model"],
         {
-            "url": url,
-            "key": key,
-            "model": config["model"],
-            "max_cost_usd": limit,
-            "rates": {
-                "input": config["input_price_per_1m"],
-                "cached": config["cache_read_price_per_1m"],
-                "output": config["output_price_per_1m"],
-            },
+            "input": config["input_price_per_1m"],
+            "cached": config["cache_read_price_per_1m"],
+            "output": config["output_price_per_1m"],
         },
+        limit,
     )
 
 
@@ -140,19 +147,15 @@ class ProxyHost:
         self._users = 0
         self._lifetime = ExitStack()
         self._name = ""
-        self._script: Path | None = None
 
     @contextmanager
-    def _lease(self, script: Path, budget: ExecutionBudget) -> Generator[str]:
+    def _lease(self, budget: ExecutionBudget) -> Generator[str]:
         # Serialize the first start and last teardown only. Calls and drains run
         # independently, including when one attempt is cancelled.
         with self._lock:
             budget.remaining()
             if self._users == 0:
-                self._name = self._lifetime.enter_context(_proxy_container(script, budget))
-                self._script = script
-            elif self._script != script:
-                raise ProviderConfigError("Concurrent attempts must use the same trusted proxy adapter")
+                self._name = self._lifetime.enter_context(_proxy_container(budget))
             self._users += 1
         try:
             yield self._name
@@ -170,7 +173,7 @@ class ProxyHost:
         journal: Path,
         budget: ExecutionBudget,
     ) -> Generator[None]:
-        with self._lease(proxy.script.resolve(), budget) as name, ExitStack() as cleanup:
+        with self._lease(budget) as name, ExitStack() as cleanup:
             _docker("network", "connect", "--alias", "model-gateway", network, name)
             cleanup.callback(_docker, "network", "disconnect", network, name)
             # The alias exists on every internal bridge. Only the controller
@@ -189,7 +192,7 @@ class ProxyHost:
 
 
 @contextmanager
-def _proxy_container(script: Path, budget: ExecutionBudget) -> Generator[str]:
+def _proxy_container(budget: ExecutionBudget) -> Generator[str]:
     name = "extract-proxy-" + uuid.uuid4().hex
     outbound = name + "-out"
     with _docker_resources(name, outbound):
@@ -207,7 +210,10 @@ def _proxy_container(script: Path, budget: ExecutionBudget) -> Generator[str]:
             "--network",
             outbound,
             "--mount",
-            f"type=bind,src={script},dst=/proxy.py,readonly",
+            f"type=bind,src={Path(__file__).parent},dst=/opt/extract_bench/inference/agents,readonly",
+            "--mount",
+            f"type=bind,src={Path(__file__).parents[2] / 'utils/gemini_pricing.py'},"
+            "dst=/opt/extract_bench/utils/gemini_pricing.py,readonly",
             "--entrypoint",
             "python",
             PROXY_IMAGE,
@@ -242,6 +248,33 @@ def private_trace(path: Path) -> Generator[gzip.GzipFile]:
         gzip.GzipFile(fileobj=raw, mode="wb", compresslevel=1) as wire,
     ):
         yield wire
+
+
+@contextmanager
+def _proxy_attempt(journal: Path) -> Generator[None]:
+    begin_proxy_attempt(journal)
+    try:
+        yield
+    finally:
+        # Both transports close their listener and drain the journal before settlement.
+        record_proxy_attempt(journal, None, {}, complete=False)
+
+
+@contextmanager
+def local_proxy(proxy: Proxy, journal: Path) -> Generator[str]:
+    """Run the same gateway on loopback for CLIs launched directly on the host."""
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    config = {**proxy.config, "remaining_s": execution_budget().remaining(), "attempt": journal.name}
+    with (
+        _proxy_attempt(journal),
+        journal.open("xb", buffering=0) as ledger,
+        private_trace(wire_path(journal)) as wire,
+    ):
+        gateway = Gateway(("127.0.0.1", 0), config)
+        gateway.journal = ledger
+        gateway.wire = wire
+        with serving(gateway):
+            yield f"http://127.0.0.1:{gateway.server_port}"
 
 
 def _drain(source: IO[bytes], journal: Path) -> None:
@@ -290,13 +323,14 @@ def _listener(
         "python",
         "-I",
         "-u",
-        "/proxy.py",
+        "-c",
+        "import sys;sys.path.insert(0,'/opt');from extract_bench.inference.agents.chat import main;main()",
         address,
     ]
     with _capture(command, journal) as proc:
         assert proc.stdin is not None
         try:
-            settings = {**config, "remaining_s": budget.remaining()}
+            settings = {**config, "remaining_s": budget.remaining(), "attempt": journal.name}
             proc.stdin.write(json.dumps(settings, allow_nan=False).encode() + b"\n")
             proc.stdin.flush()
             deadline = time.monotonic() + min(30, budget.remaining())
@@ -458,13 +492,12 @@ class IsolatedAgent:
                 "agent",
                 *cmd,
             )
-            begin_proxy_attempt(self.journal)
-            with ExitStack() as session:
-                # Close the listener and drain the journal before settling the bill, even on failure.
-                session.callback(record_proxy_attempt, self.journal, None, {}, complete=False)
-                session.enter_context(self.host.listen(proxy, self.name, self.journal, self.budget))
+            with (
+                _proxy_attempt(self.journal),
+                self.host.listen(proxy, self.name, self.journal, self.budget),
+                tempfile.TemporaryFile() as stdin,
+            ):
                 # Docker must be able to finish reading stdin across cancellation polls.
-                stdin = session.enter_context(tempfile.TemporaryFile())
                 stdin.write(prompt.encode("utf-8"))
                 stdin.seek(0)
                 with subprocess.Popen(

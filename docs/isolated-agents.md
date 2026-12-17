@@ -31,9 +31,15 @@ uv run --no-sync extract-bench run codebuddy_extract_hy4_flash_evidence \
   --test --max_concurrent 1
 ```
 
-For pi, Claude Code or OpenAI Codex, substitute the [CLI package, pipeline
+For pi, Claude Code, Gemini CLI or Codex, substitute the [CLI package, pipeline
 and key](pipelines.md#coding-agent-setup). Pin the same version in the build
-and run commands. Muse Code requires a Linux image with the `muse` binary.
+and run commands. Muse Code and Antigravity require Linux images with
+`muse` and `agy` respectively.
+
+For Codex with DeepSeek or GLM, Docker provides the sandbox in isolated
+mode. The CLI defaults to `danger-full-access` inside the container because
+the nested Codex sandbox requires additional Linux namespace permissions.
+Direct runs default to `workspace-write`. An explicit `sandbox` takes precedence.
 
 For comparable latency, run one document at a time per dedicated VM and
 parallelize across VMs. Containers on the same host share CPU.
@@ -45,19 +51,22 @@ Archive the built image for exact replays.
 
 ## Cost coverage
 
-CodeBuddy, pi, Claude Code, OpenAI Codex and Muse Code use the proxy in
-isolated mode and CLI reports alone in direct mode. Gemini CLI, Antigravity
-and Codex with DeepSeek or GLM use host-side recorders without Docker isolation.
+All nine coding-agent providers use the same proxy in isolated mode.
+In direct mode, Gemini CLI, Antigravity and Codex with DeepSeek or GLM
+run that proxy on localhost. CodeBuddy, pi, Claude Code, OpenAI Codex and
+Muse Code rely on CLI reports alone in direct mode.
 
-With a recorder, measured requests determine cost. The CLI bill is a
+When proxied, measured requests determine cost. The CLI bill is a
 cross-check. Retries include every attempt, even if output collection fails.
 After an interruption the runner recovers journaled charges on resume.
 When `_cost_complete` is false, `cost_usd` is a known subtotal or null.
-The isolated proxy stops further calls on missing usage except for HTTP 429
+The proxy stops further calls on missing usage except for HTTP 429
 rejections. In-flight requests can exceed a spending limit.
 
 Under `traces/`, use the harness receipt to find `*.requests.jsonl` and
-group costs, statuses and timings by `request_id`. **Keep `*.wire.jsonl.gz`
+group costs, statuses and timings by `request_id`. Gemini `progress` events
+are cumulative. Count the final `usage` once, or the last `progress` if interrupted.
+**Keep `*.wire.jsonl.gz`
 private.** These files can contain documents, prompts, responses and tool output.
 
 ## Add a pipeline

@@ -47,6 +47,19 @@ def _detect_product_type(test_cases: list[TestCase]) -> ProductType | None:
     return ProductType.PARSE
 
 
+_CODING_AGENTS = {
+    "claude_code_extract",
+    "codebuddy_extract",
+    "codex_code_extract",
+    "codex_deepseek_extract",
+    "codex_glm_extract",
+    "gemini_cli_extract",
+    "agy_extract",
+    "muse_code_extract",
+    "pi_extract",
+}
+
+
 class InferenceCLI:
     """Command-line interface for running inference on PDFs."""
 
@@ -253,31 +266,15 @@ class InferenceCLI:
                 return 1
 
             if harness_version is not None:
-                if pipeline_spec.provider_name not in {
-                    "claude_code_extract",
-                    "codebuddy_extract",
-                    "codex_code_extract",
-                    "codex_deepseek_extract",
-                    "codex_glm_extract",
-                    "gemini_cli_extract",
-                    "agy_extract",
-                    "muse_code_extract",
-                    "pi_extract",
-                }:
+                if pipeline_spec.provider_name not in _CODING_AGENTS:
                     raise ValueError("--harness_version requires a coding-agent pipeline")
                 pipeline_spec = pipeline_spec.model_copy(
                     update={"config": {**pipeline_spec.config, HARNESS_VERSION: harness_version}},
                 )
 
             if isolated_image is not None:
-                if pipeline_spec.provider_name not in {
-                    "codebuddy_extract",
-                    "pi_extract",
-                    "claude_code_extract",
-                    "codex_code_extract",
-                    "muse_code_extract",
-                }:
-                    raise ValueError("--isolated_image requires CodeBuddy, pi, Claude Code, Muse Code or OpenAI Codex")
+                if pipeline_spec.provider_name not in _CODING_AGENTS:
+                    raise ValueError("--isolated_image requires a coding-agent pipeline")
                 if harness_version is None:
                     raise ValueError("--isolated_image requires --harness_version")
                 # The runner resumes by filename. Keep direct CLI results out of this run.

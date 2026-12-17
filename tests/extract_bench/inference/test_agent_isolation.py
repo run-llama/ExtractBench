@@ -47,18 +47,12 @@ def test_harness_cannot_veto_or_double_a_metered_bill(
     assert not record_agent_cost(journal, reported, {}, complete=complete)["_cost_complete"]
 
 
-@pytest.mark.parametrize("source", ["journal", "translator"])
-def test_unpriced_proxy_request_excludes_cli_bill_from_runner_spend(tmp_path: Path, source: str) -> None:
-    journal = tmp_path / "requests.jsonl" if source == "journal" else None
-    meter = None
-    if journal is not None:
-        journal.write_text('{"request_id":"a","phase":"start"}\n', encoding="utf-8")
-    else:
-        meter = {"cost_usd": None, "requests": 1, "unresolved": 1}
-
+def test_unpriced_proxy_request_excludes_cli_bill_from_runner_spend(tmp_path: Path) -> None:
+    journal = tmp_path / "requests.jsonl"
+    journal.write_text('{"request_id":"a","phase":"start"}\n', encoding="utf-8")
     attempt = AttemptCost()
     with bind_provider_event_sink(attempt.observe):
-        raw = record_agent_cost(journal, 1.25, {}, complete=True, meter=meter)
+        raw = record_agent_cost(journal, 1.25, {}, complete=True)
     assert raw["proxy"]["cli_usd"] == 1.25 and raw["proxy"]["cli_complete"]
     assert raw["cost_usd"] is None and not raw["_cost_complete"]
     assert raw["cost_source"] == "proxy"
@@ -90,37 +84,19 @@ def test_agent_sees_one_document_and_only_the_local_model_route(
     monkeypatch.setenv("HOST_ONLY_VARIABLE", "private")
     work = tmp_path / "work"
     work.mkdir()
-    sidecar = tmp_path / "adapter.py"
-    sidecar.write_text(
-        """import json, socket, sys
-from http.server import BaseHTTPRequestHandler, HTTPServer
-class Reply(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(config["marker"].encode())
-config = json.loads(sys.stdin.readline())
-assert config["key"] == "fixture-secret"
-with HTTPServer((sys.argv[1].split("/")[0],8080),Reply) as server:
-    print(json.dumps({"phase":"ready","host":socket.gethostname(),"address":sys.argv[1]}),flush=True)
-    server.handle_request()
-    sys.stdin.read()
-""",
-        encoding="utf-8",
-    )
-    command = """import os, pathlib, sys, urllib.request
+    command = """import json, os, pathlib, sys, urllib.request
 assert os.getuid()==10001
 assert sys.stdin.read()=="prompt"
 assert "HOST_ONLY_VARIABLE" not in os.environ
 assert "fixture-secret" not in str(os.environ)
 assert not pathlib.Path("/var/run/docker.sock").exists()
-assert not pathlib.Path("/proxy.py").exists()
+assert not pathlib.Path("/opt/extract_bench").exists()
 assert pathlib.Path("input.pdf").read_bytes()==b"synthetic"
 assert not pathlib.Path("other.pdf").exists()
 assert not pathlib.Path("/inputs/work/other.pdf").exists()
 assert not any(row.split()[1]=="00000000" for row in pathlib.Path("/proc/net/route").read_text().splitlines()[1:])
-with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as response:
-    pathlib.Path("output.json").write_bytes(response.read())
+with urllib.request.urlopen("http://model-gateway:8080/v1/models",timeout=5) as response:
+    pathlib.Path("output.json").write_text(json.load(response)["models"][0]["slug"])
 """
     host = runtime.ProxyHost()
     first = IsolatedAgent(image, tmp_path, host=host)
@@ -145,7 +121,20 @@ with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as respo
         (job / "input.pdf").write_bytes(b"synthetic")
         (job / "other.pdf").write_bytes(b"private")
         rc, stderr = agent.run(
-            proxy=Proxy(sidecar, {"key": "fixture-secret", "marker": marker}),
+            proxy=runtime.stream_proxy(
+                "https://example.invalid/chat/completions",
+                "fixture-secret",
+                marker,
+                {},
+                None,
+                translation={
+                    "model": marker,
+                    "display_name": marker,
+                    "description": marker,
+                    "context_window": 1000,
+                    "comp_hash": marker,
+                },
+            ),
             cmd=["python", "-c", command],
             env={},
             prompt="prompt",
@@ -159,16 +148,18 @@ with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as respo
         assert (job / "output.json").read_text(encoding="utf-8") == marker
 
     # The second listener has to remain reachable after the first detaches.
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with (
+        patch.object(runtime, "_listener", wraps=runtime._listener) as listeners,
+        ThreadPoolExecutor(max_workers=2) as pool,
+    ):
         later = pool.submit(run, second, "later")
         try:
             run(first, "first")
         finally:
             first_done.set()
         later.result()
-    a, b = (json.loads(agent.journal.read_text(encoding="utf-8")) for agent in (first, second))
-    assert a["host"] == b["host"]
-    assert a["address"] != b["address"]
+    a, b = listeners.call_args_list
+    assert a.args[0] == b.args[0] and a.args[1] != b.args[1]
 
 
 def test_slow_docker_reader_receives_entire_prompt_after_cancellation_poll(
@@ -191,7 +182,7 @@ def test_slow_docker_reader_receives_entire_prompt_after_cancellation_poll(
         patch.object(runtime.ProxyHost, "listen"),
     ):
         code, stderr = IsolatedAgent("image", tmp_path).run(
-            proxy=Proxy(tmp_path / "proxy.py", {}),
+            proxy=Proxy({}),
             cmd=["agent"],
             env={},
             prompt=prompt,
@@ -212,9 +203,8 @@ def test_controller_exit_reclaims_shared_proxy_and_network() -> None:
     # inherits the capture pipes, so EOF also waits for its Docker commands.
     controller = """
 import os
-from pathlib import Path
 from extract_bench.inference.agents import runtime
-with runtime._proxy_container(Path(runtime.__file__), runtime.ExecutionBudget(60)) as name:
+with runtime._proxy_container(runtime.ExecutionBudget(60)) as name:
     print(name, flush=True)
     os._exit(17)
 """
@@ -265,7 +255,7 @@ def test_staged_input_has_a_private_host_parent(tmp_path: Path) -> None:
         docker.side_effect = check_mount
         with pytest.raises(ProviderConfigError, match="stop before launch"):
             IsolatedAgent("image", tmp_path).run(
-                proxy=Proxy(tmp_path / "proxy.py", {}),
+                proxy=Proxy({}),
                 cmd=["agent"],
                 env={},
                 prompt="",

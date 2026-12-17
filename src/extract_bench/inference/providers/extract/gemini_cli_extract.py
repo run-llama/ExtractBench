@@ -12,8 +12,7 @@ requests never share state. ``thinking_level`` is pinned through a
 ``modelConfigs.customOverrides`` entry: left alone, the CLI picks its own
 thinking config per model alias.
 
-Native HTTP requests and streamed responses are journaled through a loopback
-recorder forwarding to the configured native Gemini endpoint. Costs use per-request usage as it arrives,
+The shared proxy journals native Gemini requests and responses. Costs use per-request usage as it arrives,
 including hidden thinking tokens; missing usage remains explicitly unknown.
 The CLI terminal stats are retained for comparison, never added a second time.
 """
@@ -34,7 +33,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from extract_bench.inference.agents.ledger import compare_bills
+from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, local_proxy, stream_proxy
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
@@ -56,8 +56,6 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
 )
-from extract_bench.inference.providers.extract.gemini_cli_trace import GeminiCliTrace
-from extract_bench.inference.providers.extract.gemini_cli_transport import GeminiCliTransport
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
@@ -82,7 +80,7 @@ class GeminiCliExtractProvider(Provider):
 
     DEFAULT_MODEL = "gemini-4-argon"
     retries_transient_errors = False  # one run per document, like claude_code_extract
-    # Gemini CLI on Node 22 aborts a request whose headers take over 60 s (see gemini_cli_transport).
+    # Gemini CLI on Node 22 aborts a request whose headers take over 60 s.
     # Subclasses whose CLI stream parser rejects the heartbeat newline set this to False.
     EARLY_STREAM_HEADERS = True
 
@@ -128,7 +126,6 @@ class GeminiCliExtractProvider(Provider):
             if separator == "" or name in {"host", "content-length", "transfer-encoding", "connection"}:
                 raise ProviderConfigError("Invalid GEMINI_CLI_CUSTOM_HEADERS forwarding header")
             self._headers[name] = value
-        self._traces: dict[str, GeminiCliTrace] = {}
         self._procs: dict[str, subprocess.Popen[str]] = {}
         self._procs_lock = threading.Lock()
 
@@ -218,7 +215,6 @@ class GeminiCliExtractProvider(Provider):
         prompt: str,
         *,
         base_url: str,
-        trace: GeminiCliTrace,
         tool_usage: dict[str, Any],
     ) -> tuple[int, str]:
         """Run the CLI with no time limit of its own; the runner's per-file timeout cancels it."""
@@ -231,9 +227,7 @@ class GeminiCliExtractProvider(Provider):
         # stderr -> file, never an undrained PIPE (see claude_code_extract).
         stderr_path = home / "gemini_stderr.log"
         with open(stderr_path, "w", encoding="utf-8") as errf:
-            if trace.cancelled.is_set():
-                raise ProviderPermanentError("Gemini CLI extraction cancelled before process start")
-            trace.emit("cli.started", command=cmd, prompt=prompt, settings=self._build_settings())
+            execution_budget().remaining()
             try:
                 proc = subprocess.Popen(
                     cmd,
@@ -251,7 +245,7 @@ class GeminiCliExtractProvider(Provider):
 
             with self._procs_lock:
                 self._procs[example_id] = proc
-                if trace.cancelled.is_set():
+                if execution_budget().cancelled.is_set():
                     self._terminate(proc)
             try:
                 assert proc.stdin is not None and proc.stdout is not None
@@ -265,7 +259,6 @@ class GeminiCliExtractProvider(Provider):
                     line = raw_line.rstrip("\n")
                     if line != "":
                         lines.append(line)
-                        trace.emit("cli.stdout", line=line)
                         for event in self._events([line]):
                             usage = self._tool_usage([event])
                             for name, count in usage["tool_counts"].items():
@@ -279,7 +272,6 @@ class GeminiCliExtractProvider(Provider):
                     self._procs.pop(example_id, None)
 
         stderr_tail = self._read_tail(stderr_path)
-        trace.emit("cli.finished", returncode=proc.returncode, stderr_tail=stderr_tail)
         return int(proc.returncode or 0), stderr_tail
 
     @staticmethod
@@ -404,35 +396,6 @@ class GeminiCliExtractProvider(Provider):
         )
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
-        if request.artifact_dir is None:
-            raise ProviderConfigError("Gemini CLI requires an artifact directory; use the benchmark runner")
-        trace = GeminiCliTrace(
-            Path(request.artifact_dir),
-            {
-                "example_id": request.example_id,
-                "pipeline": pipeline.pipeline_name,
-                "config": self._config_snapshot(),
-                "source_file": request.source_file_path,
-            },
-        )
-        with self._procs_lock:
-            self._traces[request.example_id] = trace
-        try:
-            result = self._run_inference(pipeline, request, trace)
-            trace.finish("success")
-            return result
-        except Exception as exc:
-            trace.finish("cancelled" if trace.cancelled.is_set() else "error", error=str(exc))
-            if isinstance(exc, ProviderError):
-                exc.debug_payload = {**(exc.debug_payload or {}), "trace_path": str(trace.path)}
-            raise
-        finally:
-            with self._procs_lock:
-                self._traces.pop(request.example_id, None)
-
-    def _run_inference(
-        self, pipeline: PipelineSpec, request: InferenceRequest, trace: GeminiCliTrace
-    ) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
             raise ProviderPermanentError(
                 f"{type(self).__name__} only supports EXTRACT product type, got {request.product_type}"
@@ -452,7 +415,21 @@ class GeminiCliExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness = self._harness.prepare(pipeline, request)
+        harness, isolated, journal = self._harness.prepare_attempt(
+            pipeline,
+            request,
+            self.base_config.get("isolated_image"),
+            local=True,
+        )
+        assert journal is not None
+        proxy = stream_proxy(
+            self._base_url + "/",
+            self._api_key,
+            self._model,
+            {},
+            self._max_cost_usd,
+            gemini={"headers": self._headers, "early_headers": self.EARLY_STREAM_HEADERS},
+        )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -475,77 +452,76 @@ class GeminiCliExtractProvider(Provider):
             stderr_tail = ""
             agent_citations: Any = None
             request_retry_observed = False
-            with GeminiCliTransport(
-                self._base_url,
-                trace,
-                cost_from_request_usage,
-                lambda: self.cancel(request.example_id),
-                api_key=self._api_key,
-                headers=self._headers,
-                early_stream_headers=self.EARLY_STREAM_HEADERS,
-            ) as transport:
-                try:
-                    returncode, stderr_tail = self._run_cli(
-                        cmd,
-                        workdir,
-                        home,
-                        request.example_id,
-                        lines,
-                        prompt,
-                        base_url=transport.cli_base_url,
-                        trace=trace,
-                        tool_usage=tool_usage,
-                    )
-                    transport.raise_if_failed()
+            try:
+                if isolated is None:
+                    with local_proxy(proxy, journal) as base_url:
+                        returncode, stderr_tail = self._run_cli(
+                            cmd,
+                            workdir,
+                            home,
+                            request.example_id,
+                            lines,
+                            prompt,
+                            base_url=base_url,
+                            tool_usage=tool_usage,
+                        )
                     with (home / "gemini_stderr.log").open(encoding="utf-8", errors="replace") as stderr:
                         request_retry_observed = any(_REQUEST_RETRY_PATTERN.search(line) is not None for line in stderr)
-                    events = self._events(lines)
-                    result_event = self._result_event(events)
-                    self._raise_for_status(returncode, result_event, stderr_tail)
-                    data = self._read_output_json(workdir)
-                    if self._evidence_mode:
-                        agent_citations = read_agent_citations_file(workdir / "citations.json")
-                except ProviderError as exc:
-                    payload: dict[str, Any] = {
-                        "returncode": returncode,
-                        "stderr_tail": stderr_tail,
-                        "trace_tail": self._trace_tail(lines),
-                        "config": self._config_snapshot(),
-                        "request_retry_observed": request_retry_observed,
-                        "request_accounting": transport.summary(),
+                else:
+                    output: list[str] = []
+                    files = {
+                        str(path.relative_to(home)): path.read_text(encoding="utf-8")
+                        for path in home.rglob("*")
+                        if path.is_file()
                     }
-                    if isinstance(exc.debug_payload, dict):
-                        payload.update(exc.debug_payload)
-                    exc.debug_payload = payload
-                    raise
+                    returncode, stderr_tail = isolated.run(
+                        proxy=proxy,
+                        cmd=cmd,
+                        env=self._cli_env(HOME, BASE_URL.removesuffix("/v1")),
+                        prompt=self._stdin_payload(prompt),
+                        workdir=workdir,
+                        inputs=[staged_name],
+                        home_files=files,
+                        outputs=["output.json"] + (["citations.json"] if self._evidence_mode else []),
+                        lines=output,
+                    )
+                    lines.extend(output)
+                    tool_usage = self._tool_usage(self._events(output))
+                    request_retry_observed = _REQUEST_RETRY_PATTERN.search(stderr_tail) is not None
+                result_event = self._result_event(self._events(lines))
+                stats = result_event.get("stats") if result_event is not None else None
+                native = self._native_cost(stats)
+                usage = {"cli_stats": stats}
+                accounting = record_agent_cost(journal, native, usage, complete=native is not None and returncode == 0)
+                self._raise_for_status(returncode, result_event, stderr_tail)
+                data = self._read_output_json(workdir)
+                if self._evidence_mode:
+                    agent_citations = read_agent_citations_file(workdir / "citations.json")
+            except ProviderError as exc:
+                exc.debug_payload = {
+                    "returncode": returncode,
+                    "stderr_tail": stderr_tail,
+                    "trace_tail": self._trace_tail(lines),
+                    "config": self._config_snapshot(),
+                    "request_retry_observed": request_retry_observed,
+                    "trace_path": str(journal),
+                    **(exc.debug_payload or {}),
+                }
+                raise
 
-        transport.raise_if_failed()
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
-
-        assert result_event is not None
-        stats = result_event.get("stats") or {}
-        accounting = transport.summary()
-        cost_usd = accounting["known_cost_usd"]
-        native = self._native_cost(stats)
+        cost_usd = accounting["cost_usd"]
         raw_output: dict[str, Any] = {
             "data": data,
             "harness": harness,
             "model": self._model,
-            "usage": {"requests": accounting["requests"], "cli_stats": stats},
+            "usage": usage,
             "num_pages": num_pages,
-            "cost_usd": cost_usd,
-            "_cost_complete": accounting["cost_complete"],
-            "cost_source": "proxy",
-            "proxy": compare_bills(
-                cost_usd,
-                native,
-                meter_complete=accounting["cost_complete"],
-                cli_complete=native is not None,
-            ),
+            **accounting,
             "request_retry_observed": request_retry_observed,
             "cost_per_page_usd": cost_usd / num_pages if cost_usd is not None and num_pages > 0 else None,
-            "trace_path": str(trace.path),
+            "trace_path": str(journal),
             "cost_exceeded_budget": self._max_cost_usd is not None
             and cost_usd is not None
             and cost_usd > self._max_cost_usd,
@@ -576,9 +552,6 @@ class GeminiCliExtractProvider(Provider):
         probe_cancelled = self._harness.cancel(example_id)
         with self._procs_lock:
             proc = self._procs.get(example_id)
-            trace = self._traces.get(example_id)
-        if trace is not None:
-            trace.cancel("runner cancellation")
         if proc is None:
             return probe_cancelled
         self._terminate(proc)
