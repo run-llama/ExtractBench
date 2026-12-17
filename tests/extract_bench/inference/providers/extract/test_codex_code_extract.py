@@ -359,7 +359,8 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
 
             with pytest.raises(HTTPError, match="402"):
                 urlopen(base + "/responses", data=data, timeout=5)
-        lines.append(json.dumps({"type": "turn.completed"}))
+        # Invalid CLI cache counters must leave both the prediction and proxy bill usable.
+        lines.append(_turn_completed(input_tokens=20, cached_input_tokens=30))
         (workdir / "output.json").write_text("{}", encoding="utf-8")
         return 0, ""
 

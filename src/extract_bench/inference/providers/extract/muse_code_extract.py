@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.pricing import MUSE_THRESHOLD
+from extract_bench.inference.agents.pricing import MUSE_THRESHOLD, valid_cli_counts
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, stream_proxy
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
@@ -50,10 +50,10 @@ def _call_usages_from_export(export: dict[str, Any]) -> list[dict[str, int]]:
             continue
         calls.append(
             {
-                "input_tokens": int(quantity.get("input_tokens") or 0),
-                "cached_input_tokens": int(quantity.get("cached_tokens") or 0),
-                "output_tokens": int(quantity.get("output_tokens") or 0),
-                "reasoning_output_tokens": int(quantity.get("reasoning_tokens") or 0),
+                "input_tokens": quantity["input_tokens"],
+                "cached_input_tokens": quantity.get("cached_tokens", 0),
+                "output_tokens": quantity["output_tokens"],
+                "reasoning_output_tokens": quantity.get("reasoning_tokens", 0),
             }
         )
     return calls
@@ -186,7 +186,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         )
         try:
             calls = _call_usages_from_export(json.loads(export.read_text(encoding="utf-8")))
-        except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
             lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "error": "invalid session export"}))
         else:
             lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "calls": calls}))
@@ -217,6 +217,9 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
             if "error" in event:
                 complete = False
             for call in event.get("calls", []):
+                if not isinstance(call, dict) or not valid_cli_counts(call):
+                    complete = False
+                    continue
                 usage["calls"] += 1
                 long_context = call.get("input_tokens", 0) > MUSE_THRESHOLD
                 for key in _USAGE_KEYS:

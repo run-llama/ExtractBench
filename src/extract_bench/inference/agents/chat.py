@@ -634,7 +634,10 @@ class Handler(BaseHTTPRequestHandler):
                 for item in value if isinstance(value, list) else [value]:
                     if "error" in item:
                         stream.reason = "response_error"
-                    if stream.first_output_ms is None and len(item.get("candidates", [])) > 0:
+                    if stream.first_output_ms is None and any(
+                        len(candidate.get("content", {}).get("parts", [])) > 0
+                        for candidate in item.get("candidates", [])
+                    ):
                         stream.first_output_ms = elapsed
                     if "modelVersion" in item:
                         version = provider_id(item["modelVersion"])
@@ -645,7 +648,7 @@ class Handler(BaseHTTPRequestHandler):
                         usage = item.get("usageMetadata")
                         if isinstance(usage, dict) and version is not None:
                             tokens = request_tokens(version, usage)
-                            if tokens is not None:
+                            if tokens is not None and (tokens["output"] > 0 or stream.first_output_ms is None):
                                 bill = {"tokens": tokens, "model": version}
                                 gateway.record(call, "progress", **bill)
                 gateway.capture(call, "event", json.dumps(value).encode(), elapsed)

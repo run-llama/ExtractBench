@@ -90,5 +90,6 @@ For a new CLI, follow the [CodeBuddy provider](../src/extract_bench/inference/pr
    subagent calls through the same proxy. Collect only named regular files.
 4. Define prices in [pricing.py](../src/extract_bench/inference/agents/pricing.py).
    Pass the CLI estimate to `agent.ledger.report` for comparison. Use
-   `journal_bill(..., reprice=plan)` to replay saved counters offline.
+   `journal_bill(..., reprice=plan)` to apply one replacement plan to all
+   calls offline, including helper models.
    Test isolation, missing usage and failed attempts before running a dataset.

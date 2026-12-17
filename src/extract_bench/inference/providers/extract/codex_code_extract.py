@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.pricing import cli_comparable, cli_estimate, codex_plan
+from extract_bench.inference.agents.pricing import cli_comparable, cli_estimate, codex_plan, valid_cli_counts
 from extract_bench.inference.agents.runtime import BASE_URL, IsolatedAgent, Proxy, stream_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
@@ -88,7 +88,10 @@ def codex_turn_usage(event: Mapping[str, Any]) -> dict[str, int]:
     usage = event.get(USAGE)
     if event.get("type") != "turn.completed" or not isinstance(usage, dict):
         return {}
-    return {key: value for key in _CODEX_USAGE_KEYS if type(value := usage.get(key)) is int and value >= 0}
+    counts = {key: usage[key] for key in _CODEX_USAGE_KEYS if key in usage}
+    if not valid_cli_counts(counts):
+        return {}
+    return counts
 
 
 def codex_usage_accounting(events: Iterable[Mapping[str, Any]]) -> tuple[dict[str, int], bool, bool]:
@@ -496,7 +499,7 @@ class CodexCodeExtractProvider(Provider):
             "proxy" in raw_output
             or raw_output.get(RAW_COST_USAGE_OBSERVED) is False
             or not isinstance(usage, dict)
-            or not {"input_tokens", "output_tokens"} <= usage.keys()
+            or not valid_cli_counts(usage)
             or not cli_comparable(self._plan, usage)
         ):
             return

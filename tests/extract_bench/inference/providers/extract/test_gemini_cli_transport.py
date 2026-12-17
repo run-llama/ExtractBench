@@ -107,6 +107,9 @@ def test_gemini_partial_usage_survives_restart_and_final_update_is_charged_once(
         assert client.post(base + _STREAM, json={}).status_code == 402
     audit = journal_bill(journal, None, complete=False)
     assert audit["observed_usd"] == pytest.approx(0.00848) and audit["complete"]
+    override = PricePlan({"input": 100, "cached": 100, "output": 100})
+    replay = journal_bill(journal, None, complete=False, reprice=override)
+    assert replay["observed_usd"] == pytest.approx(0.13)
     ((path, headers, body),) = received
     assert path == "/genai" + _STREAM and body == payload
     assert headers["x-goog-api-key"] == "configured-key" and "authorization" not in headers
@@ -217,11 +220,22 @@ def test_disconnect_and_cancellation_close_pending_upstream_without_losing_progr
     context = None
     if tls:
         cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+        # Strict X.509 verification requires explicit certificate constraints.
+        config = tmp_path / "openssl.cnf"
+        config.write_text(
+            "[req]\ndistinguished_name=dn\nx509_extensions=extensions\n[dn]\n[extensions]\n"
+            "basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:127.0.0.1\n"
+            "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
+            "keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n",
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 "openssl",
                 "req",
                 "-x509",
+                "-config",
+                str(config),
                 "-newkey",
                 "rsa:2048",
                 "-nodes",
@@ -243,7 +257,6 @@ def test_disconnect_and_cancellation_close_pending_upstream_without_losing_progr
         original = Gateway.upstream
 
         def connect(gateway: Gateway) -> Any:
-            gateway.tls.check_hostname = False
             gateway.tls.load_verify_locations(cafile=str(cert))
             return original(gateway)
 
@@ -308,12 +321,22 @@ def test_truncated_or_failed_google_call_preserves_only_known_usage(
     assert not audit["complete"]
 
 
-def test_late_partial_counters_do_not_settle_an_earlier_subtotal(
-    tmp_path: Path, local_proxy: Any, vendor_url: Vendor
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"candidatesTokenCount": 500},
+        {"promptTokenCount": 1000, "totalTokenCount": 1000, "candidatesTokenCount": 500},
+        {"promptTokenCount": 1000, "totalTokenCount": 1300, "candidatesTokenCount": 250, "thoughtsTokenCount": 51},
+        {"promptTokenCount": 0, "totalTokenCount": 0},
+    ],
+)
+def test_late_invalid_counters_do_not_settle_an_earlier_subtotal(
+    tmp_path: Path, local_proxy: Any, vendor_url: Vendor, usage: dict[str, int]
 ) -> None:
     def vendor(request: BaseHTTPRequestHandler) -> None:
         begin(request)
-        request.wfile.write(frame() + b'data: {"usageMetadata":{"candidatesTokenCount":500}}\n\n')
+        last = json.dumps({"usageMetadata": usage}).encode()
+        request.wfile.write(frame() + b"data: " + last + b"\n\n")
 
     journal = tmp_path / "attempt"
     with recorder(local_proxy, vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:

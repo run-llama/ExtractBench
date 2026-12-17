@@ -5,12 +5,55 @@ FIREWORKS_BASE_URL = "https://api.fireworks.ai/inference/v1"
 FIREWORKS_DEEPSEEK_V4_FLASH_MODEL = "accounts/fireworks/models/deepseek-v4-flash"
 FIREWORKS_DEEPSEEK_V4_PRO_MODEL = "accounts/fireworks/models/deepseek-v4-pro"
 
-# USD per million tokens: input, cached input, output.
-DEEPSEEK_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "deepseek-v4-flash": (0.14, 0.0028, 0.28),
-    "deepseek-v4-pro": (0.435, 0.003625, 0.87),
+# Input, cached input and output. Use the standard model-page rates.
+# https://developers.openai.com/api/docs/models/gpt-5.6-sol
+OPENAI_STANDARD_PER_M: dict[str, tuple[float, float, float]] = {
+    "gpt-6-astra": (10.00, 1.00, 50.00),
+    "gpt-6.1-sol": (2.00, 0.10, 10.00),
+    "gpt-6.1-terra": (1.00, 0.05, 5.00),
+    "gpt-6-sol": (2.00, 0.20, 10.00),
+    "gpt-6-luna": (0.10, 0.01, 0.50),
+    "gpt-5.6-sol": (5.00, 0.50, 30.00),
+    "gpt-5.6-terra": (2.00, 0.20, 12.00),
+    "gpt-5.6-luna": (0.20, 0.02, 1.20),
+    "gpt-5.5": (5.00, 0.50, 30.00),
+    "gpt-5.4-mini": (0.75, 0.075, 4.50),
+    "gpt-5.4-nano": (0.20, 0.02, 1.25),
+    "gpt-5.4": (2.50, 0.25, 15.00),
+}
+
+# The direct APIs use two-column schedules with their own pinned benchmark
+# rates. Keep those exceptions explicit so an agent price change cannot
+# silently change the cost of a direct pipeline.
+_OPENAI_DIRECT = {
+    model: (base, output)
+    for model, (base, _, output) in OPENAI_STANDARD_PER_M.items()
+    if model.startswith(("gpt-5.4", "gpt-5.5", "gpt-5.6-"))
+}
+OPENAI_RESPONSES_PER_M = {
+    **_OPENAI_DIRECT,
+    "gpt-6-astra": (OPENAI_STANDARD_PER_M["gpt-6-astra"][0], OPENAI_STANDARD_PER_M["gpt-6-astra"][2]),
+    "gpt-5.6-sol": (4.00, 20.00),
+}
+OPENAI_PARSE_PER_M = {
+    **_OPENAI_DIRECT,
+    "gpt-5.6-terra": (2.50, 15.00),
+    "gpt-5.6-luna": (1.00, 6.00),
+}
+
+# Native DeepSeek peak prices (input, cached input, output).
+# https://api-docs.deepseek.com/quick_start/pricing
+DEEPSEEK_FLASH_PEAK = (0.30, 0.006, 1.20)
+DEEPSEEK_PEAK_PER_M = {
+    "deepseek-v4-flash": DEEPSEEK_FLASH_PEAK,
+    "deepseek-v4-pro": (1.32, 0.044, 3.96),
     FIREWORKS_DEEPSEEK_V4_FLASH_MODEL: (0.21, 0.045, 0.42),
     FIREWORKS_DEEPSEEK_V4_PRO_MODEL: (1.74, 0.15, 3.48),
+}
+DEEPSEEK_EXTRACT_PRICING_PER_M = {
+    **DEEPSEEK_PEAK_PER_M,
+    "deepseek-v4-flash": (0.14, 0.0028, 0.28),
+    "deepseek-v4-pro": (0.435, 0.003625, 0.87),
 }
 
 

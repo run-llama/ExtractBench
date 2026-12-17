@@ -73,6 +73,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import OPENAI_RESPONSES_PER_M
 
 # Image extensions the Responses API accepts directly as ``input_image``
 # (sent as a base64 data URL). PDFs continue to go through the Files API as
@@ -105,14 +106,7 @@ DEFAULT_USER_INSTRUCTION = (
 # OpenAI pricing: USD per million tokens (input, output).
 # Uses longest-prefix matching to support dated model ids.
 _OPENAI_RESPONSES_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float]] = {
-    "gpt-6-astra": (10.00, 50.00),
-    "gpt-5.6-sol": (4.00, 20.00),
-    "gpt-5.6-terra": (2.00, 12.00),
-    "gpt-5.6-luna": (0.20, 1.20),
-    "gpt-5.5": (5.00, 30.00),
-    "gpt-5.4-nano": (0.20, 1.25),
-    "gpt-5.4-mini": (0.75, 4.50),
-    "gpt-5.4": (2.50, 15.00),
+    **OPENAI_RESPONSES_PER_M,
     "gpt-5-nano": (0.05, 0.40),
     "gpt-4.1-nano": (0.10, 0.40),
     "gpt-4.1-mini": (0.40, 1.60),

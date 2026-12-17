@@ -97,6 +97,11 @@ def request_tokens(model: str, usage: Mapping[str, Any]) -> dict[str, int] | Non
     cached = usage.get("cachedContentTokenCount", 0)
     if type(cached) is not int or not 0 <= cached <= prompt or total < prompt:
         return None
+    # Total includes both visible output and thinking. Some models omit one
+    # or both breakdowns, but supplied components must fit in that total.
+    components = [usage.get(key, 0) for key in ("candidatesTokenCount", "thoughtsTokenCount")]
+    if any(type(count) is not int or count < 0 for count in components) or sum(components) > total - prompt:
+        return None
     if usage.get("toolUsePromptTokenCount", 0) != 0:
         return None
     if cli_rates(model, prompt) is None:

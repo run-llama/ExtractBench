@@ -20,24 +20,6 @@ from extract_bench.utils.gemini_pricing import cli_rates
 RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-04-23"}
 
 
-# USD per million tokens (input, cached input, output); estimates use Codex CLI JSONL usage.
-# Cached input is input/10 across the table (input/20 for gpt-6.1-sol and gpt-6.1-terra), matching
-# OpenAI's cached-token discount.
-_OPENAI_CODEX_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "gpt-6-astra": (10.00, 1.00, 50.00),
-    "gpt-6.1-sol": (2.00, 0.10, 10.00),
-    "gpt-6.1-terra": (1.00, 0.05, 5.00),
-    "gpt-6-sol": (2.00, 0.20, 10.00),
-    "gpt-6-luna": (0.10, 0.01, 0.50),
-    "gpt-5.6-sol": (5.00, 0.50, 30.00),
-    "gpt-5.6-terra": (2.00, 0.20, 12.00),
-    "gpt-5.6-luna": (0.20, 0.02, 1.20),
-    "gpt-5.5": (5.00, 0.50, 30.00),
-    "gpt-5.4-mini": (0.75, 0.075, 4.50),
-    "gpt-5.4-nano": (0.20, 0.02, 1.25),
-    "gpt-5.4": (2.50, 0.25, 15.00),
-}
-
 # The model pages distinguish session pricing for GPT-5.4/5.5 from per-request
 # pricing for GPT-5.6 and later. Cache reads and writes count toward the threshold.
 # https://developers.openai.com/api/docs/models/gpt-5.5
@@ -45,7 +27,6 @@ _OPENAI_CODEX_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
 # https://developers.openai.com/api/docs/guides/prompt-caching
 _LONG_CONTEXT_THRESHOLD_TOKENS = 272_000
 _SESSION_TIER = {"gpt-5.4", "gpt-5.5"}
-_REQUEST_TIER = {model for model in _OPENAI_CODEX_PRICING_PER_M if model.startswith(("gpt-5.6-", "gpt-6"))}
 
 
 # USD per million tokens (input, cached input, output); output includes reasoning.
@@ -102,34 +83,30 @@ def claude_plan(model: str) -> PricePlan:
 
 def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePlan:
     from extract_bench.inference.providers.base import ProviderConfigError
-    from extract_bench.utils.model_prices import DEEPSEEK_EXTRACT_PRICING_PER_M, GLM_EXTRACT_PRICING_PER_M
+    from extract_bench.utils.model_prices import DEEPSEEK_PEAK_PER_M, GLM_EXTRACT_PRICING_PER_M, OPENAI_STANDARD_PER_M
 
     # Choose the family once for both prices and tier rules. Only known snapshots
     # may inherit rates, so a new model variant cannot silently use a prefix match.
     family = next((alias for alias, snapshot in RESPONSE_SNAPSHOTS.items() if snapshot == model), model)
-    table = _OPENAI_CODEX_PRICING_PER_M
+    table = OPENAI_STANDARD_PER_M
     if provider == "muse_code_extract":
         table = _MUSE_CODE_PRICING_PER_M
     elif provider == "codex_glm_extract":
         table = GLM_EXTRACT_PRICING_PER_M
     elif provider == "codex_deepseek_extract":
-        # Undiscounted peak prices. https://api-docs.deepseek.com/quick_start/pricing
-        table = {
-            **DEEPSEEK_EXTRACT_PRICING_PER_M,
-            "deepseek-v4-flash": (0.30, 0.006, 1.20),
-            "deepseek-v4-pro": (1.32, 0.044, 3.96),
-        }
+        table = DEEPSEEK_PEAK_PER_M
     if family not in table:
         raise ProviderConfigError(f"No {provider} pricing for {model}")
+    request_tier = family.startswith(("gpt-5.6-", "gpt-6"))
     base, cached, output = table[family]
     base = float(config.get("input_price_per_1m", base))
     rates = {
         "input": base,
         "cached": float(config.get("cached_input_price_per_1m", cached)),
         "output": float(config.get("output_price_per_1m", output)),
-        "write": float(config.get("cache_write_price_per_1m", base * (1.25 if family in _REQUEST_TIER else 1))),
+        "write": float(config.get("cache_write_price_per_1m", base * (1.25 if request_tier else 1))),
     }
-    if family in _REQUEST_TIER:
+    if request_tier:
         rates["write_12h"] = 2.5 * base
         return PricePlan(rates, (_LONG_CONTEXT_THRESHOLD_TOKENS, premium_rates(rates)))
     if family in _SESSION_TIER:
@@ -165,8 +142,9 @@ class Meter:
         prompt = sum(tokens.values()) - tokens["output"]
         rates = self.plan.rates
         bill: dict[str, Any] = {}
-        if model is not None:
-            # Gemini helpers can use a different model from the main conversation.
+        if model is not None and len(rates) == 0:
+            # Gemini helpers can use a different model. An explicit replay
+            # schedule overrides automatic model selection for the whole journal.
             prices = cli_rates(model, prompt)
             if prices is None:
                 raise ValueError("unpriced_model")
@@ -188,6 +166,24 @@ class Meter:
                 cost += self.uplift
                 self.uplift = Decimal(0)
         return {**bill, "cost_usd": float(cost)}
+
+
+def valid_cli_counts(counts: Mapping[str, Any]) -> bool:
+    """A malformed native report must not prevent collection of the prediction."""
+    if not {"input_tokens", "output_tokens"} <= counts.keys():
+        return False
+    for key in (
+        "input_tokens",
+        "output_tokens",
+        "cached_input_tokens",
+        "cache_write_input_tokens",
+        "reasoning_output_tokens",
+    ):
+        if type(counts.get(key, 0)) is not int or counts.get(key, 0) < 0:
+            return False
+    return bool(
+        counts.get("cached_input_tokens", 0) + counts.get("cache_write_input_tokens", 0) <= counts["input_tokens"]
+    )
 
 
 def cli_comparable(plan: PricePlan, usage: Mapping[str, int]) -> bool:

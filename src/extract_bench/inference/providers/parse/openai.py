@@ -31,6 +31,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import OPENAI_PARSE_PER_M
 
 SYSTEM_PROMPT = (
     "You are a document parser. Your task is to convert "
@@ -72,13 +73,7 @@ USER_PROMPT = (
 _OPENAI_PRICING_PER_M: dict[str, tuple[float, float]] = {
     # model-prefix: (input_per_M, output_per_M)
     "gpt-5-mini": (0.75, 4.50),
-    "gpt-5.4-mini": (0.75, 4.50),
-    "gpt-5.4": (2.50, 15.00),
-    "gpt-5.4-nano": (0.20, 1.25),
-    "gpt-5.5": (5.00, 30.00),
-    "gpt-5.6-sol": (5.00, 30.00),
-    "gpt-5.6-terra": (2.50, 15.00),
-    "gpt-5.6-luna": (1.00, 6.00),
+    **OPENAI_PARSE_PER_M,
     "gpt-4o-mini": (0.15, 0.60),
     "gpt-4o": (2.50, 10.00),
     "gpt-4.1-mini": (0.40, 1.60),
