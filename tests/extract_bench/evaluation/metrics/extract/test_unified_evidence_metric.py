@@ -2659,3 +2659,251 @@ def test_one_citation_on_a_perfect_reordered_table_stays_scorable_over_budget(mo
     )
     assert _val(metrics, "extract_unified_value_f1") == 1.0
     assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+
+
+@pytest.mark.parametrize(
+    ("bounds", "prediction", "correct"),
+    [
+        ({"min": -1, "max": 0.25}, -1, True),
+        ({"min": -1, "max": 0.25}, 0.25, True),
+        ({"min": -1, "max": 0.25}, 0.25000001, False),
+        ({"min": 0}, 8, True),
+        ({"max": 0}, -8, True),
+        ({"min": 0, "max": 0}, 0.0, True),
+        ({"min": 0}, False, False),
+        ({"min": 0}, "0", False),
+        ({"min": 0}, None, False),
+        ({"min": 0}, float("inf"), False),
+        ({"max": 0}, float("nan"), False),
+    ],
+)
+def test_numeric_bounds_gate_value_and_grounding(
+    bounds: dict[str, float],
+    prediction: Any,
+    correct: bool,
+) -> None:
+    rule = ExtractFieldTestRule.model_validate(
+        {"field_path": "total", "evidence": [{**bounds, "value": 0, "page": 1, "bbox": _L1}]},
+    )
+    cells: list[unified_evidence_metric.ValueCell] = []
+    metrics = compute_unified_evidence_metrics(
+        {"total": 0},
+        {"total": prediction},
+        [rule],
+        [{"field_path": "total", "page": 1, "bbox": _L1}],
+        value_cells=cells,
+    )
+    assert cells[0].value_correct is correct
+    for metric in ("value", "page", "grounded"):
+        assert _val(metrics, f"extract_unified_{metric}_f1") == float(correct)
+
+
+@pytest.mark.parametrize(
+    "bounds",
+    [{"min": 2, "max": 1}, {"max": "2"}, {"min": True}, {"min": float("nan")}, {"max": float("inf")}],
+)
+def test_invalid_numeric_bounds_fail_at_load(bounds: dict[str, Any]) -> None:
+    with pytest.raises(ValueError):
+        FieldEvidence.model_validate({"value": 1, **bounds})
+
+
+@pytest.mark.parametrize("value", [True, "1", 3, float("inf")])
+def test_explicit_evidence_value_must_be_finite_and_inside_the_interval(value: Any) -> None:
+    with pytest.raises(ValueError):
+        FieldEvidence(value=value, min=0, max=2)
+
+
+@pytest.mark.parametrize(
+    ("prediction", "pages"),
+    [
+        (50, [5]),
+        (95, [1, 5]),
+        (103, [1, 2, 5]),
+        (108, [2, 5]),
+        (150, []),
+        (205, [3, 5]),
+        (300, [4, 5]),
+    ],
+)
+def test_ranges_keep_their_own_locations_and_share_only_untagged_evidence(
+    prediction: int,
+    pages: list[int],
+) -> None:
+    rule = ExtractFieldTestRule(
+        field_path="total",
+        evidence=[
+            FieldEvidence(value=100, min=95, max=105, page=1, bbox=_L1),
+            FieldEvidence(value=100, min=100, max=110, page=2, bbox=_L1),
+            FieldEvidence(min=195, max=205, page=3, bbox=_L1),
+            FieldEvidence(value=300, page=4, bbox=_L1),
+            FieldEvidence(page=5, bbox=_L1),
+        ],
+    )
+    for page in range(1, 6):
+        metrics = compute_unified_evidence_metrics(
+            {"total": 50},
+            {"total": prediction},
+            [rule],
+            [{"field_path": "total", "page": page, "bbox": _L1}],
+        )
+        assert _val(metrics, "extract_unified_value_f1") == float(len(pages) > 0)
+        assert _val(metrics, "extract_unified_page_f1") == float(page in pages)
+        assert _val(metrics, "extract_unified_grounded_f1") == float(page in pages)
+
+
+def test_value_only_range_cannot_borrow_the_only_located_exact_answer() -> None:
+    rule = ExtractFieldTestRule(
+        field_path="total",
+        evidence=[FieldEvidence(value=1, page=1, bbox=_L1), FieldEvidence(value=10, min=9, max=11)],
+    )
+    metrics = compute_unified_evidence_metrics(
+        {"total": 1},
+        {"total": 11},
+        [rule],
+        [{"field_path": "total", "page": 1, "bbox": _L1}],
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+    assert _val(metrics, "extract_unified_grounded_f1") == 0.0
+
+
+@pytest.mark.parametrize("dense_limit", [1, 100])
+def test_range_reassigns_exact_row_to_leave_room_for_a_stricter_match(
+    monkeypatch: pytest.MonkeyPatch,
+    dense_limit: int,
+) -> None:
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", dense_limit)
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"coupon": 1}, {"coupon": 2}]},
+        {"holdings": [{"coupon": 1}, {"coupon": 3}]},
+        [
+            ExtractFieldTestRule(field_path="holdings[0].coupon", evidence=[FieldEvidence(min=1, max=3)]),
+            ExtractFieldTestRule(field_path="holdings[1].coupon", evidence=[FieldEvidence(value=2, min=1, max=2)]),
+        ],
+        data_schema=_schema(),
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+
+def test_ordered_range_selects_the_in_range_prediction() -> None:
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"coupon": 1}]},
+        {"holdings": [{"coupon": 4}, {"coupon": 2}]},
+        [
+            ExtractFieldTestRule(field_path="holdings", structural="ordered"),
+            ExtractFieldTestRule(field_path="holdings[0].coupon", evidence=[FieldEvidence(value=1, max=2, page=1)]),
+        ],
+        [{"field_path": "holdings[1].coupon", "page": 1}],
+        _schema(),
+    )
+    assert _val(metrics, "extract_unified_value_f1") == pytest.approx(2 / 3)
+    assert _val(metrics, "extract_unified_page_f1") == 1.0
+
+
+def test_child_ranges_determine_parent_assignment() -> None:
+    schema = {"properties": {"groups": {"type": "array", "items": _schema()}}}
+    metrics = compute_unified_evidence_metrics(
+        {"groups": [{"holdings": [{"coupon": 1}]}, {"holdings": [{"coupon": 5}]}]},
+        {"groups": [{"holdings": [{"coupon": 6}]}, {"holdings": [{"coupon": 2}]}]},
+        [
+            ExtractFieldTestRule(field_path="groups[0].holdings[0].coupon", evidence=[FieldEvidence(value=1, max=2)]),
+            ExtractFieldTestRule(field_path="groups[1].holdings[0].coupon", evidence=[FieldEvidence(value=5, min=5)]),
+        ],
+        data_schema=schema,
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+
+def test_universal_ranges_preserve_grounding_ties_under_sparse_edge_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only the three citation edges and three dummy edges fit.
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 1)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 6)
+    rules = [
+        ExtractFieldTestRule(
+            field_path=f"holdings[{i}].coupon",
+            evidence=[
+                FieldEvidence(value=i, min=0, max=5, page=i + 1, bbox=_L1),
+                FieldEvidence(value=i, min=0, max=3),
+            ],
+        )
+        for i in range(3)
+    ]
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"coupon": i} for i in range(3)]},
+        {"holdings": [{"coupon": i} for i in range(3)]},
+        rules,
+        [{"field_path": f"holdings[{i}].coupon", "page": 3 - i, "bbox": _L1} for i in range(3)],
+        _schema(),
+    )
+    assert _val(metrics, "extract_unified_grounded_f1") == 1.0
+
+
+@pytest.mark.parametrize("ordered", [True, False])
+def test_overlapping_ranges_cannot_outweigh_two_distinct_cells(ordered: bool) -> None:
+    rules = [
+        ExtractFieldTestRule(
+            field_path="holdings[0].coupon",
+            evidence=[
+                FieldEvidence(value=2, min=1, max=3),
+                FieldEvidence(value=3, min=2, max=4),
+                FieldEvidence(value=3),
+            ],
+        ),
+    ]
+    if ordered:
+        rules.append(ExtractFieldTestRule(field_path="holdings", structural="ordered"))
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": [{"coupon": 2, "security": "A"}]},
+        {"holdings": [{"coupon": 3, "security": "B"}, {"coupon": 4, "security": "A"}]},
+        rules,
+        data_schema=_schema(),
+    )
+    assert _val(metrics, "extract_unified_value_f1") == pytest.approx(2 / 3)
+
+
+@pytest.mark.parametrize("value", [None, 100])
+def test_equal_endpoints_preserve_exact_reading_grounding(value: int | None) -> None:
+    # A single located answer supports the field's other unlocated exact answers.
+    rule = ExtractFieldTestRule(
+        field_path="total",
+        evidence=[FieldEvidence(value=value, min=100, max=100, page=1, bbox=_L1)],
+    )
+    for prediction in (50, 100, 101):
+        metrics = compute_unified_evidence_metrics(
+            {"total": 50},
+            {"total": prediction},
+            [rule],
+            [{"field_path": "total", "page": 1, "bbox": _L1}],
+        )
+        for metric in ("value", "page", "grounded"):
+            assert _val(metrics, f"extract_unified_{metric}_f1") == float(prediction in (50, 100))
+
+
+def test_point_bound_keeps_large_exact_table_within_sparse_edge_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(unified_evidence_metric, "_GROUNDED_MAX_CELLS", 1)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 1)
+    monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 10)
+    rows = [{"security": str(i), "coupon": i % 2} for i in range(4)]
+    metrics = compute_unified_evidence_metrics(
+        {"holdings": rows},
+        {"holdings": rows[::-1]},
+        [ExtractFieldTestRule(field_path="holdings[0].coupon", evidence=[FieldEvidence(value=0, min=0, max=0)])],
+        data_schema=_schema(),
+    )
+    assert _val(metrics, "extract_unified_value_f1") == 1.0
+
+
+def test_one_sided_range_without_value_is_not_shared_with_other_readings() -> None:
+    rule = ExtractFieldTestRule(
+        field_path="total",
+        evidence=[FieldEvidence(max=-1, page=1, bbox=_L1), FieldEvidence(min=1, page=2, bbox=_L1)],
+    )
+    for prediction, grounded in [(-1, True), (0, False), (1, False)]:
+        metrics = compute_unified_evidence_metrics(
+            {"total": 0},
+            {"total": prediction},
+            [rule],
+            [{"field_path": "total", "page": 1, "bbox": _L1}],
+        )
+        assert _val(metrics, "extract_unified_value_f1") == 1.0
+        assert _val(metrics, "extract_unified_grounded_f1") == float(grounded)

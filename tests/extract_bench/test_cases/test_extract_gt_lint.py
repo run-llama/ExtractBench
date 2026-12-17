@@ -179,3 +179,23 @@ def test_no_rule_container_at_all_is_legal() -> None:
 
 def test_findings_render_as_one_line_each() -> None:
     assert LintFinding("a.b", "x", "why").render() == "a.b x: why"
+
+
+def test_bounds_must_include_the_evidence_value_even_when_the_reference_is_different() -> None:
+    payload = _payload()
+    entry = payload["_field_rules"]["holdings[0].amount"]["evidence"][0]
+    entry.update(value=3, min=2, max=4)
+    assert lint_extract_sidecar(payload) == []
+    entry["min"] = 4
+    findings = lint_extract_sidecar(payload)
+    assert [(f.code, f.path) for f in findings] == [("rules.invalid", "_field_rules['holdings[0].amount']")]
+
+
+def test_range_must_target_a_scored_numeric_leaf() -> None:
+    payload = _payload()
+    payload["data_schema"]["properties"]["amounts"] = {"type": "array", "items": {"type": "number"}}
+    payload["expected_output"]["amounts"] = [100]
+    for path in ("fund_name", "amounts[0]", "holdings[0].amount"):
+        payload["_field_rules"][path] = {"evidence": [{"min": 0, "max": 105}]}
+    findings = lint_extract_sidecar(payload)
+    assert {finding.path for finding in findings} == {"_field_rules['fund_name']", "_field_rules['amounts[0]']"}

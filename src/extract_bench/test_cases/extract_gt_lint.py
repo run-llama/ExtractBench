@@ -176,7 +176,7 @@ def _lint_rules(
             )
             continue
         try:
-            ExtractFieldTestRule.model_validate({**body, "type": "extract_field", "field_path": field_path})
+            rule = ExtractFieldTestRule.model_validate({**body, "type": "extract_field", "field_path": field_path})
         except ValidationError as exc:
             first = exc.errors()[0]
             loc = ".".join(str(part) for part in first.get("loc", ()))
@@ -187,11 +187,23 @@ def _lint_rules(
         except ValueError as exc:
             findings.append(LintFinding("rules.path_invalid", where, str(exc)))
             continue
-        if _schema_node_at(resolved_schema, tokens) is None:
+        node = _schema_node_at(resolved_schema, tokens)
+        if node is None:
             findings.append(
                 LintFinding("rules.path_not_in_schema", where, "field_path does not resolve in data_schema")
             )
             continue  # a path the schema never declares cannot be in the GT either; report the root cause once
+        if rule.evidence is not None and any(e.min is not None or e.max is not None for e in rule.evidence):
+            # Value F1 grades primitive arrays as one cell, even when the
+            # schema and reference both resolve an individual index.
+            declared = node.get("type")
+            types = declared if isinstance(declared, list) else [declared]
+            if (
+                len(tokens) == 0
+                or isinstance(tokens[-1], int)
+                or (declared is not None and "number" not in types and "integer" not in types)
+            ):
+                findings.append(LintFinding("rules.invalid", where, "numeric bounds require a numeric field"))
         if output is not None and not _output_has_path(output, tokens):
             findings.append(
                 LintFinding("rules.path_not_in_output", where, "field_path does not resolve in expected_output")
