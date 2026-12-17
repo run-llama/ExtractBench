@@ -43,16 +43,20 @@ OPENAI_PARSE_PER_M = {
 
 # Native DeepSeek peak prices (input, cached input, output).
 # https://api-docs.deepseek.com/quick_start/pricing
+# DeepSeek accepts the legacy ID but serves and bills the same Flash model.
+DEEPSEEK_FLASH_MODEL = "deepseek-flash"
+DEEPSEEK_LEGACY_FLASH = "deepseek-v4-flash"
 DEEPSEEK_FLASH_PEAK = (0.30, 0.006, 1.20)
 DEEPSEEK_PEAK_PER_M = {
-    "deepseek-v4-flash": DEEPSEEK_FLASH_PEAK,
+    DEEPSEEK_FLASH_MODEL: DEEPSEEK_FLASH_PEAK,
+    DEEPSEEK_LEGACY_FLASH: DEEPSEEK_FLASH_PEAK,
     "deepseek-v4-pro": (1.32, 0.044, 3.96),
     FIREWORKS_DEEPSEEK_V4_FLASH_MODEL: (0.21, 0.045, 0.42),
     FIREWORKS_DEEPSEEK_V4_PRO_MODEL: (1.74, 0.15, 3.48),
 }
 DEEPSEEK_EXTRACT_PRICING_PER_M = {
     **DEEPSEEK_PEAK_PER_M,
-    "deepseek-v4-flash": (0.14, 0.0028, 0.28),
+    DEEPSEEK_LEGACY_FLASH: (0.14, 0.0028, 0.28),
     "deepseek-v4-pro": (0.435, 0.003625, 0.87),
 }
 

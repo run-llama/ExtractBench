@@ -13,6 +13,8 @@ from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
 from extract_bench.utils.model_prices import (
     DEEPSEEK_BASE_URL,
+    DEEPSEEK_FLASH_MODEL,
+    DEEPSEEK_LEGACY_FLASH,
     FIREWORKS_BASE_URL,
     FIREWORKS_DEEPSEEK_V4_PRO_MODEL,
     GLM_MODEL,
@@ -67,6 +69,7 @@ class _TranslatedCodex(CodexCodeExtractProvider):
             translation={
                 "parameters": params,
                 "model": self._model,
+                "response_model": DEEPSEEK_FLASH_MODEL if self._model == DEEPSEEK_LEGACY_FLASH else self._model,
                 "timeout_s": self._timeout_s,
                 "context_window": 1_040_000 if glm else 272000,
                 "comp_hash": "glm-5-2-proxy" if glm else "deepseek-proxy",
@@ -97,7 +100,7 @@ class _TranslatedCodex(CodexCodeExtractProvider):
 
 @register_provider("codex_deepseek_extract")
 class CodexDeepSeekExtractProvider(_TranslatedCodex):
-    DEFAULT_MODEL = "deepseek-v4-flash"
+    DEFAULT_MODEL = DEEPSEEK_FLASH_MODEL
     vendor = "deepseek"
     pricing_basis = "deepseek_api_peak_via_codex_model_provider"
 

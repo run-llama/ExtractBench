@@ -665,17 +665,23 @@ class Handler(BaseHTTPRequestHandler):
         reply = json.loads(response.read())
         stream.first_event_ms = stream.elapsed_ms()
         gateway.capture(call, "response", json.dumps(reply).encode(), stream.first_event_ms)
-        if reply.get("model", gateway.model) != gateway.model:
-            raise StreamError("unexpected_model")
-        tokens = None
-        if reply.get("usage") is None:
+        usage = reply.get("usage")
+        tokens = token_usage(translated.counters(usage))["tokens"] if usage is not None else None
+        returned = reply.get("model", gateway.model)
+        assert gateway.translation is not None
+        if returned not in (gateway.model, gateway.translation.get("response_model", gateway.model)):
+            # Keep measured tokens for audit without applying another model's rates.
+            gateway.stopped.set()
+            stream.reason = "unexpected_model"
+            gateway.record(call, "unpriced", response_model=provider_id(returned), tokens=tokens)
+            self.send_error(502, "Unexpected upstream model")
+            return
+        if tokens is None:
             stream.reason = "missing_usage"
             gateway.stopped.set()
         else:
-            bill = token_usage(translated.counters(reply["usage"]))
-            gateway.record(call, "usage", **bill)
+            gateway.record(call, "usage", tokens=tokens, response_model=provider_id(returned))
             stream.charged = True
-            tokens = bill["tokens"]
         payload = translated.events(reply, gateway.model, tokens)
         stream.first_output_ms = stream.first_event_ms
         stream.done = True

@@ -130,6 +130,10 @@ def journal_bill(
                     truncated = True
                     break
                 row = json.loads(line)
+                if meter is not None and row["phase"] == "unpriced" and row["tokens"] is not None:
+                    # An explicit replacement plan can estimate these counters.
+                    # The terminal model mismatch keeps the attempt incomplete.
+                    row["phase"] = "usage"
                 if meter is not None and row["phase"] in {"progress", "usage"}:
                     row.pop("long_context", None)
                     row.pop("session_uplift_usd", None)

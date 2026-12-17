@@ -332,7 +332,7 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
         body = json.loads(handler.rfile.read(int(handler.headers["content-length"])))
         requests.append(body)
         reply = {
-            "model": body["model"],
+            "model": "deepseek-flash" if vendor == "deepseek" else body["model"],
             "choices": [{"message": {"content": "hello"}}],
             "usage": {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "completion_tokens": 100},
         }
@@ -386,6 +386,58 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
     (journal,) = tmp_path.glob("*.requests.jsonl")
     end = json.loads(journal.read_text(encoding="utf-8").splitlines()[-1])
     assert end["headers_ms"] <= end["first_output_ms"] <= end["elapsed_ms"]
+
+
+def test_deepseek_alias_is_billed_but_unrelated_model_keeps_only_counters(
+    tmp_path: Path,
+    local_proxy: Any,
+    vendor_url: Any,
+) -> None:
+    from urllib.error import HTTPError
+    from urllib.request import urlopen
+
+    from extract_bench.inference.agents.ledger import journal_bill
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import CodexDeepSeekExtractProvider
+
+    models = iter(("deepseek-flash", "deepseek-flash-other"))
+
+    def upstream(request: Any) -> None:
+        request.rfile.read(int(request.headers["content-length"]))
+        request.send_response(200)
+        request.end_headers()
+        request.wfile.write(
+            json.dumps(
+                {
+                    "model": next(models),
+                    "choices": [{"message": {"content": "hello"}}],
+                    "usage": {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "completion_tokens": 100},
+                }
+            ).encode()
+        )
+
+    model = "deepseek-v4-flash"
+    provider = CodexDeepSeekExtractProvider(
+        "codex_deepseek_extract",
+        {"api_key": "fixture", "base_url": vendor_url(upstream), "model": model},
+    )
+    journal = tmp_path / "calls"
+    data = json.dumps({"model": model, "stream": True, "input": "test"}).encode()
+    with local_proxy(provider._inference_proxy(), journal) as url:
+        with urlopen(url + "/v1/responses", data=data, timeout=5) as response:
+            assert b"response.completed" in response.read()
+        with pytest.raises(HTTPError, match="502"):
+            urlopen(url + "/v1/responses", data=data, timeout=5)
+        with pytest.raises(HTTPError, match="402"):
+            urlopen(url + "/v1/responses", data=data, timeout=5)
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["observed_usd"] == pytest.approx(0.0003024)
+    assert audit["unresolved"] == 1 and not audit["complete"]
+    rows = [json.loads(line) for line in journal.read_bytes().splitlines()]
+    assert rows[-1]["reason"] == "unexpected_model"
+    assert rows[-2]["response_model"] == "deepseek-flash-other"
+    assert rows[-2]["tokens"] == {"input": 600, "cached": 400, "output": 100}
+    replay = journal_bill(journal, None, complete=False, reprice=provider._plan)
+    assert replay["observed_usd"] == pytest.approx(0.0006048) and not replay["complete"]
 
 
 def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
