@@ -19,16 +19,17 @@ A payload passes when:
    field path. Every entry validates as an ``ExtractFieldTestRule`` and its path
    resolves in both the schema and the ground truth (a null ancestor in the
    ground truth counts as resolved: the leaf is vacuously absent).
+3. When a field has a non-singleton range, at least one exact reading or
+   range must cover its reference. Otherwise Value F1 would also accept an
+   implicit answer outside the annotated set.
 
 The lint is pure — parsed payload in, findings out — so the same function gates
 a writer (refuse the file), a tree (``extract-bench dataset lint``) and an export.
-Evidence values are deliberately NOT compared to ``expected_output``: an evidence
-entry is an *accepted reading* and may legitimately differ from the canonical
-value, which is why the loader's drift check is a warning and not a gate.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,8 +41,8 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
     resolve_refs,
     unknown_output_fields,
 )
-from extract_bench.test_cases.extract_field_paths import parse_field_path
-from extract_bench.test_cases.schema import ExtractFieldTestRule
+from extract_bench.test_cases.extract_field_paths import get_path, parse_field_path
+from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence, is_finite_number
 
 __all__ = [
     "FIELD_RULES_KEY",
@@ -52,6 +53,7 @@ __all__ = [
 
 FIELD_RULES_KEY = "_field_rules"
 LEGACY_RULES_KEY = "test_rules"
+_ABSENT = object()
 
 
 @dataclass(frozen=True)
@@ -204,11 +206,34 @@ def _lint_rules(
                 or (declared is not None and "number" not in types and "integer" not in types)
             ):
                 findings.append(LintFinding("rules.invalid", where, "numeric bounds require a numeric field"))
+            elif any(e.numeric_bounds is not None for e in rule.evidence):
+                reference = get_path(output, tokens, _ABSENT)
+                if reference is not _ABSENT and not _covers_reference(rule.evidence, reference):
+                    findings.append(
+                        LintFinding(
+                            "rules.reference_not_covered",
+                            where,
+                            f"expected_output value {reference!r} must match an exact reading or fall within a range",
+                        )
+                    )
         if output is not None and not _output_has_path(output, tokens):
             findings.append(
                 LintFinding("rules.path_not_in_output", where, "field_path does not resolve in expected_output")
             )
     return findings
+
+
+def _covers_reference(evidence: Sequence[FieldEvidence], reference: Any) -> bool:
+    if not is_finite_number(reference):
+        return False
+    for entry in evidence:
+        bounds = entry.numeric_bounds
+        if bounds is not None:
+            if bounds[0] <= reference <= bounds[1]:
+                return True
+        elif is_finite_number(value := entry.scoring_value) and value == reference:
+            return True
+    return False
 
 
 def _output_has_path(output: dict[str, Any], tokens: list[str | int]) -> bool:

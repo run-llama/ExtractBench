@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from extract_bench.test_cases.extract_gt_lint import LintFinding, lint_extract_sidecar
 
 
@@ -183,8 +185,9 @@ def test_findings_render_as_one_line_each() -> None:
 
 def test_bounds_must_include_the_evidence_value_even_when_the_reference_is_different() -> None:
     payload = _payload()
-    entry = payload["_field_rules"]["holdings[0].amount"]["evidence"][0]
-    entry.update(value=3, min=2, max=4)
+    evidence = payload["_field_rules"]["holdings[0].amount"]["evidence"]
+    entry = {"value": 3, "min": 2, "max": 4}
+    evidence.append(entry)
     assert lint_extract_sidecar(payload) == []
     entry["min"] = 4
     findings = lint_extract_sidecar(payload)
@@ -199,3 +202,44 @@ def test_range_must_target_a_scored_numeric_leaf() -> None:
         payload["_field_rules"][path] = {"evidence": [{"min": 0, "max": 105}]}
     findings = lint_extract_sidecar(payload)
     assert {finding.path for finding in findings} == {"_field_rules['fund_name']", "_field_rules['amounts[0]']"}
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        [{"min": 2, "max": 4, "value": 3}, {"page": 1}],
+        [{"max": 0}, {"min": 2}],
+        [{"min": 2}, {"value": True}],
+    ],
+)
+def test_ranged_field_rejects_an_implicit_extra_reference_answer(evidence: list[dict[str, Any]]) -> None:
+    payload = _payload()
+    payload["_field_rules"]["holdings[0].amount"]["evidence"] = evidence
+    findings = lint_extract_sidecar(payload)
+    assert [(f.code, f.path) for f in findings] == [
+        ("rules.reference_not_covered", "_field_rules['holdings[0].amount']")
+    ]
+
+
+def test_null_reference_is_not_covered_by_an_unlabeled_range() -> None:
+    payload = _payload()
+    payload["expected_output"]["total"] = None
+    payload["_field_rules"]["total"]["evidence"] = [{"min": 0}]
+    assert _codes(lint_extract_sidecar(payload)) == ["rules.reference_not_covered"]
+
+
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        [{"max": 0}, {"min": 12.5}],
+        [{"min": 15}, {"value": 12.5}],
+        [{"min": 15}, {"min": 12.5, "max": 12.5}],
+        [{"min": 15, "max": 15}],
+    ],
+)
+def test_reference_coverage_accepts_alternatives_and_exempts_exact_only_fields(
+    evidence: list[dict[str, float]],
+) -> None:
+    payload = _payload()
+    payload["_field_rules"]["total"]["evidence"] = evidence
+    assert lint_extract_sidecar(payload) == []

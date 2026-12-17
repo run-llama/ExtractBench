@@ -215,7 +215,7 @@ Both benchmarks use the same deterministic evaluator. Within a document, a field
 
 - **Array alignment.** Record arrays use Hungarian matching by default. An array-parent rule with `structural: "ordered"` uses sequence alignment to maximize matching values while preserving relative row order. Unmatched expected records lower recall, and surplus predictions lower precision.
 - **Normalization.** Matching is deterministic and mostly exact. Dates in eight written formats canonicalize to ISO form. String matching collapses whitespace and treats straight and curly quotes as equivalent. Numbers use exact equality by default.
-- **Numeric ranges.** Each evidence entry can specify an inclusive `min`, `max`, or both. The `value` is optional for a range. If supplied, it must be a finite number within the bounds. Equal endpoints have the same value and grounding behavior as an exact reading. Value F1 accepts the reference in `expected_output` or any matching evidence entry. Overlapping ranges earn one cell of credit. Only matching readings and shared evidence qualify for grounding on fields with ranges.
+- **Numeric ranges.** Each evidence entry can specify an inclusive `min`, `max`, or both. The `value` is optional for a range. If supplied, it must be a finite number within the bounds. Equal endpoints have the same value and grounding behavior as an exact reading. Value F1 accepts the reference in `expected_output` or any matching evidence entry. If any range is one-sided or has distinct endpoints, dataset lint requires at least one range or exact reading to cover the reference. Overlapping ranges earn one cell of credit. Only matching readings and shared evidence qualify for grounding on fields with ranges.
   ```json
   {
     "_field_rules": {
