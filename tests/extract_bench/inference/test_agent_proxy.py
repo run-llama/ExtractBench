@@ -153,7 +153,6 @@ def proxy() -> Iterator[tuple[Gateway, VendorServer]]:
             "key": "fixture-key",
             "model": _MODEL,
             "rates": {"input": 0.07, "cached": 0.003, "output": 0.281},
-            "max_cost_usd": 994e-9,
         }
         with LocalGateway(("127.0.0.1", 0), config) as relay:
             for server in (vendor, relay):
@@ -216,7 +215,7 @@ def test_local_tool_search_is_still_available(proxy: tuple[Gateway, VendorServer
     assert request(relay, "metered", tools=tools)[0] == 200
 
 
-def test_wrong_network_cannot_consume_another_attempts_budget(
+def test_wrong_network_cannot_use_another_attempts_listener(
     proxy: tuple[Gateway, VendorServer],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
@@ -236,7 +235,6 @@ def test_only_fixed_route_and_model_are_billed_once_at_cached_rates(
     assert request(relay, "metered", path="/other")[0] == 400
     assert request(relay, "limited")[0] == 429
     assert b"[DONE]" in request(relay, "metered")[1]
-    assert request(relay, "metered")[0] == 402
     rows = events(capsys)
     audit = reconcile(rows, 994e-9)
     assert audit["requests"] == 2 and audit["http_429"] == 1 and audit["complete"]
@@ -265,7 +263,7 @@ def test_incomplete_request_cannot_hide_in_matching_total(
 ) -> None:
     relay, _ = proxy
     _, data = request(relay, scenario)
-    assert request(relay, "metered")[0] == 402
+    assert request(relay, "metered")[0] == 409
     rows = events(capsys)
     end = next(row for row in rows if row["phase"] == "end")
     assert end["reason"] == reason
@@ -279,7 +277,10 @@ def test_incomplete_request_cannot_hide_in_matching_total(
     assert audit["observed_usd"] == expected and audit["unresolved"] == 1 and not audit["complete"]
 
 
-def test_disconnect_before_usage_still_stops_at_limit(proxy: tuple[Gateway, VendorServer]) -> None:
+def test_disconnect_before_usage_still_bills_the_drained_response(
+    proxy: tuple[Gateway, VendorServer],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     relay, vendor = proxy
     conn = http.client.HTTPConnection("127.0.0.1", relay.server_port, timeout=4)
     body = {"model": _MODEL, "stream": True, "messages": [{"role": "user", "content": "disconnect"}]}
@@ -290,7 +291,10 @@ def test_disconnect_before_usage_still_stops_at_limit(proxy: tuple[Gateway, Vend
         assert response.readline() == b": connected\n"
         sock.shutdown(socket.SHUT_RDWR)
     vendor.release.set()
-    assert relay.stopped.wait(timeout=5)
+    relay.shutdown()
+    relay.server_close()
+    audit = reconcile(events(capsys), None)
+    assert audit["observed_usd"] == pytest.approx(994e-9) and audit["complete"]
 
 
 @pytest.mark.parametrize("route", [MESSAGES, RESPONSES])
@@ -322,7 +326,6 @@ def test_muse_tier_depends_on_one_request_including_cache_hits(
 ) -> None:
     gateway, _ = proxy
     gateway.route = RESPONSES
-    gateway.limit = None
     gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 2, "output": 10})
     premium = {key: rate * 3 for key, rate in gateway.meter.plan.rates.items()}
     gateway.meter.plan = replace(gateway.meter.plan, request_tier=(9, premium))
@@ -367,7 +370,6 @@ def test_keep_alive_reuses_drained_stream_and_replaces_idle_eof(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     relay, vendor = proxy
-    relay.limit = None
     for scenario in ("keep_alive", "keep_alive_retire", "keep_alive"):
         assert b"[DONE]" in request(relay, scenario)[1]
         if scenario == "keep_alive_retire":
@@ -384,11 +386,10 @@ def test_keep_alive_lost_response_never_replays_paid_post(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     relay, vendor = proxy
-    relay.limit = None
     request(relay, "keep_alive")
     with pytest.raises(http.client.RemoteDisconnected):
         request(relay, "keep_alive_drop")
-    assert request(relay, "keep_alive")[0] == 402
+    assert request(relay, "keep_alive")[0] == 409
     assert vendor.calls == [vendor.calls[0]] * 2
     assert reconcile(events(capsys), None)["unresolved"] == 1
 
@@ -398,7 +399,6 @@ def test_keep_alive_parallel_calls_get_distinct_sockets(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     relay, vendor = proxy
-    relay.limit = None
     request(relay, "keep_alive")
     with ThreadPoolExecutor(max_workers=2) as pool:
         calls = [pool.submit(request, relay, "keep_alive_parallel") for _ in range(2)]
@@ -414,7 +414,6 @@ def test_new_and_reused_sockets_share_one_document_deadline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     relay, vendor = proxy
-    relay.limit = None
     now = relay.deadline - 600
     monkeypatch.setattr(chat, "time", SimpleNamespace(monotonic=lambda: now))
     fresh = relay.acquire()
@@ -443,18 +442,15 @@ def test_codex_long_context_requires_one_long_prompt_and_then_prices_the_full_se
     gateway.route = RESPONSES
     gateway.meter.plan = replace(gateway.meter.plan, session_threshold=9)
     gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "output": 10})
-    gateway.limit = 0.0002
     for _ in range(2):
         assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
     short = events(capsys)
     assert not reconcile(short, None)["session_uplift"]
     assert reconcile(short, None)["observed_usd"] == pytest.approx(2 * 89 / 1e6)
-    assert not gateway.stopped.is_set()
     gateway.meter.plan = replace(gateway.meter.plan, session_threshold=8)
     assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
     audit = reconcile(short + events(capsys), None)
     assert audit["session_uplift"] and audit["observed_usd"] == pytest.approx(3 * 143 / 1e6)
-    assert gateway.stopped.is_set()
 
 
 def test_responses_recognizes_only_the_configured_models_snapshot(
@@ -465,7 +461,6 @@ def test_responses_recognizes_only_the_configured_models_snapshot(
     gateway.route = RESPONSES
     gateway.model = "gpt-5.4"
     gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "output": 10})
-    gateway.limit = None
     assert request(gateway, RESPONSES, path=RESPONSES, model="gpt-5.4-2026-03-05")[0] == 400
     _, body = request(gateway, RESPONSES, path=RESPONSES, model=gateway.model)
     assert b"response.completed" in body
@@ -490,7 +485,6 @@ def test_claude_usage_survives_missing_stop_without_claiming_complete_coverage(
     gateway.meter.plan = replace(
         gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
     )
-    gateway.limit = None
     request(gateway, MESSAGES, path=MESSAGES, model=gateway.model)
     audit = reconcile(events(capsys), None)
     assert audit["observed_usd"] == pytest.approx(90 / 1e6)

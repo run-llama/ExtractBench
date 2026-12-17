@@ -74,6 +74,10 @@ def agent_cli(monkeypatch: pytest.MonkeyPatch, local_proxy: Any) -> Any:
                 return cli(url, **job)
 
         monkeypatch.setattr(runtime.IsolatedAgent, "run", run)
-        return {"harness_version": version, "isolated_image": "image"}
+        monkeypatch.setattr(
+            "extract_bench.inference.providers.extract.cli_harness.CliHarness.installation",
+            runtime.Installation("image", "cli", "digest"),
+        )
+        return {"harness_version": version}
 
     return install

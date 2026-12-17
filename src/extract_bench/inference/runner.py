@@ -63,6 +63,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.cli_harness import AGENTS
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
     EXECUTION_TIMEOUT_S,
@@ -277,6 +278,8 @@ class InferenceRunner:
                 EXTRACT_HARD_TIMEOUT_S if pipeline.product_type == ProductType.EXTRACT else DEFAULT_PER_FILE_TIMEOUT_S
             )
         if pipeline.product_type == ProductType.EXTRACT:
+            if pipeline.provider_name in AGENTS and self.per_file_timeout != EXTRACT_HARD_TIMEOUT_S:
+                raise ValueError(f"Coding agents require the {EXTRACT_HARD_TIMEOUT_S}s document deadline")
             if not 0 < self.per_file_timeout <= EXTRACT_HARD_TIMEOUT_S:
                 raise ValueError("Extract per_file_timeout must be positive and at most three hours")
             if timeout_retries != 0:

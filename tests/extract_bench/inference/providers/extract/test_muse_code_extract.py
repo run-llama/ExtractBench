@@ -107,7 +107,7 @@ def test_each_pipeline_runs_the_model_and_effort_in_its_name(name: str, tmp_path
 
 def test_isolated_muse_resolves_max_effort_without_a_catalog_endpoint(tmp_path: Path) -> None:
     spec = get_pipeline("muse_code_extract_ember_1_1_max_evidence")
-    provider = MuseCodeExtractProvider(spec.provider_name, {**spec.config, "isolated_image": "fixture"})
+    provider = MuseCodeExtractProvider(spec.provider_name, spec.config)
     cmd = provider._build_cmd(workdir=tmp_path, last_message_path=tmp_path / "last.txt")
     settings = dict(cmd[i + 1].split("=", 1) for i, arg in enumerate(cmd) if arg == "-c")
 
@@ -122,8 +122,7 @@ def test_muse_version_probe_checks_the_exact_pin(tmp_path: Path, monkeypatch: py
 
     monkeypatch.setattr(runtime, "resolve_image", lambda _: "digest")
     monkeypatch.setattr(runtime.IsolatedAgent, "probe", lambda *_: "Muse Code 1.4.28 (1.4.28-R10562.1)")
-    executable = "muse"
-    config = {"muse_bin": str(executable), "harness_version": "1.4.28"}
+    config = {"harness_version": "1.4.28"}
     provider = MuseCodeExtractProvider("muse_code_extract", config)
     pipeline = PipelineSpec.model_validate(
         {"pipeline_name": "t", "provider_name": "muse_code_extract", "product_type": "extract", "config": config}
@@ -138,8 +137,9 @@ def test_muse_version_probe_checks_the_exact_pin(tmp_path: Path, monkeypatch: py
         }
     )
 
-    assert provider._harness.prepare_attempt(pipeline, request, "image")[0]["version"] == "1.4.28"
+    provider._harness.installation = runtime.Installation("image", "cli", "digest")
+    assert provider._harness.prepare_attempt(pipeline, request)[0]["version"] == "1.4.28"
 
     provider._harness.version = "1.4.14"
     with pytest.raises(ProviderConfigError, match="Expected pinned"):
-        provider._harness.prepare_attempt(pipeline, request, "image")[0]
+        provider._harness.prepare_attempt(pipeline, request)

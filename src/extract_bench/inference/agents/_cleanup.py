@@ -20,7 +20,7 @@ def main() -> None:
     if sys.stdin.buffer.read(1) == b"":
         time.sleep(1)
     try:
-        remove("rm", "--force", container)
+        remove("rm", "--force", "--volumes", container)
     finally:
         if network != "":
             # After a crash the shared proxy may still be detaching from this bridge.

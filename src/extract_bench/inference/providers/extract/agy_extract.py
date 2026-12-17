@@ -7,7 +7,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CliHarness
 from extract_bench.inference.providers.extract.gemini_cli_extract import (
     _MAX_SHELL_CMD_CHARS,
     GeminiCliExtractProvider,
@@ -39,18 +38,13 @@ class AgyExtractProvider(GeminiCliExtractProvider):
     # agy's stream parser rejects the recorder's newline heartbeat ("invalid stream chunk").
     EARLY_STREAM_HEADERS = False
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
-        super().__init__(provider_name, base_config)
-        self._gemini_bin = self.base_config.get("agy_bin", "agy")
-        self._harness = CliHarness("agy_extract", self._gemini_bin, self.base_config.get(HARNESS_VERSION))
-
     def _build_settings(self) -> dict[str, Any]:
         return dict(_AGY_SETTINGS)
 
     def _build_cmd(self) -> list[str]:
         # `--print=` (empty) with stream-json input: the prompt arrives on stdin.
         return [
-            self._gemini_bin,
+            self._harness.executable,
             "--model",
             self._model,
             "--settings",

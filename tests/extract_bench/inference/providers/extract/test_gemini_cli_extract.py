@@ -104,7 +104,10 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
         request.end_headers()
         request.wfile.write(b'{"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1200}}')
 
-    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", vendor_url(upstream) + "/genai")
+    monkeypatch.setattr(
+        "extract_bench.inference.providers.extract.gemini_cli_extract._GEMINI_ENDPOINT",
+        vendor_url(upstream) + "/genai",
+    )
     pipeline = get_pipeline("gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence")
 
     def cli(url, *, workdir, home_files, lines, **job):
@@ -153,8 +156,7 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
         assert bill["known_cost_usd"] == bill["total_cost_usd"] == pytest.approx(0.008)
         assert [e["cost_usd"] for e in events if e["phase"] == "usage"] == [pytest.approx(0.008)]
         assert forwarded[0]["x-goog-api-key"] == "configured-test-key"
-        assert forwarded[0]["authorization"] == "gateway-secret"
-        assert forwarded[0]["x-model-provider"] == "gemini"
+        assert "authorization" not in forwarded[0] and "x-model-provider" not in forwarded[0]
         assert "configured-test-key" not in journal.read_text()
         assert "gateway-secret" not in journal.read_text()
     finally:

@@ -27,13 +27,11 @@ def _large_schema() -> dict[str, Any]:
     return {"type": "object", "properties": fields}
 
 
-@pytest.mark.parametrize(("config", "expected"), [({}, True), ({"bare": False}, False)])
-def test_bare_by_default_unless_explicitly_disabled(config: dict[str, bool], expected: bool, tmp_path: Path) -> None:
-    provider = ClaudeCodeExtractProvider("claude_code_extract", config)
+def test_claude_disables_web_tools_and_user_settings(tmp_path: Path) -> None:
+    provider = ClaudeCodeExtractProvider("claude_code_extract")
     command = provider._build_cmd("extract", tmp_path / "mcp.json")
     assert {"WebSearch", "WebFetch"} <= set(command[command.index("--disallowedTools") + 1].split())
-    assert ("--bare" in command) is expected
-    assert provider._config_snapshot()["bare"] is expected
+    assert "--bare" in command
 
 
 def test_small_schema_stays_inline(tmp_path: Path) -> None:

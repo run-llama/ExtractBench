@@ -69,7 +69,6 @@ def test_hy4_pipeline_uses_tokenhub_list_prices_and_runner_deadline() -> None:
     assert not {"timeout", "timeout_s"} & set(spec.config)
     assert spec.config["base_url"] == "https://tokenhub-intl.tencentcloudmaas.com/v1"
     assert spec.config["api_key_env"] == "TENCENT_TOKENHUB_API_KEY"
-    assert spec.config["sampling_params"] == {"reasoning_effort": "high"}
     assert spec.config["enable_vision"] is True
     assert spec.config["evidence_mode"] is True
     assert (
@@ -80,8 +79,6 @@ def test_hy4_pipeline_uses_tokenhub_list_prices_and_runner_deadline() -> None:
     assert EXTRACT_HARD_TIMEOUT_S == 3 * 60 * 60
     provider = create_provider(spec)
     assert isinstance(provider, PiExtractProvider)
-    assert spec.config["max_cost_usd"] is None
-    assert provider._max_cost_usd is None
 
 
 @pytest.mark.parametrize("missing", ["model", "base_url", "input_price_per_1m", "max_tokens", "context_window"])
@@ -101,7 +98,7 @@ def test_models_json_carries_endpoint_prices_sampling_and_vision() -> None:
     provider = _provider(
         provider_label="tencent-tokenhub",
         api_key="key",
-        sampling_params={"reasoning_effort": "high"},
+        reasoning_effort="high",
         enable_vision=True,
     )
     entry = provider._build_models_json()["providers"]["tencent-tokenhub"]

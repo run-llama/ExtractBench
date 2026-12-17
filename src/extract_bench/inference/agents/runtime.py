@@ -42,6 +42,69 @@ _CONTAINER = (
 
 
 @dataclass(frozen=True)
+class Installation:
+    image: str
+    container: str
+    digest: str
+
+
+@contextmanager
+def install_cli(package: str, version: str) -> Generator[Installation]:
+    """Keep one stopped installer as the read-only volume source for every document."""
+    image = (
+        subprocess.run(
+            ["docker", "build", "--load", "--provenance=false", "--quiet", "-"],
+            input=Path(__file__).with_name("agent.Dockerfile").read_bytes(),
+            stdout=subprocess.PIPE,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    name = "extract-cli-" + uuid.uuid4().hex
+    with _docker_resources(name):
+        subprocess.run(
+            [
+                "docker",
+                "run",
+                "-i",
+                "--name",
+                name,
+                *_CONTAINER,
+                "--volume",
+                "/opt/cli",
+                image,
+                "python",
+                "-",
+                package,
+                version,
+            ],
+            input=Path(__file__).with_name("_install.py").read_bytes(),
+            check=True,
+        )
+        # Hash in a fresh, offline container. npm can resolve different dependencies
+        # for the same top-level version. Ignore timestamps and preserve executable modes.
+        probe = name + "-hash"
+        with _docker_resources(probe):
+            result = _docker(
+                "run",
+                "--name",
+                probe,
+                *_CONTAINER,
+                "--network=none",
+                "--volumes-from",
+                name + ":ro",
+                image,
+                "bash",
+                "-eo",
+                "pipefail",
+                "-c",
+                "tar --sort=name --mtime=@0 -cf - -C /opt/cli . | sha256sum",
+            )
+        yield Installation(image, name, result.decode().split()[0])
+
+
+@dataclass(frozen=True)
 class Proxy:
     """Per-attempt gateway settings. Keep credentials out of logs and command lines."""
 
@@ -53,7 +116,6 @@ def stream_proxy(
     key: str,
     model: str,
     plan: PricePlan,
-    limit: float | None,
     *,
     translation: Mapping[str, Any] | None = None,
     gemini: Mapping[str, Any] | None = None,
@@ -76,20 +138,18 @@ def stream_proxy(
             "key": key,
             "model": model,
             "rates": plan.rates,
-            "max_cost_usd": limit,
             "session_threshold": plan.session_threshold,
             "request_tier": plan.request_tier,
         },
     )
 
 
-def chat_proxy(config: Mapping[str, Any], url: str, key: str, limit: float | None) -> Proxy:
+def chat_proxy(config: Mapping[str, Any], url: str, key: str) -> Proxy:
     return stream_proxy(
         url,
         key,
         config["model"],
         chat_plan(config),
-        limit,
     )
 
 
@@ -336,8 +396,8 @@ def resolve_image(image: str) -> str:
         raise ProviderConfigError(f"Expected Docker and an installed agent image: {image}") from exc
 
 
-def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[str, Any]) -> str:
-    """Pin the resolved pipeline before applying any output name override."""
+def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[str, Any], cli_sha256: str) -> str:
+    """Refuse to mix different environments, CLI contents or pipelines on resume."""
     image_id = resolve_image(image)
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / "_agent.json"
@@ -370,6 +430,7 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
         "proxy_sha256": hashlib.sha256(b"".join(source.read_bytes() for source in sources)).hexdigest(),
         "image_id": image_id,
         "harness_version": version,
+        "cli_sha256": cli_sha256,
         "proxy_image": PROXY_IMAGE,
         "proxy_mode": "shared",
         "web_tools": "disabled",
@@ -387,12 +448,20 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
 class IsolatedAgent:
     """Staging, transport and lifetime are independent of the agent's prompt and CLI dialect."""
 
-    def __init__(self, image: str, artifact_dir: str | Path | None, *, host: ProxyHost | None = None) -> None:
+    def __init__(
+        self,
+        image: str,
+        artifact_dir: str | Path | None,
+        *,
+        host: ProxyHost | None = None,
+        cli_container: str | None = None,
+    ) -> None:
         if artifact_dir is None:
             raise ProviderConfigError("Isolated agents require an artifact directory for request accounting")
         self.host = ProxyHost() if host is None else host
         self.budget = execution_budget()
         self.image = resolve_image(image)
+        self._cli_mount = () if cli_container is None else ("--volumes-from", cli_container + ":ro")
         self.name = "extract-agent-" + uuid.uuid4().hex
         self.journal = Path(artifact_dir) / (self.name + ".requests.jsonl")
         self.ledger = AttemptLedger(self.journal)
@@ -406,6 +475,7 @@ class IsolatedAgent:
                 "--name",
                 name,
                 *_CONTAINER,
+                *self._cli_mount,
                 "--network=none",
                 "--entrypoint",
                 executable,
@@ -466,6 +536,7 @@ class IsolatedAgent:
                 "--name",
                 self.name,
                 *_CONTAINER,
+                *self._cli_mount,
                 "--network",
                 self.name,
                 "--workdir",

@@ -109,10 +109,9 @@ cp .env.example .env
 
 ### Coding-agent setup
 
-All nine coding-agent providers require Docker, `--isolated_image` and an exact
-`--harness_version`. Follow [Isolated coding agents](isolated-agents.md) to build
-an image, test isolation and run the pipeline. Put the key in the controller
-environment. The proxy uses it to authenticate requests.
+All nine coding-agent providers require Docker and an exact `--harness_version`.
+The [runner](isolated-agents.md) builds the common image and installs the CLI
+separately. Set the API key on the controller.
 
 | Harness | CLI package or Linux executable | Controller key |
 | --- | --- | --- |

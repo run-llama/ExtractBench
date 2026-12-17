@@ -22,7 +22,6 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
-    Provider,
     ProviderConfigError,
     ProviderError,
     ProviderPermanentError,
@@ -34,11 +33,9 @@ from extract_bench.inference.providers.extract.agent_evidence import (
     citations_from_agent_file,
     read_agent_citations_file,
 )
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CliHarness
+from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
-    add_additional_properties_false,
-    force_all_properties_required,
     normalize_extract_result,
     page_count,
 )
@@ -121,51 +118,28 @@ def codex_usage_accounting(events: Iterable[Mapping[str, Any]]) -> tuple[dict[st
 
 
 @register_provider("codex_code_extract")
-class CodexCodeExtractProvider(Provider):
+class CodexCodeExtractProvider(CodingAgentProvider):
     """Agentic extraction by shelling out to the Codex CLI (`codex exec`)."""
 
     DEFAULT_MODEL = "gpt-5.4"
     retries_transient_errors = False  # one run per document (see module docstring)
-    DEFAULT_MAX_COST_USD = 5.00
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
-        self._max_cost_usd: float | None = self.base_config.get("max_cost_usd", self.DEFAULT_MAX_COST_USD)
-        self._codex_bin: str = self.base_config.get("codex_bin", "codex")
-        self._harness = CliHarness(provider_name, self._codex_bin, self.base_config.get(HARNESS_VERSION))
         # Docker supplies the isolation boundary. Nested bubblewrap cannot create
         # its own Linux namespaces under the agent container's restrictions.
         self._sandbox = "danger-full-access"
-        self._reasoning_effort: str | None = self.base_config.get("reasoning_effort", self.base_config.get("effort"))
-        self._extra_flags: list[str] = list(self.base_config.get("extra_flags", []))
-        self._config_overrides: list[str] = list(self.base_config.get("config_overrides", []))
-        self._ignore_user_config: bool = bool(self.base_config.get("ignore_user_config", True))
-        self._ignore_rules: bool = bool(self.base_config.get("ignore_rules", True))
-        self._disabled_features: list[str] = list(self.base_config.get("disabled_features", _DEFAULT_DISABLED_FEATURES))
-        self._attach_images: bool = bool(self.base_config.get("attach_images", True))
-        self._require_shell_access: bool = bool(self.base_config.get("require_shell_access", True))
+        self._reasoning_effort: str | None = self.base_config.get("reasoning_effort")
         # Optional pipeline-specific lines appended to the task prompt, e.g. to
         # tell a model whether this environment can display images to it.
         self._extra_instructions: str = str(self.base_config.get("extra_instructions") or "").strip()
 
-        self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
-        # Match claude_code_extract by default: preserve the benchmark schema's
-        # own required fields instead of forcing every nullable/optional field
-        # to be required. Direct model providers can still opt into this.
-        self._all_properties_required: bool = bool(self.base_config.get("all_properties_required", False))
         self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
 
         self._api_key: str | None = self.base_config.get("api_key") or os.getenv("CODEX_API_KEY")
 
         self._plan = codex_plan(provider_name, self._model, self.base_config)
-
-    def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        if self._additional_properties_false:
-            schema = add_additional_properties_false(schema)
-        if self._all_properties_required:
-            schema = force_all_properties_required(schema)
-        return schema
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str) -> str:
         schema_json = json.dumps(schema, indent=2)
@@ -194,7 +168,7 @@ class CodexCodeExtractProvider(Provider):
         image_path: Path | None = None,
     ) -> list[str]:
         cmd = [
-            self._codex_bin,
+            self._harness.executable,
             "--ask-for-approval",
             "never",
             "--sandbox",
@@ -202,7 +176,7 @@ class CodexCodeExtractProvider(Provider):
             "--cd",
             str(workdir),
         ]
-        for feature in self._disabled_features:
+        for feature in _DEFAULT_DISABLED_FEATURES:
             cmd += ["--disable", feature]
 
         cmd += [
@@ -213,18 +187,13 @@ class CodexCodeExtractProvider(Provider):
             "--model",
             self._model,
         ]
-        if self._ignore_user_config:
-            cmd.append("--ignore-user-config")
-        if self._ignore_rules:
-            cmd.append("--ignore-rules")
+        cmd += ["--ignore-user-config", "--ignore-rules"]
         if self._reasoning_effort:
             cmd += ["-c", f'model_reasoning_effort="{self._reasoning_effort}"']
-        for override in self._config_overrides:
-            cmd += ["-c", override]
         if image_path is not None:
             cmd += ["--image", str(image_path)]
         cmd += ["-c", "check_for_update_on_startup=false"]
-        cmd += ["--output-last-message", str(last_message_path), *self._extra_flags]
+        cmd += ["--output-last-message", str(last_message_path)]
         # Hosted search can run on the model endpoint even in an isolated container.
         cmd += ["-c", 'web_search="disabled"', "-"]
         return cmd
@@ -250,7 +219,6 @@ class CodexCodeExtractProvider(Provider):
             self._api_key,
             self._model,
             self._plan,
-            self._max_cost_usd,
         )
 
     def _run_isolated(
@@ -423,8 +391,6 @@ class CodexCodeExtractProvider(Provider):
         return tools
 
     def _raise_for_sandbox_failures(self, lines: list[str]) -> None:
-        if not self._require_shell_access:
-            return
         diagnostics = self._command_execution_diagnostics(lines)
         if diagnostics["completed"] == 0 or diagnostics["succeeded"] > 0:
             return
@@ -508,7 +474,6 @@ class CodexCodeExtractProvider(Provider):
         raw_output.update(
             cost_usd=estimate,
             cost_per_page_usd=estimate / pages if pages else None,
-            cost_exceeded_budget=self._max_cost_usd is not None and estimate > self._max_cost_usd,
             pricing={f"{key}_price_per_1m": rate for key, rate in self._plan.rates.items()},
         )
 
@@ -523,16 +488,15 @@ class CodexCodeExtractProvider(Provider):
         return {
             HARNESS_VERSION: self._harness.version,
             "model": self._model,
-            "max_cost_usd": self._max_cost_usd,
             "sandbox": self._sandbox,
             "reasoning_effort": self._reasoning_effort,
-            "disabled_features": self._disabled_features,
-            "require_shell_access": self._require_shell_access,
-            "ignore_user_config": self._ignore_user_config,
-            "ignore_rules": self._ignore_rules,
-            "attach_images": self._attach_images,
-            "additional_properties_false": self._additional_properties_false,
-            "all_properties_required": self._all_properties_required,
+            "disabled_features": _DEFAULT_DISABLED_FEATURES,
+            "require_shell_access": True,
+            "ignore_user_config": True,
+            "ignore_rules": True,
+            "attach_images": True,
+            "additional_properties_false": True,
+            "all_properties_required": False,
             "evidence_mode": self._evidence_mode,
             "usd_per_million": self._plan.rates,
         }
@@ -558,11 +522,7 @@ class CodexCodeExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness, isolated = self._harness.prepare_attempt(
-            pipeline,
-            request,
-            self.base_config.get("isolated_image"),
-        )
+        harness, isolated = self._harness.prepare_attempt(pipeline, request)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -577,7 +537,7 @@ class CodexCodeExtractProvider(Provider):
             schema_path.write_text(json.dumps(schema, indent=2), encoding="utf-8")
 
             prompt = self._build_prompt(schema, staged_name)
-            image_path = staged_path if self._attach_images and ext in IMAGE_EXTENSIONS else None
+            image_path = staged_path if ext in IMAGE_EXTENSIONS else None
             workspace = Path("/app")
             cmd = self._build_cmd(
                 workdir=workspace,
@@ -660,9 +620,6 @@ class CodexCodeExtractProvider(Provider):
             "session_threshold": self._plan.session_threshold,
             "long_context_applied": audit["session_uplift"] or audit["long_context_requests"] > 0,
         }
-        raw_output["cost_exceeded_budget"] = (
-            self._max_cost_usd is not None and cost is not None and cost > self._max_cost_usd
-        )
 
         if self._evidence_mode:
             citations, evidence_stats = citations_from_agent_file(agent_citations, source="codex_code_evidence")

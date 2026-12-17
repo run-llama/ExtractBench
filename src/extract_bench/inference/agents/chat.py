@@ -15,7 +15,6 @@ import uuid
 from collections.abc import Generator
 from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
-from decimal import Decimal
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Interface
 from typing import Any, BinaryIO, cast
@@ -293,9 +292,6 @@ class Gateway(ThreadingHTTPServer):
         self.meter = Meter(PricePlan(config["rates"], config.get("request_tier"), config.get("session_threshold")))
         self.key = config["key"]
         self.model = config["model"]
-        self.limit = config["max_cost_usd"]
-        self.spent = Decimal(0)
-        self.pending: dict[str, Decimal] = {}
         self.lock = threading.Lock()
         self.tls = ssl.create_default_context()
         self.tls.set_alpn_protocols(["http/1.1"])
@@ -365,10 +361,7 @@ class Gateway(ThreadingHTTPServer):
             return
         # Only parsed model traffic goes into the trace. Never include HTTP headers,
         # raw error bodies or the credential even if a provider echoes it.
-        secrets = [self.key]
-        if self.google is not None:
-            secrets.extend(self.google["headers"].values())
-        if any(len(secret) > 0 and secret.encode() in payload for secret in secrets):
+        if len(self.key) > 0 and self.key.encode() in payload:
             payload = b'{"redacted":true}'
         with self.lock:
             meta = {"request_id": call, "time": datetime.now(UTC).isoformat(), "kind": kind, "elapsed_ms": elapsed_ms}
@@ -380,15 +373,6 @@ class Gateway(ThreadingHTTPServer):
         with self.lock:
             if phase in {"progress", "usage"}:
                 fields.update(self.meter.charge(fields["tokens"], model=fields.get("model")))
-            if phase == "progress":
-                self.pending[request_id] = Decimal(str(fields["cost_usd"]))
-            if phase == "end" and request_id in self.pending:
-                self.spent += self.pending.pop(request_id)
-            if phase == "usage":
-                self.pending.pop(request_id, None)
-                self.spent += Decimal(str(fields["cost_usd"]))
-            if self.limit is not None and self.spent + sum(self.pending.values()) >= Decimal(str(self.limit)):
-                self.stopped.set()
             event = {"time": datetime.now(UTC).isoformat(), "request_id": request_id, "phase": phase, **fields}
             data = json.dumps(event, allow_nan=False)
             if self.journal is None:
@@ -491,7 +475,7 @@ class Handler(BaseHTTPRequestHandler):
             path = path.rstrip("/") + relative
             early = gateway.google["early_headers"] and urlsplit(relative).path.endswith(":streamGenerateContent")
             relay = gemini.Relay(self, early, gateway.closing)
-            headers.update({"x-goog-api-key": gateway.key, **gateway.google["headers"]})
+            headers["x-goog-api-key"] = gateway.key
             for name in ("accept", "user-agent", "x-goog-api-client"):
                 if name in self.headers:
                     headers[name] = self.headers[name]
@@ -527,7 +511,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_error(400)
             return
         if gateway.stopped.is_set():
-            self.send_error(402)
+            self.send_error(409, "Proxy stopped after earlier request failure")
             return
         call = uuid.uuid4().hex
         if relay is not None:
@@ -587,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
             if billable and (
                 status in {401, 402, 403}
                 or (not stream.charged and status != 429)
-                or stream.reason == "unexpected_model"
+                or stream.reason in {"unexpected_model", "invalid_or_duplicate_usage"}
                 or (stream.final_delta and not stream.done)
             ):
                 gateway.stopped.set()

@@ -39,9 +39,13 @@ def frame(total: int = 1200) -> bytes:
     return ("data: " + json.dumps(payload, ensure_ascii=False) + "\r\n\r\n").encode()
 
 
-def recorder(local_proxy: Any, url: str, journal: Path, *, early: bool = True, limit: float | None = None) -> Any:
+def recorder(local_proxy: Any, url: str, journal: Path, *, early: bool = True) -> Any:
     proxy = stream_proxy(
-        url + "/genai/", "configured-key", _MODEL, PricePlan({}), limit, gemini={"headers": {}, "early_headers": early}
+        url + "/genai/",
+        "configured-key",
+        _MODEL,
+        PricePlan({}),
+        gemini={"early_headers": early},
     )
     return local_proxy(proxy, journal)
 
@@ -92,7 +96,7 @@ def test_gemini_partial_usage_survives_restart_and_final_update_is_charged_once(
     payload = {"contents": [{"parts": [{"inlineData": {"mimeType": "application/pdf", "data": "Zm9v"}}]}]}
     journal = tmp_path / "attempt"
     with (
-        recorder(local_proxy, vendor_url(vendor), journal, limit=0.008) as base,
+        recorder(local_proxy, vendor_url(vendor), journal) as base,
         httpx.Client(trust_env=False) as client,
     ):
         with client.stream("POST", base + _STREAM, json=payload, headers={"authorization": "user-secret"}) as response:
@@ -104,7 +108,6 @@ def test_gemini_partial_usage_survives_restart_and_final_update_is_charged_once(
             finally:
                 release.set()
             assert first + b"".join(chunks) == frame() + frame(1300)
-        assert client.post(base + _STREAM, json={}).status_code == 402
     audit = journal_bill(journal, None, complete=False)
     assert audit["observed_usd"] == pytest.approx(0.00848) and audit["complete"]
     override = PricePlan({"input": 100, "cached": 100, "output": 100})
@@ -172,7 +175,7 @@ def test_error_after_early_headers_keeps_native_status_and_unknown_cost(
         error = client.post(base + _STREAM, json={}).json()["error"]
         assert error["code"] == status and "configured-key" not in error["message"]
         if status != 429:
-            assert client.post(base + _STREAM, json={}).status_code == 402
+            assert client.post(base + _STREAM, json={}).status_code == 409
     audit = journal_bill(journal, None, complete=False)
     assert audit["observed_usd"] is None and not audit["complete"]
 
@@ -341,7 +344,7 @@ def test_late_invalid_counters_do_not_settle_an_earlier_subtotal(
     journal = tmp_path / "attempt"
     with recorder(local_proxy, vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:
         client.post(base + _STREAM, json={})
-        assert client.post(base + _STREAM, json={}).status_code == 402
+        assert client.post(base + _STREAM, json={}).status_code == 409
     audit = journal_bill(journal, None, complete=False)
     assert audit["observed_usd"] == pytest.approx(0.00648)
     assert not audit["complete"]

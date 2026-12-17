@@ -21,7 +21,6 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
-    Provider,
     ProviderConfigError,
     ProviderPermanentError,
     ProviderRateLimitError,
@@ -32,10 +31,13 @@ from extract_bench.inference.providers.extract.agent_evidence import (
     citations_from_agent_file,
     read_agent_citations_file,
 )
-from extract_bench.inference.providers.extract.cli_harness import CLAUDE_UPDATE_ENV, HARNESS_VERSION, CliHarness
+from extract_bench.inference.providers.extract.cli_harness import (
+    CLAUDE_UPDATE_ENV,
+    HARNESS_VERSION,
+    CodingAgentProvider,
+)
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
-    add_additional_properties_false,
     normalize_extract_result,
     page_count,
 )
@@ -67,7 +69,7 @@ _SCHEMA_FILE_NAME = "schema.json"
 
 
 @register_provider("claude_code_extract")
-class ClaudeCodeExtractProvider(Provider):
+class ClaudeCodeExtractProvider(CodingAgentProvider):
     """Agentic extraction by shelling out to the Claude Code CLI (`claude -p`).
 
     Stages the document in a temp workdir, prompts the agent to read it and write
@@ -82,23 +84,11 @@ class ClaudeCodeExtractProvider(Provider):
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
-        # Cost controls (see module docstring):
-        self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
-        self._claude_bin: str = self.base_config.get("claude_bin", "claude")
-        self._harness = CliHarness(
-            "claude_code",
-            self._claude_bin,
-            self.base_config.get(HARNESS_VERSION),
-        )
-        self._extra_flags: list[str] = list(self.base_config.get("extra_flags", []))
-        # Keep local hooks, skills and CLAUDE.md out of benchmark runs.
-        self._bare: bool = bool(self.base_config.get("bare", True))
         # --effort: thinking/effort level (low|medium|high|xhigh|max). Sonnet runs
         # unbounded extended thinking at the CLI default and never converges on dense
         # docs within the wall-clock timeout; "low" makes it converge. None → omit
         # the flag (use the CLI default, which is what Opus runs at).
         self._effort: str | None = self.base_config.get("effort")
-        self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
         self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
         self._non_zdr: bool = bool(self.base_config.get("non_zdr", False))
         if self._non_zdr:
@@ -122,13 +112,7 @@ class ClaudeCodeExtractProvider(Provider):
             self._api_key,
             self._model,
             claude_plan(self._model),
-            self._max_cost_usd,
         )
-
-    def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        if self._additional_properties_false:
-            schema = add_additional_properties_false(schema)
-        return schema
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str, schema_file: str | None = None) -> str:
         if schema_file is None:
@@ -172,9 +156,9 @@ class ClaudeCodeExtractProvider(Provider):
 
     def _build_cmd(self, prompt: str, mcp_config_path: Path) -> list[str]:
         cmd = [
-            self._claude_bin,
+            self._harness.executable,
             "--print",
-            *(["--bare"] if self._bare else []),
+            "--bare",
             "--model",
             self._model,
             "--permission-mode",
@@ -192,14 +176,10 @@ class ClaudeCodeExtractProvider(Provider):
         # Bound thinking/effort when configured (Sonnet needs "low" to converge).
         if self._effort:
             cmd += ["--effort", str(self._effort)]
-        # Native CLI hard dollar cap (deterministic spend backstop). CLI v2.1.x
-        # has no --max-turns, so the loop is bounded by dollars instead.
-        if self._max_cost_usd is not None:
-            cmd += ["--max-budget-usd", str(self._max_cost_usd)]
         # Terminate option parsing before the positional prompt. Claude CLI
         # options such as --disallowedTools accept a variadic value list and
         # otherwise consume the prompt when no later option follows them.
-        cmd += [*self._extra_flags, "--", prompt]
+        cmd += ["--", prompt]
         return cmd
 
     @staticmethod
@@ -308,11 +288,10 @@ class ClaudeCodeExtractProvider(Provider):
         return {
             "model": self._model,
             HARNESS_VERSION: self._harness.version,
-            "max_cost_usd": self._max_cost_usd,
-            "bare": self._bare,
+            "bare": True,
             "non_zdr": self._non_zdr,
             "effort": self._effort,
-            "additional_properties_false": self._additional_properties_false,
+            "additional_properties_false": True,
             "evidence_mode": self._evidence_mode,
         }
 
@@ -340,11 +319,7 @@ class ClaudeCodeExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness, isolated = self._harness.prepare_attempt(
-            pipeline,
-            request,
-            self.base_config.get("isolated_image"),
-        )
+        harness, isolated = self._harness.prepare_attempt(pipeline, request)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -406,9 +381,6 @@ class ClaudeCodeExtractProvider(Provider):
             "schema_delivery": schema_delivery,
             **accounting,
             COST_PER_PAGE_USD: (cost_usd / num_pages) if cost_usd is not None and num_pages else None,
-            "cost_exceeded_budget": (
-                self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
-            ),
             "_config": self._config_snapshot(),
             # Auditable record of what the agent actually ran (tools + every Bash
             # command), persisted with the raw.json.

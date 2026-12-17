@@ -159,32 +159,6 @@ def test_prepare_schema_preserves_required_fields_by_default() -> None:
     assert schema["properties"]["rows"]["items"]["additionalProperties"] is False
 
 
-def test_prepare_schema_can_require_nested_properties() -> None:
-    provider = Provider("codex_code_extract", {"all_properties_required": True})
-    schema = provider._prepare_schema(
-        {
-            "type": "object",
-            "properties": {
-                "rows": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "name": {"type": "string"},
-                            "value": {"type": ["integer", "null"]},
-                        },
-                    },
-                }
-            },
-        }
-    )
-
-    assert schema["required"] == ["rows"]
-    assert schema["additionalProperties"] is False
-    assert schema["properties"]["rows"]["items"]["required"] == ["name", "value"]
-    assert schema["properties"]["rows"]["items"]["additionalProperties"] is False
-
-
 def test_estimate_cost_uses_cached_input_discount() -> None:
     provider = Provider("codex_code_extract", {"model": "gpt-5.4"})
     cost = provider._estimate_cost_usd(
@@ -357,7 +331,7 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
         if not metered:
             from urllib.error import HTTPError
 
-            with pytest.raises(HTTPError, match="402"):
+            with pytest.raises(HTTPError, match="409"):
                 urlopen(base + "/responses", data=data, timeout=5)
         # Invalid CLI cache counters must leave both the prediction and proxy bill usable.
         lines.append(_turn_completed(input_tokens=20, cached_input_tokens=30))
@@ -427,7 +401,7 @@ def test_deepseek_alias_is_billed_but_unrelated_model_keeps_only_counters(
             assert b"response.completed" in response.read()
         with pytest.raises(HTTPError, match="502"):
             urlopen(url + "/v1/responses", data=data, timeout=5)
-        with pytest.raises(HTTPError, match="402"):
+        with pytest.raises(HTTPError, match="409"):
             urlopen(url + "/v1/responses", data=data, timeout=5)
     audit = journal_bill(journal, None, complete=False)
     assert audit["observed_usd"] == pytest.approx(0.0003024)

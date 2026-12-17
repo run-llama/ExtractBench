@@ -22,7 +22,6 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
-    Provider,
     ProviderConfigError,
     ProviderError,
     ProviderPermanentError,
@@ -34,10 +33,8 @@ from extract_bench.inference.providers.extract.agent_evidence import (
     citations_from_agent_file,
     read_agent_citations_file,
 )
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CliHarness
+from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.extract.direct_model_utils import (
-    add_additional_properties_false,
-    force_all_properties_required,
     normalize_extract_result,
     page_count,
 )
@@ -209,12 +206,11 @@ def summarize_pi_events(lines: list[str]) -> PiEventSummary:
 
 
 @register_provider("pi_extract")
-class PiExtractProvider(Provider):
+class PiExtractProvider(CodingAgentProvider):
     """Agentic extraction by shelling out to the pi coding agent CLI (`pi -p`)."""
 
-    DEFAULT_WIRE_API = "openai-completions"
+    WIRE_API = "openai-completions"
     DEFAULT_PROVIDER_LABEL = "openai-compatible"
-    DEFAULT_MAX_COST_USD = 5.00
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
@@ -227,43 +223,24 @@ class PiExtractProvider(Provider):
             raise ProviderConfigError(f"pi_extract requires pipeline config keys: {', '.join(missing)}")
         self._model: str = self.base_config["model"]
         self._base_url: str = self.base_config["base_url"]
-        self._wire_api: str = self.base_config.get("wire_api", self.DEFAULT_WIRE_API)
         self._provider_label: str = self.base_config.get("provider_label", self.DEFAULT_PROVIDER_LABEL)
         self._api_key_env: str = str(self.base_config.get("api_key_env") or "PI_EXTRACT_API_KEY")
         self._api_key: str = self.base_config.get("api_key") or os.getenv(self._api_key_env) or ""
-        self._max_cost_usd: float | None = self.base_config.get("max_cost_usd", self.DEFAULT_MAX_COST_USD)
         self._max_tokens: int = int(self.base_config["max_tokens"])
         self._context_window: int = int(self.base_config["context_window"])
-        self._pi_bin: str = self.base_config.get("pi_bin", "pi")
-        self._harness = CliHarness("pi_extract", self._pi_bin, self.base_config.get(HARNESS_VERSION))
 
-        self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
-        self._all_properties_required: bool = bool(self.base_config.get("all_properties_required", False))
         # Evidence mode: ask the agent to also write ./citations.json with a page
         # + bbox per extracted value. Same side-file contract as claude_code_extract
         # / codex_code_extract.
         self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
         # Extra model-specific guidance appended to the prompt.
         self._extra_instructions: str = str(self.base_config.get("extra_instructions") or "").strip()
-        # Request-level sampling overrides, emitted as the model entry's
-        # ``samplingParams`` in models.json. pi Object.assigns these onto every
-        # completion request, e.g. ``reasoning_effort``.
-        raw_sampling = self.base_config.get("sampling_params")
-        self._sampling_params: dict[str, Any] = dict(raw_sampling) if isinstance(raw_sampling, dict) else {}
-        # Vision: declare image input in models.json. pi's read tool then sends
-        # rendered page PNGs as image attachments.
+        self._reasoning_effort: str | None = self.base_config.get("reasoning_effort")
         self._enable_vision: bool = bool(self.base_config.get("enable_vision", False))
 
         self._input_price_per_1m: float = float(self.base_config["input_price_per_1m"])
         self._output_price_per_1m: float = float(self.base_config["output_price_per_1m"])
         self._cache_read_price_per_1m: float = float(self.base_config["cache_read_price_per_1m"])
-
-    def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        if self._additional_properties_false:
-            schema = add_additional_properties_false(schema)
-        if self._all_properties_required:
-            schema = force_all_properties_required(schema)
-        return schema
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str) -> str:
         schema_json = json.dumps(schema, indent=2)
@@ -300,13 +277,13 @@ class PiExtractProvider(Provider):
                 "cacheWrite": 0,
             },
         }
-        if self._sampling_params:
-            model_entry["samplingParams"] = self._sampling_params
+        if self._reasoning_effort is not None:
+            model_entry["samplingParams"] = {"reasoning_effort": self._reasoning_effort}
         return {
             "providers": {
                 self._provider_label: {
                     "baseUrl": BASE_URL,
-                    "api": self._wire_api,
+                    "api": self.WIRE_API,
                     "apiKey": "local-proxy",
                     "models": [model_entry],
                 }
@@ -320,7 +297,7 @@ class PiExtractProvider(Provider):
         # The --no-* flags keep the run hermetic: pi otherwise discovers skills,
         # extensions, prompt templates and AGENTS.md from the host's home directory.
         return [
-            self._pi_bin,
+            self._harness.executable,
             "--provider",
             self._provider_label,
             "--model",
@@ -384,15 +361,14 @@ class PiExtractProvider(Provider):
             HARNESS_VERSION: self._harness.version,
             "model": self._model,
             "base_url": self._base_url,
-            "wire_api": self._wire_api,
+            "wire_api": self.WIRE_API,
             "provider_label": self._provider_label,
-            "max_cost_usd": self._max_cost_usd,
             "max_tokens": self._max_tokens,
             "context_window": self._context_window,
-            "additional_properties_false": self._additional_properties_false,
-            "all_properties_required": self._all_properties_required,
+            "additional_properties_false": True,
+            "all_properties_required": False,
             "evidence_mode": self._evidence_mode,
-            "sampling_params": self._sampling_params,
+            "reasoning_effort": self._reasoning_effort,
             "extra_instructions": self._extra_instructions,
             "enable_vision": self._enable_vision,
             **self._pricing_snapshot(),
@@ -417,11 +393,7 @@ class PiExtractProvider(Provider):
             raise ProviderPermanentError(f"{type(self).__name__} currently supports PDFs only, got {src.suffix}")
 
         started_at = datetime.now()
-        harness, isolated = self._harness.prepare_attempt(
-            pipeline,
-            request,
-            self.base_config.get("isolated_image"),
-        )
+        harness, isolated = self._harness.prepare_attempt(pipeline, request)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -447,14 +419,11 @@ class PiExtractProvider(Provider):
             try:
                 if self._api_key == "":
                     raise ProviderConfigError(f"Set {self._api_key_env} for pi")
-                if self._wire_api != "openai-completions":
-                    raise ProviderConfigError("This proxy requires openai-completions")
                 returncode, stderr_tail = isolated.run(
                     proxy=chat_proxy(
                         self.base_config,
                         self._base_url.rstrip("/") + "/chat/completions",
                         self._api_key,
-                        self._max_cost_usd,
                     ),
                     cmd=cmd,
                     env={"PI_CODING_AGENT_DIR": str(HOME / "agent")},
@@ -514,9 +483,6 @@ class PiExtractProvider(Provider):
             **accounting,
             COST_PER_PAGE_USD: (cost_usd / num_pages) if cost_usd is not None and num_pages else None,
             "pricing": self._pricing_snapshot(),
-            "cost_exceeded_budget": (
-                self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
-            ),
             "_config": self._config_snapshot(),
             "_tool_execution": summary.tool_diagnostics,
             "_trace_tail": summary.trace_tail,

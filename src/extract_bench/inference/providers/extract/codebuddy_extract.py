@@ -17,7 +17,6 @@ from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, USAGE
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
-    Provider,
     ProviderConfigError,
     ProviderError,
     ProviderPermanentError,
@@ -29,11 +28,13 @@ from extract_bench.inference.providers.extract.agent_evidence import (
     citations_from_agent_file,
     read_agent_citations_file,
 )
-from extract_bench.inference.providers.extract.cli_harness import CLAUDE_UPDATE_ENV, HARNESS_VERSION, CliHarness
+from extract_bench.inference.providers.extract.cli_harness import (
+    CLAUDE_UPDATE_ENV,
+    HARNESS_VERSION,
+    CodingAgentProvider,
+)
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
-    add_additional_properties_false,
-    force_all_properties_required,
     normalize_extract_result,
     page_count,
 )
@@ -230,7 +231,7 @@ def _classify_error(returncode: int, message: str) -> ProviderError:
 
 
 @register_provider("codebuddy_extract")
-class CodeBuddyExtractProvider(Provider):
+class CodeBuddyExtractProvider(CodingAgentProvider):
     """Agentic extraction by shelling out to the CodeBuddy Code CLI (`codebuddy -p`)."""
 
     DEFAULT_VENDOR = "Tencent TokenHub"
@@ -252,17 +253,11 @@ class CodeBuddyExtractProvider(Provider):
         self._vendor: str = str(self.base_config.get("vendor", self.DEFAULT_VENDOR))
         self._api_key_env: str = str(self.base_config.get("api_key_env") or self.DEFAULT_API_KEY_ENV)
         self._api_key: str | None = self.base_config.get("api_key") or os.getenv(self._api_key_env)
-        self._codebuddy_bin: str = str(self.base_config.get("codebuddy_bin", "codebuddy"))
-        self._harness = CliHarness("codebuddy_extract", self._codebuddy_bin, self.base_config.get(HARNESS_VERSION))
-        self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
         self._max_input_tokens: int = int(self.base_config.get("max_input_tokens", self.DEFAULT_MAX_INPUT_TOKENS))
         self._max_output_tokens: int = int(self.base_config.get("max_output_tokens", self.DEFAULT_MAX_OUTPUT_TOKENS))
         # Declares image input in models.json so the agent can read rendered pages.
         self._enable_vision: bool = bool(self.base_config.get("enable_vision", True))
-        self._extra_flags: list[str] = list(self.base_config.get("extra_flags", []))
         self._extra_instructions: str = str(self.base_config.get("extra_instructions") or "").strip()
-        self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
-        self._all_properties_required: bool = bool(self.base_config.get("all_properties_required", False))
         # Evidence mode: the agent also writes ./citations.json with a page and
         # box per extracted value (same side file as claude_code_extract).
         self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
@@ -270,13 +265,6 @@ class CodeBuddyExtractProvider(Provider):
         self._input_price_per_1m: float = float(self.base_config["input_price_per_1m"])
         self._cache_read_price_per_1m: float = float(self.base_config["cache_read_price_per_1m"])
         self._output_price_per_1m: float = float(self.base_config["output_price_per_1m"])
-
-    def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        if self._additional_properties_false:
-            schema = add_additional_properties_false(schema)
-        if self._all_properties_required:
-            schema = force_all_properties_required(schema)
-        return schema
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str, *, schema_file: str | None = None) -> str:
         if schema_file is None:
@@ -335,7 +323,7 @@ class CodeBuddyExtractProvider(Provider):
         # The prompt goes over stdin. An empty MCP config with --strict-mcp-config
         # and user-only settings keep host tools and project settings out of the run.
         return [
-            self._codebuddy_bin,
+            self._harness.executable,
             "-p",
             "-y",
             "--model",
@@ -357,7 +345,6 @@ class CodeBuddyExtractProvider(Provider):
             "--disallowedTools",
             "WebSearch,WebFetch",
             "--no-session-persistence",
-            *self._extra_flags,
         ]
 
     def _agent_env(self, home: Path, workdir: Path, key: str) -> dict[str, str]:
@@ -423,12 +410,11 @@ class CodeBuddyExtractProvider(Provider):
             "model": self._model,
             "url": self._url,
             "vendor": self._vendor,
-            "max_cost_usd": self._max_cost_usd,
             "max_input_tokens": self._max_input_tokens,
             "max_output_tokens": self._max_output_tokens,
             "enable_vision": self._enable_vision,
-            "additional_properties_false": self._additional_properties_false,
-            "all_properties_required": self._all_properties_required,
+            "additional_properties_false": True,
+            "all_properties_required": False,
             "evidence_mode": self._evidence_mode,
             "extra_instructions": self._extra_instructions,
             **self._pricing_snapshot(),
@@ -454,11 +440,7 @@ class CodeBuddyExtractProvider(Provider):
             raise ProviderConfigError(f"{self._api_key_env} is required for codebuddy_extract.")
 
         started_at = datetime.now()
-        harness, isolated = self._harness.prepare_attempt(
-            pipeline,
-            request,
-            self.base_config.get("isolated_image"),
-        )
+        harness, isolated = self._harness.prepare_attempt(pipeline, request)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -482,7 +464,7 @@ class CodeBuddyExtractProvider(Provider):
             usage: dict[str, int] = dict(_EMPTY_USAGE)
             try:
                 returncode, stderr_tail = isolated.run(
-                    proxy=chat_proxy(self.base_config, self._url, self._api_key, self._max_cost_usd),
+                    proxy=chat_proxy(self.base_config, self._url, self._api_key),
                     cmd=cmd,
                     env=self._agent_env(HOME, Path("/app"), "local-proxy"),
                     prompt=prompt,
@@ -537,9 +519,6 @@ class CodeBuddyExtractProvider(Provider):
             **accounting,
             COST_PER_PAGE_USD: (cost_usd / num_pages) if cost_usd is not None and num_pages else None,
             "pricing": self._pricing_snapshot(),
-            "cost_exceeded_budget": (
-                self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
-            ),
             "schema_delivery": schema_delivery,
             "_config": self._config_snapshot(),
             **tool_usage_from_events(events),

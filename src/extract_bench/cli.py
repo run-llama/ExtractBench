@@ -136,7 +136,6 @@ class BenchCLI:
         harness_version: str | None = None,
         omniextractbench: bool = False,
         auxiliary_metrics: bool = False,
-        isolated_image: str | None = None,
     ) -> int:
         """Run end-to-end benchmark: inference -> evaluation -> report.
 
@@ -156,7 +155,6 @@ class BenchCLI:
             omniextractbench: Include Datalab field-matching diagnostics.
             auxiliary_metrics: Include auxiliary extraction metrics.
             skip_inference: Skip inference, only re-evaluate (default: False)
-            isolated_image: Local Docker image for isolated coding-agent inference. Requires harness_version.
             harness_version: Exact coding-agent CLI version, saved in pipeline configuration.
             dataset: "extractbench" (default) or "pro"; Pro uses ./data-pro and ./output-pro
             test: Download and run on the small test dataset (6 documents: 3 short, 2 medium, 1 long)
@@ -184,7 +182,6 @@ class BenchCLI:
             test=test,
             dataset=dataset,
             harness_version=harness_version,
-            isolated_image=isolated_image,
             omniextractbench=omniextractbench,
             auxiliary_metrics=auxiliary_metrics,
         )

@@ -86,7 +86,6 @@ def test_hy4_flash_pipeline_uses_tokenhub_list_prices() -> None:
     ) == (0.07, 0.281, 0.003)
     assert spec.config["enable_vision"] is True
     assert spec.config["evidence_mode"] is True
-    assert spec.config["max_cost_usd"] is None
     assert isinstance(create_provider(spec), CodeBuddyExtractProvider)
 
 

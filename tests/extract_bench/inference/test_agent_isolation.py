@@ -133,7 +133,6 @@ with urllib.request.urlopen("http://model-gateway:8080/v1/models",timeout=5) as 
                 "fixture-secret",
                 marker,
                 runtime.PricePlan({}),
-                None,
                 translation={
                     "model": marker,
                     "display_name": marker,
@@ -232,10 +231,10 @@ with runtime._proxy_container(runtime.ExecutionBudget(60)) as name:
 def test_same_tag_cannot_resume_with_different_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     images = iter(["first", "first", "rebuilt"])
     monkeypatch.setattr(runtime, "resolve_image", lambda name: next(images))
-    runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"})
-    assert runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"}) == "first"
+    runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"}, cli_sha256="digest")
+    assert runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"}, cli_sha256="digest") == "first"
     with pytest.raises(ProviderConfigError, match="fresh output directory"):
-        runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"})
+        runtime.pin_image(tmp_path, "tag", "1.0.0", settings={"model": "a"}, cli_sha256="digest")
 
 
 def test_staged_input_has_a_private_host_parent(tmp_path: Path) -> None:
@@ -274,38 +273,19 @@ def test_staged_input_has_a_private_host_parent(tmp_path: Path) -> None:
             )
 
 
-def test_alias_cannot_mix_isolated_settings_or_direct_outputs(tmp_path: Path) -> None:
-    from extract_bench.inference.cli import InferenceCLI
-
-    def reaches_dataset(level: str, isolated: bool) -> bool:
-        with (
-            patch.object(runtime, "resolve_image", return_value="image"),
-            patch("extract_bench.inference.cli.load_test_cases", side_effect=ValueError("stop at dataset")) as load,
-        ):
-            InferenceCLI().run(
-                f"codex_code_extract_gpt_5_5_{level}",
-                input_dir=tmp_path,
-                output_dir=tmp_path if isolated else tmp_path / "isolated",
-                pipeline_name_override="alias",
-                harness_version="1.0.0",
-                isolated_image="image" if isolated else None,
-                force_exit_on_completion=False,
-            )
-            return load.called
-
-    assert reaches_dataset("low", True)
-    assert reaches_dataset("low", True)
-    assert not reaches_dataset("high", True)
-    assert not reaches_dataset("low", False)
-    output = tmp_path / "isolated" / "alias"
-    (output / "_agent.json").unlink()
-    (output / "old.result.json").write_text("{}", encoding="utf-8")
-    assert not reaches_dataset("low", True)
+def test_resume_checks_installed_cli_contents_and_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runtime, "resolve_image", lambda _: "same-image")
+    original = {"model": "a"}
+    runtime.pin_image(tmp_path, "fixture", "1.0.0", settings=original, cli_sha256="first")
+    with pytest.raises(ProviderConfigError, match="configuration changed"):
+        runtime.pin_image(tmp_path, "fixture", "1.0.0", settings=original, cli_sha256="second")
+    with pytest.raises(ProviderConfigError, match="configuration changed"):
+        runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={"model": "b"}, cli_sha256="first")
 
 
 def test_resume_detects_changed_runtime_even_with_same_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime, "resolve_image", lambda _: "same-image")
-    runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={})
+    runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={}, cli_sha256="digest")
     read_bytes = Path.read_bytes
 
     def changed(path: Path) -> bytes:
@@ -314,4 +294,4 @@ def test_resume_detects_changed_runtime_even_with_same_image(tmp_path: Path, mon
 
     monkeypatch.setattr(Path, "read_bytes", changed)
     with pytest.raises(ProviderConfigError, match="configuration changed"):
-        runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={})
+        runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={}, cli_sha256="digest")

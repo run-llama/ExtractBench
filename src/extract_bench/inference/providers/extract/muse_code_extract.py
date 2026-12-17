@@ -18,7 +18,6 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CliHarness
 from extract_bench.inference.providers.extract.codex_code_extract import (
     _RATE_LIMIT_KEYWORDS,
     _TRANSIENT_KEYWORDS,
@@ -63,8 +62,8 @@ def _call_usages_from_export(export: dict[str, Any]) -> list[dict[str, int]]:
 class MuseCodeExtractProvider(CodexCodeExtractProvider):
     """Use the Muse Code CLI headless (``muse exec --json``) as the extraction agent."""
 
+    version_pattern = _MUSE_VERSION_OUTPUT
     DEFAULT_MODEL = "muse-ember-1.1"
-    DEFAULT_MAX_MODEL_STEPS = 200
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         cfg = dict(base_config or {})
@@ -72,19 +71,8 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         if not self._meta_api_key:
             raise ProviderConfigError(f"Meta API key is required for muse_code_extract. Set {_META_ENV_KEY}.")
         cfg.setdefault("model", self.DEFAULT_MODEL)
-        self._muse_bin: str = cfg.get("muse_bin", "muse")
-        self._max_model_steps: int = int(cfg.get("max_model_steps", self.DEFAULT_MAX_MODEL_STEPS))
-        self._disable_reminders: bool = bool(cfg.get("disable_reminders", True))
         self._thread_state = threading.local()
-        cfg["codex_bin"] = self._muse_bin
         super().__init__(provider_name, cfg)
-        # The base builds a Codex harness; Muse Code has its own executable and version output.
-        self._harness = CliHarness(
-            "muse_code_extract",
-            self._muse_bin,
-            self.base_config.get(HARNESS_VERSION),
-            version_pattern=_MUSE_VERSION_OUTPUT,
-        )
 
     def _build_cmd(
         self,
@@ -98,7 +86,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         self._thread_state.prompt_path = str(muse_home / "prompt.txt")
 
         cmd = [
-            self._muse_bin,
+            self._harness.executable,
             "exec",
             "--json",
             # No approval prompts and no OS sandbox: run this in a container or VM.
@@ -106,8 +94,6 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
             "--disable-web-tools",
             "--model",
             self._model,
-            "--max-model-steps",
-            str(self._max_model_steps),
             "--workspace",
             str(workdir),
             "--session-id",
@@ -117,13 +103,9 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         ]
         if self._reasoning_effort:
             cmd += ["--reasoning-effort", self._reasoning_effort]
-        if self._disable_reminders:
-            cmd.append("--disable-reminders")
-        for override in self._config_overrides:
-            cmd += ["-c", override]
+        cmd.append("--disable-reminders")
         if image_path is not None:
             cmd += ["--image", str(image_path)]
-        cmd.extend(self._extra_flags)
         # The proxy serves inference only. Pin the Ember profile locally so Muse
         # can resolve the requested effort even when catalog discovery fails.
         # https://dev.meta.ai/docs/muse-code/cloud-providers
@@ -173,7 +155,6 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
                 self._meta_api_key,
                 self._model,
                 self._plan,
-                self._max_cost_usd,
             ),
             cmd=["/bin/sh", "-c", wrapper, "muse-run", self._thread_state.session_id, *cmd],
             env={"MUSE_NO_AUTO_UPDATE": "1", _META_ENV_KEY: "local-proxy"},
@@ -238,8 +219,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         snapshot.update(
             {
                 "provider": "muse_code_extract",
-                "max_model_steps": self._max_model_steps,
-                "disable_reminders": self._disable_reminders,
+                "disable_reminders": True,
                 "pricing_basis": "meta_api_standard",
                 "long_context_threshold_tokens": MUSE_THRESHOLD,
             }

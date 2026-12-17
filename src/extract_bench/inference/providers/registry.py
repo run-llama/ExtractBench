@@ -59,6 +59,17 @@ def create_provider(pipeline: PipelineSpec) -> Provider:
     if provider_cls is None:
         raise ProviderConfigError(f"No provider registered for '{provider_name}'")
 
+    from extract_bench.inference.pipelines import get_pipeline, list_pipelines
+    from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION
+
+    if provider_name in AGENTS and pipeline.pipeline_name in list_pipelines():
+        registered = get_pipeline(pipeline.pipeline_name)
+        variant = dict(pipeline.config)
+        variant.pop(HARNESS_VERSION, None)
+        variant.pop("api_key", None)
+        if registered.provider_name != provider_name or registered.config != variant:
+            raise ProviderConfigError("Register a new pipeline name for different coding-agent settings")
+
     return provider_cls(
         provider_name=provider_name,
         base_config=pipeline.config,

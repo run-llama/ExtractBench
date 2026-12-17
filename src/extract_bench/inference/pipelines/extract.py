@@ -289,7 +289,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         _pipeline_spec(
             pipeline_name="gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence",
             provider_name="gemini_cli_extract",
-            config={"model": "gemini-4-argon", "thinking_level": "medium", "evidence_mode": True, "max_cost_usd": 5.0},
+            config={"model": "gemini-4-argon", "thinking_level": "medium", "evidence_mode": True},
         )
     )
     register_fn(
@@ -358,7 +358,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": _model,
                     "reasoning_effort": _reasoning_effort,
-                    "max_cost_usd": 5.00,
                 },
             )
         )
@@ -375,7 +374,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": _model,
                     "reasoning_effort": "low",
-                    "max_cost_usd": 5.00,
                     "evidence_mode": True,
                 },
             )
@@ -388,7 +386,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={
                 "model": "gpt-5.6-luna",
                 "reasoning_effort": "medium",
-                "max_cost_usd": None,
                 "evidence_mode": True,
             },
         )
@@ -410,7 +407,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                     config={
                         "model": _gpt6_model,
                         "reasoning_effort": _reasoning_effort,
-                        "max_cost_usd": None,
                         "evidence_mode": True,
                     },
                 )
@@ -434,7 +430,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": "gpt-6-luna",
                     "reasoning_effort": _reasoning_effort,
-                    "max_cost_usd": None,
                     "evidence_mode": True,
                     "extra_instructions": _luna_prompt_opt_instructions,
                 },
@@ -456,11 +451,10 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
                 "context_window": 1_048_576,
                 "max_tokens": 65_536,
-                "max_cost_usd": None,
                 "input_price_per_1m": 0.834,
                 "output_price_per_1m": 2.501,
                 "cache_read_price_per_1m": 0.042,
-                "sampling_params": {"reasoning_effort": "high"},
+                "reasoning_effort": "high",
                 "enable_vision": True,
                 "evidence_mode": True,
                 "extra_instructions": (
@@ -486,7 +480,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 "model": "hy4-flash",
                 "url": "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions",
                 "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                "max_cost_usd": None,
                 "input_price_per_1m": 0.07,
                 "output_price_per_1m": 0.281,
                 "cache_read_price_per_1m": 0.003,
@@ -510,7 +503,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                     config={
                         "model": _ember_model,
                         "reasoning_effort": _reasoning_effort,
-                        "max_cost_usd": None,
                         "evidence_mode": True,
                     },
                 )

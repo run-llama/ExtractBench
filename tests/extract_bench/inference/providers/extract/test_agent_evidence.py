@@ -47,15 +47,15 @@ def test_evidence_pipeline_configs_match_measured_agent_settings() -> None:
     assert luna.config == {
         "model": "gpt-5.6-luna",
         "reasoning_effort": "medium",
-        "max_cost_usd": None,
         "evidence_mode": True,
     }
 
 
 @pytest.mark.parametrize("provider_class", [ClaudeCodeExtractProvider, CodexCodeExtractProvider])
 def test_evidence_prompt_only_adds_the_shared_citation_rule(provider_class: type) -> None:
-    base = provider_class("agent", {})
-    evidence = provider_class("agent", {"evidence_mode": True})
+    name = "claude_code_extract" if provider_class is ClaudeCodeExtractProvider else "codex_code_extract"
+    base = provider_class(name, {})
+    evidence = provider_class(name, {"evidence_mode": True})
     schema = {"type": "object", "properties": {"invoice_number": {"type": "string"}}}
 
     assert evidence._build_prompt(schema, "input.pdf") == (

@@ -44,7 +44,7 @@ class _TranslatedCodex(CodexCodeExtractProvider):
         self._max_tokens = cfg.get("max_tokens")
         self._effort = cfg.get("reasoning_effort")
         cfg.pop("api_key", None)
-        super().__init__(provider_name, {**cfg, "model": model, "ignore_user_config": True})
+        super().__init__(provider_name, {**cfg, "model": model})
         self._upstream_key: str = key
 
     def _inference_proxy(self) -> Proxy:
@@ -64,7 +64,6 @@ class _TranslatedCodex(CodexCodeExtractProvider):
             self._upstream_key,
             self._model,
             self._plan,
-            self._max_cost_usd,
             translation={
                 "parameters": params,
                 "model": self._model,

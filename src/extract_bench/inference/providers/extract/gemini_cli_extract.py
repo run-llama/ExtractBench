@@ -12,13 +12,11 @@ from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from extract_bench.inference.agents.pricing import PricePlan
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, stream_proxy
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
-    Provider,
     ProviderConfigError,
     ProviderError,
     ProviderPermanentError,
@@ -30,10 +28,9 @@ from extract_bench.inference.providers.extract.agent_evidence import (
     citations_from_agent_file,
     read_agent_citations_file,
 )
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CliHarness
+from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
-    add_additional_properties_false,
     normalize_extract_result,
     page_count,
 )
@@ -47,6 +44,7 @@ from extract_bench.schemas.pipeline_io import (
 from extract_bench.schemas.product import ProductType
 from extract_bench.utils.gemini_pricing import cost_from_request_usage
 
+_GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com"
 _REQUEST_RETRY_PATTERN = re.compile(r"Attempt \d+ failed[^\n]*Retrying with backoff")
 _TRACE_TAIL_EVENTS = 20
 _MAX_SHELL_CMD_CHARS = 2000
@@ -56,7 +54,7 @@ _TRANSIENT_KEYWORDS = ("overloaded", "high demand", "unavailable", "500", "502",
 
 
 @register_provider("gemini_cli_extract")
-class GeminiCliExtractProvider(Provider):
+class GeminiCliExtractProvider(CodingAgentProvider):
     """Agentic extraction by shelling out to the Gemini CLI (`gemini -p`)."""
 
     DEFAULT_MODEL = "gemini-4-argon"
@@ -69,25 +67,7 @@ class GeminiCliExtractProvider(Provider):
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         self._thinking_level: str | None = self.base_config.get("thinking_level")
-        self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
-        self._gemini_bin: str = self.base_config.get("gemini_bin", "gemini")
-        self._harness = CliHarness("gemini_cli_extract", self._gemini_bin, self.base_config.get(HARNESS_VERSION))
-        self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
         self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
-        self._base_url = os.environ.get("GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com").rstrip(
-            "/"
-        )
-        endpoint = urlsplit(self._base_url)
-        if (
-            endpoint.scheme not in {"http", "https"}
-            or endpoint.hostname is None
-            or any(value is not None for value in (endpoint.username, endpoint.password))
-            or endpoint.query != ""
-            or endpoint.fragment != ""
-        ):
-            raise ProviderConfigError(
-                "GOOGLE_GEMINI_BASE_URL must be an HTTP(S) URL without credentials, query or fragment"
-            )
         self._api_key = next(
             (
                 os.environ[name]
@@ -98,20 +78,6 @@ class GeminiCliExtractProvider(Provider):
         )
         if self._api_key == "":
             raise ProviderConfigError("Set GOOGLE_GEMINI_API_KEY, GEMINI_API_KEY or GOOGLE_API_KEY")
-        self._headers: dict[str, str] = {}
-        for entry in re.split(r",(?=\s*[^,:]+:)", os.environ.get("GEMINI_CLI_CUSTOM_HEADERS", "")):
-            if entry.strip() == "":
-                continue
-            name, separator, value = entry.partition(":")
-            name, value = name.strip().lower(), value.strip()
-            if separator == "" or name in {"host", "content-length", "transfer-encoding", "connection"}:
-                raise ProviderConfigError("Invalid GEMINI_CLI_CUSTOM_HEADERS forwarding header")
-            self._headers[name] = value
-
-    def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        if self._additional_properties_false:
-            schema = add_additional_properties_false(schema)
-        return schema
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str) -> str:
         schema_json = json.dumps(schema, indent=2)
@@ -156,7 +122,7 @@ class GeminiCliExtractProvider(Provider):
         # The prompt goes over stdin (`-p` appends to it): it embeds the whole
         # schema and a large one would push argv past ARG_MAX.
         return [
-            self._gemini_bin,
+            self._harness.executable,
             "--model",
             self._model,
             "--output-format",
@@ -261,10 +227,9 @@ class GeminiCliExtractProvider(Provider):
         return {
             HARNESS_VERSION: self._harness.version,
             "model": self._model,
-            "base_url": self._base_url,
+            "base_url": _GEMINI_ENDPOINT,
             "thinking_level": self._thinking_level,
-            "max_cost_usd": self._max_cost_usd,
-            "additional_properties_false": self._additional_properties_false,
+            "additional_properties_false": True,
             "evidence_mode": self._evidence_mode,
         }
 
@@ -306,18 +271,13 @@ class GeminiCliExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness, isolated = self._harness.prepare_attempt(
-            pipeline,
-            request,
-            self.base_config.get("isolated_image"),
-        )
+        harness, isolated = self._harness.prepare_attempt(pipeline, request)
         proxy = stream_proxy(
-            self._base_url + "/",
+            _GEMINI_ENDPOINT + "/",
             self._api_key,
             self._model,
             PricePlan({}),
-            self._max_cost_usd,
-            gemini={"headers": self._headers, "early_headers": self.EARLY_STREAM_HEADERS},
+            gemini={"early_headers": self.EARLY_STREAM_HEADERS},
         )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
@@ -393,9 +353,6 @@ class GeminiCliExtractProvider(Provider):
             "request_retry_observed": request_retry_observed,
             "cost_per_page_usd": cost_usd / num_pages if cost_usd is not None and num_pages > 0 else None,
             "trace_path": str(isolated.journal),
-            "cost_exceeded_budget": self._max_cost_usd is not None
-            and cost_usd is not None
-            and cost_usd > self._max_cost_usd,
             "_config": self._config_snapshot(),
             **tool_usage,
             "_trace_tail": self._trace_tail(lines),
