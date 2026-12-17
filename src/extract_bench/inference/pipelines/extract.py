@@ -661,18 +661,22 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
     )
 
     # PageIndex Page Extract 2 (REST API: a job started with the PDF, then polled;
-    # single pricing tier, box citations and per-value confidence scores).
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="pageindex_page_extract_2",
-            provider_name="pageindex",
-            config={
-                "model": "page-extract-2",
-                "cite_sources": "box",
-                "confidence_scores": True,
-            },
+    # box citations and per-value confidence scores).
+    for _pipeline_name, _model in (
+        ("pageindex_page_extract_2", "page-extract-2"),
+        ("pageindex_page_extract_2_pro", "page-extract-2-pro"),
+    ):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=_pipeline_name,
+                provider_name="pageindex",
+                config={
+                    "model": _model,
+                    "cite_sources": "box",
+                    "confidence_scores": True,
+                },
+            )
         )
-    )
 
     # PageIndex Page Extract 1 (REST API: a job started with the PDF, then polled), one pipeline per tier.
     for _tier in ("standard", "pro", "max"):
