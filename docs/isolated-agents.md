@@ -36,38 +36,47 @@ and key](pipelines.md#coding-agent-setup). Pin the same version in the build
 and run commands. Muse Code and Antigravity require Linux images with
 `muse` and `agy` respectively.
 
-For Codex with DeepSeek or GLM, Docker provides the sandbox in isolated
-mode. The CLI defaults to `danger-full-access` inside the container because
-the nested Codex sandbox requires additional Linux namespace permissions.
-Direct runs default to `workspace-write`. An explicit `sandbox` takes precedence.
+All isolated Codex runs use `danger-full-access` inside Docker. The container
+enforces file and network isolation. A second Codex sandbox would need Linux
+namespace permissions that the container lacks. Direct runs keep the pipeline's
+sandbox setting.
 
 For comparable latency, run one document at a time per dedicated VM and
 parallelize across VMs. Containers on the same host share CPU.
 
-Resume with the same pipeline, settings, image and CLI. The runner checks
+Resume with the same pipeline, settings, image, CLI and proxy code. The runner checks
 `_agent.json` under `<output_dir>/isolated/<pipeline>/` even if you override the
 pipeline name. Use a fresh `--output_dir` for a changed or unpinned run.
 Archive the built image for exact replays.
 
 ## Cost coverage
 
-All nine coding-agent providers use the same proxy in isolated mode.
+The nine supported CLI providers share one proxy in isolated mode.
 In direct mode, Gemini CLI, Antigravity and Codex with DeepSeek or GLM
 run that proxy on localhost. CodeBuddy, pi, Claude Code, OpenAI Codex and
 Muse Code rely on CLI reports alone in direct mode.
 
 When proxied, measured requests determine cost. The CLI bill is a
-cross-check. Retries include every attempt, even if output collection fails.
+cross-check. For DeepSeek and GLM, the CLI receives translated provider
+usage, so agreement checks the translation. Retries include every attempt,
+even if output collection fails.
 After an interruption the runner recovers journaled charges on resume.
 When `_cost_complete` is false, `cost_usd` is a known subtotal or null.
 The proxy stops further calls on missing usage except for HTTP 429
 rejections. In-flight requests can exceed a spending limit.
 
 Under `traces/`, use the harness receipt to find `*.requests.jsonl` and
-group costs, statuses and timings by `request_id`. Gemini `progress` events
+group costs, statuses and timings by `request_id`. Gemini and Claude `progress` events
 are cumulative. Count the final `usage` once, or the last `progress` if interrupted.
-**Keep `*.wire.jsonl.gz`
-private.** These files can contain documents, prompts, responses and tool output.
+**Keep `*.wire.jsonl.gz` private.** Review raw outputs and error logs before
+sharing them. They can also contain documents, prompts and tool output.
+
+The proxy uses standard list prices. It counts cache reads, writes by lifetime
+and ordinary input separately. It selects long-context rates per request for
+GPT-5.6 and GPT-6 models, Haiku 5.5, Ember 1.0 and Gemini 3.1 Pro.
+GPT-5.4 and GPT-5.5 use a session premium when one request exceeds 272,000
+input tokens. For direct DeepSeek API calls the benchmark uses peak prices.
+See the attempt journal for the applied charges.
 
 ## Add a pipeline
 

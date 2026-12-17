@@ -155,12 +155,12 @@ def test_error_after_early_headers_keeps_native_status_and_unknown_cost(
         request.rfile.read(int(request.headers["content-length"]))
         request.send_response(status)
         request.end_headers()
-        request.wfile.write(b'{"error":{"message":"rejected"}}')
+        request.wfile.write(b'{"error":{"message":"configured-key"}}')
 
     journal = tmp_path / "attempt"
     with recorder(vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:
         error = client.post(base + _STREAM, json={}).json()["error"]
-        assert error["code"] == status and error["message"] == "rejected"
+        assert error["code"] == status and "configured-key" not in error["message"]
         if status != 429:
             assert client.post(base + _STREAM, json={}).status_code == 402
     audit = journal_bill(journal, None, complete=False)
@@ -261,3 +261,36 @@ def test_disconnect_and_cancellation_close_pending_upstream_without_losing_progr
     assert not audit["complete"]
     if stage != "headers":
         assert audit["observed_usd"] == pytest.approx(0.00648)
+
+
+@pytest.mark.parametrize("status", [200, 503])
+def test_truncated_or_failed_google_call_preserves_only_known_usage(
+    tmp_path: Path,
+    vendor_url: Vendor,
+    status: int,
+) -> None:
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        request.rfile.read(int(request.headers["content-length"]))
+        request.send_response(status)
+        if status == 200:
+            body = frame()
+            request.send_header("Content-Type", "text/event-stream")
+            request.send_header("Content-Length", str(len(body) + 600))
+        else:
+            request.send_header("Retry-After", "45")
+            body = (
+                b'{"error":{"message":"configured-key"},'
+                b'"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1200}}'
+            )
+        request.end_headers()
+        request.wfile.write(body)
+
+    journal = tmp_path / "attempt"
+    with recorder(vendor_url(vendor), journal, early=False) as base, httpx.Client(trust_env=False) as client:
+        response = client.post(base + _STREAM, json={})
+        assert response.status_code == status and b"configured-key" not in response.content
+        if status == 503:
+            assert response.headers["Retry-After"] == "45"
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["observed_usd"] == pytest.approx(0.00648 if status == 200 else 0.008)
+    assert not audit["complete"]

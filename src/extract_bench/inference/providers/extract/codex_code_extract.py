@@ -72,6 +72,7 @@ _RATE_LIMIT_KEYWORDS = ("rate limit", "rate_limit", "429", "quota")
 _TRANSIENT_KEYWORDS = ("overloaded", "high demand", "529", "503", "502", "504", "timeout", "timed out")
 _SANDBOX_FAILURE_KEYWORDS = (
     "bwrap: creating new namespace failed",
+    "bwrap: no permissions to create a new namespace",
     "max_user_namespaces",
     "max_mnt_namespaces",
 )
@@ -98,7 +99,7 @@ _OPENAI_CODEX_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "gpt-6.1-terra": (1.00, 0.05, 5.00),
     "gpt-6-sol": (2.00, 0.20, 10.00),
     "gpt-6-luna": (0.10, 0.01, 0.50),
-    "gpt-5.6-sol": (4.00, 0.40, 20.00),
+    "gpt-5.6-sol": (5.00, 0.50, 30.00),
     "gpt-5.6-terra": (2.00, 0.20, 12.00),
     "gpt-5.6-luna": (0.20, 0.02, 1.20),
     "gpt-5.5": (5.00, 0.50, 30.00),
@@ -107,20 +108,14 @@ _OPENAI_CODEX_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "gpt-5.4": (2.50, 0.25, 15.00),
 }
 
-# USD per million cache-write tokens (Codex's cache_write_input_tokens, a subset of
-# the uncached input). A model absent here prices cache writes as uncached input.
-_OPENAI_CODEX_CACHE_WRITE_PER_M: dict[str, float] = {
-    "gpt-6-astra": 12.50,
-    "gpt-6.1-sol": 2.50,
-    "gpt-6.1-terra": 1.25,
-    "gpt-6-sol": 2.50,
-    "gpt-6-luna": 0.125,
-}
-
+# The model pages distinguish session pricing for GPT-5.4/5.5 from per-request
+# pricing for GPT-5.6 and later. Cache reads and writes count toward the threshold.
+# https://developers.openai.com/api/docs/models/gpt-5.5
+# https://developers.openai.com/api/docs/models/gpt-6.1-sol
+# https://developers.openai.com/api/docs/guides/prompt-caching
 _LONG_CONTEXT_THRESHOLD_TOKENS = 272_000
-# GPT-6 and GPT-6.1 are absent: Codex caps gpt-6-astra/sol/luna/gpt-6.1-sol at
-# model_context_window=258400, so no single request reaches OpenAI's per-request 272K threshold.
-_LONG_CONTEXT_MODELS = ("gpt-5.6-sol", "gpt-5.5", "gpt-5.4")
+_SESSION_TIER = {"gpt-5.4", "gpt-5.5"}
+_REQUEST_TIER = {model for model in _OPENAI_CODEX_PRICING_PER_M if model.startswith(("gpt-5.6-", "gpt-6"))}
 
 
 _CODEX_USAGE_KEYS = (
@@ -180,11 +175,13 @@ class CodexCodeExtractProvider(Provider):
         self._codex_bin: str = self.base_config.get("codex_bin", "codex")
         self._translated = self.provider_name in {"codex_deepseek_extract", "codex_glm_extract"}
         self._harness = CliHarness(provider_name, self._codex_bin, self.base_config.get(HARNESS_VERSION))
-        # SECURITY: the CLI runs on the host with `--ask-for-approval never`, so
-        # `sandbox` is the only thing between a benchmark document and your machine.
-        # `workspace-write` confines writes to the temp workdir. Treat benchmark PDFs
-        # as untrusted input — prompt injection can drive the agent.
-        self._sandbox: str = self.base_config.get("sandbox", "workspace-write")
+        # Docker supplies the isolation boundary. Nested bubblewrap cannot create
+        # its own Linux namespaces under the agent container's restrictions.
+        self._sandbox: str = (
+            "danger-full-access"
+            if self.base_config.get("isolated_image") is not None
+            else self.base_config.get("sandbox", "workspace-write")
+        )
         self._reasoning_effort: str | None = self.base_config.get("reasoning_effort", self.base_config.get("effort"))
         self._extra_flags: list[str] = list(self.base_config.get("extra_flags", []))
         self._config_overrides: list[str] = list(self.base_config.get("config_overrides", []))
@@ -213,14 +210,7 @@ class CodexCodeExtractProvider(Provider):
             self.base_config.get("cached_input_price_per_1m", default_cached_input)
         )
         self._output_price_per_1m: float = float(self.base_config.get("output_price_per_1m", default_output))
-        cache_write_matches = [
-            (prefix, rate) for prefix, rate in _OPENAI_CODEX_CACHE_WRITE_PER_M.items() if self._model.startswith(prefix)
-        ]
-        default_cache_write = (
-            max(cache_write_matches, key=lambda item: len(item[0]))[1]
-            if cache_write_matches
-            else self._input_price_per_1m
-        )
+        default_cache_write = self._input_price_per_1m * (1.25 if self._model in _REQUEST_TIER else 1)
         self._cache_write_price_per_1m: float = float(
             self.base_config.get("cache_write_price_per_1m", default_cache_write)
         )
@@ -234,13 +224,9 @@ class CodexCodeExtractProvider(Provider):
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
     @staticmethod
-    def _has_long_context_tier(model: str) -> bool:
-        return any(model == prefix or model.startswith(f"{prefix}-") for prefix in _LONG_CONTEXT_MODELS)
-
-    @classmethod
-    def _uses_long_context_pricing(cls, model: str, usage: dict[str, int]) -> bool:
-        """OpenAI applies a full-session uplift above the 272K input-token threshold."""
-        if not cls._has_long_context_tier(model):
+    def _uses_long_context_pricing(model: str, usage: dict[str, int]) -> bool:
+        """CLI turn totals can only approximate session pricing."""
+        if model not in _SESSION_TIER:
             return False
         # Direct CLI accounting only exposes turn totals. Legacy artifacts
         # predate the peak-turn counter and retain their original estimate.
@@ -331,20 +317,30 @@ class CodexCodeExtractProvider(Provider):
     def _inference_proxy(self) -> Proxy:
         if self.provider_name != "codex_code_extract" or self._api_key is None or self._input_price_per_1m <= 0:
             raise ProviderConfigError("Isolated Codex requires a priced OpenAI model and CODEX_API_KEY")
-        long_context = self._has_long_context_tier(self._model)
+        tier = None
+        if self._model in _REQUEST_TIER:
+            tier = (_LONG_CONTEXT_THRESHOLD_TOKENS, self._token_rates(True))
         return stream_proxy(
             "https://api.openai.com/v1/responses",
             self._api_key,
             self._model,
-            {
-                "input": self._input_price_per_1m,
-                "cached": self._cached_input_price_per_1m,
-                "write": self._cache_write_price_per_1m,
-                "output": self._output_price_per_1m,
-            },
+            self._token_rates(False),
             self._max_cost_usd,
-            session_threshold=_LONG_CONTEXT_THRESHOLD_TOKENS if long_context else None,
+            session_threshold=_LONG_CONTEXT_THRESHOLD_TOKENS if self._model in _SESSION_TIER else None,
+            request_tier=tier,
         )
+
+    def _token_rates(self, long_context: bool) -> dict[str, float]:
+        multiplier = 2 if long_context else 1
+        rates = {
+            "input": self._input_price_per_1m * multiplier,
+            "cached": self._cached_input_price_per_1m * multiplier,
+            "write": self._cache_write_price_per_1m * multiplier,
+            "output": self._output_price_per_1m * (1.5 if long_context else 1),
+        }
+        if self._model in _REQUEST_TIER:
+            rates["write_12h"] = 2.5 * rates["input"]
+        return rates
 
     def _run_isolated(
         self,
@@ -702,38 +698,27 @@ class CodexCodeExtractProvider(Provider):
         output_tokens = int(usage.get("output_tokens", 0) or 0)
         uncached_input_tokens = max(0, input_tokens - cached_input_tokens)
         cache_write_tokens = min(int(usage.get("cache_write_input_tokens", 0) or 0), uncached_input_tokens)
-        input_rate = self._input_price_per_1m
-        cached_input_rate = self._cached_input_price_per_1m
-        cache_write_rate = self._cache_write_price_per_1m
-        output_rate = self._output_price_per_1m
-        if self._uses_long_context_pricing(self._model, usage):
-            input_rate *= 2
-            cached_input_rate *= 2
-            cache_write_rate *= 2
-            output_rate *= 1.5
+        rates = self._token_rates(self._uses_long_context_pricing(self._model, usage))
         return (
-            (uncached_input_tokens - cache_write_tokens) / 1_000_000 * input_rate
-            + cache_write_tokens / 1_000_000 * cache_write_rate
-            + cached_input_tokens / 1_000_000 * cached_input_rate
-            + output_tokens / 1_000_000 * output_rate
-        )
+            (uncached_input_tokens - cache_write_tokens) * rates["input"]
+            + cache_write_tokens * rates["write"]
+            + cached_input_tokens * rates["cached"]
+            + output_tokens * rates["output"]
+        ) / 1_000_000
 
     def _pricing_snapshot(self, usage: dict[str, int]) -> dict[str, Any]:
         return self._codex_rates(self._uses_long_context_pricing(self._model, usage))
 
     def _codex_rates(self, long_context: bool) -> dict[str, Any]:
-        input_rate = self._input_price_per_1m * (2 if long_context else 1)
-        cached_input_rate = self._cached_input_price_per_1m * (2 if long_context else 1)
-        cache_write_rate = self._cache_write_price_per_1m * (2 if long_context else 1)
-        output_rate = self._output_price_per_1m * (1.5 if long_context else 1)
+        rates = self._token_rates(long_context)
         return {
             "pricing_basis": "openai_api_standard",
             "long_context_applied": long_context,
             "long_context_threshold_tokens": _LONG_CONTEXT_THRESHOLD_TOKENS,
-            "input_price_per_1m": input_rate,
-            "cached_input_price_per_1m": cached_input_rate,
-            "cache_write_price_per_1m": cache_write_rate,
-            "output_price_per_1m": output_rate,
+            "input_price_per_1m": rates["input"],
+            "cached_input_price_per_1m": rates["cached"],
+            "cache_write_price_per_1m": rates["write"],
+            "output_price_per_1m": rates["output"],
         }
 
     def _config_snapshot(self) -> dict[str, Any]:
@@ -894,7 +879,16 @@ class CodexCodeExtractProvider(Provider):
         # A CLI turn can span multiple requests. Describe the tier actually
         # charged by the proxy, keeping the CLI estimate independent.
         if journal is not None and self.provider_name == "codex_code_extract":
-            raw_output["pricing"] = self._codex_rates(accounting["proxy"]["session_uplift"])
+            audit = accounting["proxy"]
+            pricing = self._codex_rates(audit["session_uplift"])
+            if self._model in _REQUEST_TIER:
+                pricing.update(
+                    long_context_applied=audit["long_context_requests"] > 0,
+                    long_context_requests=audit["long_context_requests"],
+                    long_context_usd_per_million=self._token_rates(True),
+                    cache_write_12h_price_per_1m=self._token_rates(False)["write_12h"],
+                )
+            raw_output["pricing"] = pricing
         else:
             raw_output["pricing"] = self._pricing_snapshot(usage)
         raw_output["cost_exceeded_budget"] = (

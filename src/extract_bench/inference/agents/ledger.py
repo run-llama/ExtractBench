@@ -63,7 +63,7 @@ def reconcile(
     rejected = unresolved = 0
     charges = []
     for rows in requests.values():
-        # Gemini sends cumulative usage updates before EOF. Recover the last known
+        # Some providers send cumulative usage updates before EOF. Recover the last known
         # amount if the stream or worker dies before the final usage event.
         phases = [row["phase"] for row in rows if row["phase"] != "progress"]
         amounts = [row["cost_usd"] for row in rows if row["phase"] == "usage"]
@@ -73,7 +73,7 @@ def reconcile(
             progress = [row["cost_usd"] for row in rows if row["phase"] == "progress"]
             if len(progress) > 0:
                 charges.append(progress[-1])
-        if phases == ["start", "end"] and rows[-1]["upstream_status"] == 429:
+        if phases == ["start", "end"] and len(rows) == 2 and rows[-1]["upstream_status"] == 429:
             rejected += 1
         elif phases != ["start", "usage", "end"] or rows[-1]["reason"] is not None:
             unresolved += 1
@@ -83,6 +83,7 @@ def reconcile(
         "http_429": rejected,
         "unresolved": unresolved,
         "truncated": truncated,
+        "long_context_requests": sum(row.get("long_context") is True for row in events if row["phase"] == "usage"),
         "session_uplift": any("session_uplift_usd" in event for event in events),
         **compare_bills(total, reported, meter_complete=unresolved == 0 and not truncated, cli_complete=cli_complete),
     }

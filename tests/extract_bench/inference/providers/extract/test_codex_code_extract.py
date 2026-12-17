@@ -303,9 +303,8 @@ def test_estimate_cost_uses_gpt_5_6_sol_rates() -> None:
 
     cost = provider._estimate_cost_usd(usage)
 
-    expected = 900 / 1_000_000 * 4.00 + 100 / 1_000_000 * 0.40 + 20 / 1_000_000 * 20.00
+    expected = 900 / 1_000_000 * 5.00 + 100 / 1_000_000 * 0.50 + 20 / 1_000_000 * 30.00
     assert cost == pytest.approx(expected)
-    assert provider._uses_long_context_pricing("gpt-5.6-sol", {**usage, "input_tokens": 300_000})
 
 
 def test_estimate_cost_applies_long_context_uplift() -> None:
@@ -517,13 +516,16 @@ def test_every_registered_codex_pipeline_has_a_pricing_row() -> None:
 
 
 def test_recompute_cost_reprices_a_saved_codex_run_from_recorded_usage() -> None:
-    """A saved codex run picks up pricing-table corrections through the seam.
-
-    Cost is estimated post-hoc from the usage event, so a run recorded under the
-    old gpt-5.6-sol rate (5.00/0.50/30.00) keeps that figure until re-priced. The
-    table now says 4.00/0.40/20.00; recompute_cost re-derives from usage.
-    """
-    provider = Provider("codex_code_extract", {"model": "gpt-5.6-sol"})
+    """An explicit rate override also applies when recomputing a saved CLI estimate."""
+    provider = Provider(
+        "codex_code_extract",
+        {
+            "model": "gpt-5.6-sol",
+            "input_price_per_1m": 4.00,
+            "cached_input_price_per_1m": 0.40,
+            "output_price_per_1m": 20.00,
+        },
+    )
     usage = {
         "input_tokens": 20_000,
         "cached_input_tokens": 2_000,
@@ -535,7 +537,7 @@ def test_recompute_cost_reprices_a_saved_codex_run_from_recorded_usage() -> None
         "data": {"invoice_number": "INV-001"},
         "usage": usage,
         "num_pages": 4,
-        "cost_usd": (18_000 * 5.00 + 2_000 * 0.50 + 1_000 * 30.00) / 1_000_000,  # old table
+        "cost_usd": (18_000 * 5.00 + 2_000 * 0.50 + 1_000 * 30.00) / 1_000_000,
         "cost_per_page_usd": 0.0,
     }
 
@@ -556,9 +558,10 @@ def test_recompute_cost_leaves_codex_cost_alone_without_usage() -> None:
     assert raw_output["cost_usd"] == 1.23
 
 
-@pytest.mark.parametrize("vendor", ["deepseek", "glm"])
+@pytest.mark.parametrize(("vendor", "metered"), [("deepseek", True), ("glm", True), ("glm", False)])
 def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
     vendor: str,
+    metered: bool,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     vendor_url: Any,
@@ -582,6 +585,8 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
             "choices": [{"message": {"content": "hello"}}],
             "usage": {"prompt_tokens": 1000, "prompt_cache_hit_tokens": 400, "completion_tokens": 100},
         }
+        if not metered:
+            del reply["usage"]
         handler.send_response(200)
         handler.send_header("Content-Type", "application/json")
         handler.end_headers()
@@ -599,7 +604,13 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
             model = json.load(response)["models"][0]["slug"]
         data = json.dumps({"model": model, "input": "test", "stream": True}).encode()
         with urlopen(base + "/responses", data=data, timeout=5) as response:
-            assert b"response.completed" in response.read()
+            payload = response.read()
+            assert b"response.completed" in payload and b"hello" in payload
+        if not metered:
+            from urllib.error import HTTPError
+
+            with pytest.raises(HTTPError, match="402"):
+                urlopen(base + "/responses", data=data, timeout=5)
         lines.append(json.dumps({"type": "turn.completed"}))
         (workdir / "output.json").write_text("{}", encoding="utf-8")
         return 0, ""
@@ -608,9 +619,12 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
     request = _request(str(_png(tmp_path))).model_copy(update={"artifact_dir": str(tmp_path)})
     raw = provider.run_inference(_pipeline(), request).raw_output
     provider.recompute_cost(raw)
-    assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE]
-    assert raw[RAW_COST_USAGE_OBSERVED] and raw["proxy"]["requests"] == 1
-    assert raw[COST_USD] == pytest.approx(0.00011312 if vendor == "deepseek" else 0.001384)
+    assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE] is metered
+    assert raw[RAW_COST_USAGE_OBSERVED] is metered and raw["proxy"]["requests"] == 1
+    if metered:
+        assert raw[COST_USD] == pytest.approx(0.0003024 if vendor == "deepseek" else 0.001384)
+    else:
+        assert raw[COST_USD] is None
     assert requests[0]["messages"][0]["content"] == "test"
     assert ("thinking" in requests[0]) == (vendor == "deepseek")
     (path,) = tmp_path.glob("*.wire.jsonl.gz")
@@ -682,4 +696,33 @@ def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
             pending = pool.submit(call, url)
             assert entered.wait(4)
         pending.result()
-    assert events[-1]["known_cost_usd"] == pytest.approx(0.000168)
+    assert events[-1]["known_cost_usd"] == pytest.approx(0.00042)
+
+
+def test_openai_per_request_tier_counts_all_cache_buckets_without_repricing_short_calls(tmp_path: Path) -> None:
+    from extract_bench.inference.agents.chat import Gateway, response_usage
+    from extract_bench.inference.agents.ledger import journal_bill
+
+    provider = Provider("codex_code_extract", {"model": "gpt-6.1-sol", "api_key": "test"})
+    config = provider._inference_proxy().config
+    journal = tmp_path / "calls"
+    with Gateway(("127.0.0.1", 0), {**config, "remaining_s": 60}) as gateway, journal.open("wb") as output:
+        gateway.journal = output
+        for prompt in (272_000, 272_001):
+            usage = {
+                "input_tokens": prompt,
+                "input_tokens_details": {
+                    "cached_tokens": 260_000,
+                    "cache_write_tokens": 10_000,
+                    "cache_write_tokens_details": {"ttl_30m_tokens": 3000, "ttl_12h_tokens": 7000},
+                },
+                "output_tokens": 100,
+            }
+            gateway.record(str(prompt), "start")
+            gateway.record(str(prompt), "usage", **response_usage(usage, gateway.rates))
+            gateway.record(str(prompt), "end", reason=None)
+    audit = journal_bill(journal, None, complete=False)
+    short = 2000 * 2 + 260000 * 0.1 + 3000 * 2.5 + 7000 * 5 + 100 * 10
+    long = 2001 * 4 + 260000 * 0.2 + 3000 * 5 + 7000 * 10 + 100 * 15
+    assert audit["observed_usd"] == pytest.approx((short + long) / 1e6)
+    assert audit["long_context_requests"] == 1 and audit["complete"]

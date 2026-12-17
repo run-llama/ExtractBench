@@ -165,7 +165,7 @@ def counters(usage: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def events(reply: dict[str, Any], model: str, tokens: dict[str, int]) -> bytes:
+def events(reply: dict[str, Any], model: str, tokens: dict[str, int] | None) -> bytes:
     """Wrap the completed Chat reply in the item and argument events expected by Codex."""
     message = reply["choices"][0]["message"]
     response = {"id": reply.get("id") or f"resp_{time.time_ns()}", "object": "response", "model": model}
@@ -213,14 +213,16 @@ def events(reply: dict[str, Any], model: str, tokens: dict[str, int]) -> bytes:
         emit("response.content_part.done", **location, part=part)
         emit("response.output_item.done", output_index=0, item=item)
         items.append(item)
-    usage = reply["usage"]
-    details = usage.get("completion_tokens_details") or usage.get("output_tokens_details") or {}
-    native = {
-        "input_tokens": tokens["input"] + tokens["cached"],
-        "output_tokens": tokens["output"],
-        "total_tokens": sum(tokens.values()),
-        "input_tokens_details": {"cached_tokens": tokens["cached"]},
-        "output_tokens_details": {"reasoning_tokens": details.get("reasoning_tokens", 0)},
-    }
+    native = None
+    if tokens is not None:
+        usage = reply["usage"]
+        details = usage.get("completion_tokens_details") or usage.get("output_tokens_details") or {}
+        native = {
+            "input_tokens": tokens["input"] + tokens["cached"],
+            "output_tokens": tokens["output"],
+            "total_tokens": sum(tokens.values()),
+            "input_tokens_details": {"cached_tokens": tokens["cached"]},
+            "output_tokens_details": {"reasoning_tokens": details.get("reasoning_tokens", 0)},
+        }
     emit("response.completed", response={**response, "status": "completed", "output": items, "usage": native})
     return b"".join(frames) + b"data: [DONE]\n\n"

@@ -46,15 +46,13 @@ class _TranslatedCodex(CodexCodeExtractProvider):
             base_url = _FIREWORKS_BASE_URL
         else:
             base_url = _DEEPSEEK_BASE_URL
+        if model.startswith("accounts/fireworks/models/") and self.vendor == "deepseek":
+            self.pricing_basis = "deepseek_fireworks_via_codex_model_provider"
         self._base_url = cfg.get("base_url", base_url).rstrip("/")
         self._timeout_s = float(cfg.get(f"{self.vendor}_timeout_s", 120))
         self._thinking = cfg.get("thinking_type")
         self._max_tokens = cfg.get("max_tokens")
         self._effort = cfg.get("reasoning_effort")
-        # The restricted Docker container cannot create the namespaces required by bubblewrap.
-        # Containerized Codex uses Docker's boundary unless the pipeline specifies its own.
-        if cfg.get("isolated_image") is not None:
-            cfg.setdefault("sandbox", "danger-full-access")
         cfg.pop("api_key", None)
         super().__init__(provider_name, {**cfg, "model": model, "ignore_user_config": True})
         self._upstream_key: str = key
@@ -126,10 +124,16 @@ class _TranslatedCodex(CodexCodeExtractProvider):
 class CodexDeepSeekExtractProvider(_TranslatedCodex):
     DEFAULT_MODEL = "deepseek-v4-flash"
     vendor = "deepseek"
-    pricing_basis = "deepseek_api_standard_via_codex_model_provider"
+    pricing_basis = "deepseek_api_peak_via_codex_model_provider"
 
     @staticmethod
     def _pricing_for_model(model: str) -> tuple[float, float, float]:
+        # Use undiscounted API list prices across all execution times.
+        # https://api-docs.deepseek.com/quick_start/pricing
+        if model == "deepseek-v4-flash":
+            return 0.30, 0.006, 1.20
+        if model == "deepseek-v4-pro":
+            return 1.32, 0.044, 3.96
         return _DEEPSEEK_EXTRACT_PRICING_PER_M.get(model, (0.0, 0.0, 0.0))
 
 

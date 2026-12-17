@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any
 
 from extract_bench.inference.agents.ledger import record_agent_cost
-from extract_bench.inference.agents.runtime import BASE_URL, stream_proxy
+from extract_bench.inference.agents.runtime import BASE_URL, Proxy, stream_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
@@ -150,6 +150,31 @@ class ClaudeCodeExtractProvider(Provider):
     # ------------------------------------------------------------------
     # Schema + prompt + command construction
     # ------------------------------------------------------------------
+    def _inference_proxy(self) -> Proxy:
+        from extract_bench.inference.providers.parse.anthropic import _ANTHROPIC_PRICING_PER_M
+
+        if self._api_key is None:
+            raise ProviderConfigError("Isolated Claude Code requires an Anthropic API key")
+        # Standard global pricing. Haiku counts reads and both write lifetimes
+        # toward its per-request threshold. https://platform.claude.com/docs/en/about-claude/pricing
+        tier = None
+        if self._model == "claude-haiku-5-5":
+            rates = {"input": 0.10, "output": 0.50, "cached": 0.01, "write": 0.125, "write_hour": 0.20}
+            tier = (100_000, {"input": 0.50, "output": 2.50, "cached": 0.05, "write": 0.625, "write_hour": 1.00})
+        else:
+            if self._model not in _ANTHROPIC_PRICING_PER_M:
+                raise ProviderConfigError(f"No Claude Code pricing for {self._model}")
+            base, output, cached, write = _ANTHROPIC_PRICING_PER_M[self._model]
+            rates = {"input": base, "output": output, "cached": cached, "write": write, "write_hour": 2 * base}
+        return stream_proxy(
+            "https://api.anthropic.com/v1/messages",
+            self._api_key,
+            self._model,
+            rates,
+            self._max_cost_usd,
+            request_tier=tier,
+        )
+
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
             schema = add_additional_properties_false(schema)
@@ -534,25 +559,8 @@ class ClaudeCodeExtractProvider(Provider):
             if isolated is None:
                 returncode, stderr_tail = self._run_cli(cmd, workdir, request.example_id, lines)
             else:
-                from extract_bench.inference.providers.parse.anthropic import _ANTHROPIC_PRICING_PER_M
-
-                if self._api_key is None or self._model not in _ANTHROPIC_PRICING_PER_M:
-                    raise ProviderConfigError("Isolated Claude Code requires a priced model and Anthropic API key")
-                input_rate, output_rate, cached, write = _ANTHROPIC_PRICING_PER_M[self._model]
                 returncode, stderr_tail = isolated.run(
-                    proxy=stream_proxy(
-                        "https://api.anthropic.com/v1/messages",
-                        self._api_key,
-                        self._model,
-                        {
-                            "input": input_rate,
-                            "cached": cached,
-                            "output": output_rate,
-                            "write": write,
-                            "write_hour": 2 * input_rate,
-                        },
-                        self._max_cost_usd,
-                    ),
+                    proxy=self._inference_proxy(),
                     cmd=cmd,
                     env={
                         **CLAUDE_UPDATE_ENV,

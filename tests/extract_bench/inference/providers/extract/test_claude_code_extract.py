@@ -110,3 +110,28 @@ def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
     assert component[COST_USD] == expected[KNOWN_COST_USD]
     assert component[USAGE] == expected[USAGE]
     assert excinfo.value.debug_payload[COST_ACCOUNTING] == expected
+
+
+def test_haiku_interruption_keeps_the_latest_tiered_subtotal(tmp_path: Path) -> None:
+    from extract_bench.inference.agents.chat import Gateway, message_usage
+    from extract_bench.inference.agents.ledger import journal_bill
+
+    provider = ClaudeCodeExtractProvider("claude_code_extract", {"model": "claude-haiku-5-5", "api_key": "test"})
+    config = provider._inference_proxy().config
+    journal = tmp_path / "calls"
+    with Gateway(("127.0.0.1", 0), {**config, "remaining_s": 60}) as gateway, journal.open("wb") as output:
+        gateway.journal = output
+        gateway.record("a", "start")
+        for generated in (1, 100):
+            usage = {
+                "input_tokens": 1,
+                "cache_read_input_tokens": 90000,
+                "cache_creation_input_tokens": 10000,
+                "cache_creation": {"ephemeral_5m_input_tokens": 3000, "ephemeral_1h_input_tokens": 7000},
+                "output_tokens": generated,
+            }
+            gateway.record("a", "progress", **message_usage(usage, gateway.rates))
+    audit = journal_bill(journal, None, complete=False)
+    expected = 0.5 + 90000 * 0.05 + 3000 * 0.625 + 7000 + 100 * 2.5
+    assert audit["observed_usd"] == pytest.approx(expected / 1e6)
+    assert not audit["complete"]

@@ -109,11 +109,13 @@ cp .env.example .env
 
 ### Coding-agent setup
 
-These pipelines use a separately installed CLI to inspect documents and write extraction results with local tools. Run them in a container or VM: they execute shell commands without interactive approval, and evidence pipelines can have unrestricted shell access.
+For benchmark comparisons, follow [Isolated coding agents](isolated-agents.md)
+to run a pinned CLI with one document per container. The direct examples below
+run shell commands without interactive approval. Use a disposable environment
+free of unrelated credentials, reference files and other predictions. Direct
+runs can access the host filesystem, environment and network.
 
 Run the commands below from the repository root, with Node.js 22+ and npm installed. Replace `X.Y.Z` in each example with the exact CLI release to use. Each example runs the full public Pro dataset at concurrency 1; the benchmark downloads it automatically. For a single document, replace `--dataset pro` with `--file /path/to/document.pdf`, keeping its matching `document.test.json` beside it. Omit `--dataset pro` to use original ExtractBench.
-
-See [Isolated coding agents](isolated-agents.md) for Docker setup and [cost coverage](isolated-agents.md#cost-coverage) for how each pipeline measures spend.
 
 Set `harness_version` in pipeline config, or pass `--harness_version X.Y.Z` to `extract-bench run` or `extract-bench inference run`; the flag becomes part of the saved pipeline config. Claude Code, Codex (including DeepSeek/GLM variants), Gemini CLI, Antigravity CLI, pi, and Muse Code verify the installed executable before extraction and reject mismatches. Install the same exact release separately and use the matching `claude_bin`, `codex_bin`, `gemini_bin`, `agy_bin`, `pi_bin`, or `muse_bin` config key for a non-default installation. Each attempt records its version and executable in `traces/<harness>/*.harness.json`; successful outputs also include `raw_output.harness`. Probe failures retain a record with an unknown actual version and the error. For a rerun, install and require the original attempt's recorded version. Omitting the pin records the installed version without requiring one. KYNEX already verifies its fixed Git revision.
 
@@ -147,7 +149,7 @@ uv run extract-bench run codex_code_extract_gpt_5_5_low_evidence \
   --dataset pro --max_concurrent 1 --harness_version X.Y.Z
 ```
 
-The adapter reads `CODEX_API_KEY`, rather than the `OPENAI_API_KEY` used by direct API pipelines. Use a CLI release supporting `exec --json --ephemeral --ignore-user-config --ignore-rules`. The provider records and verifies the selected version. Evidence variants write page/box citations and use `danger-full-access`; non-evidence variants use `workspace-write`. The native estimate uses reported token usage.
+The adapter reads `CODEX_API_KEY`, rather than the `OPENAI_API_KEY` used by direct API pipelines. Use a CLI release supporting `exec --json --ephemeral --ignore-user-config --ignore-rules`. The provider records and verifies the selected version. All Docker variants use `danger-full-access` inside the container. In direct mode the built-in evidence variants use `danger-full-access` and the others use `workspace-write`. Direct Codex costs are estimates because a CLI turn can span several requests. Use [proxy accounting](isolated-agents.md#cost-coverage) for request-level pricing.
 
 #### Gemini CLI
 

@@ -283,6 +283,11 @@ class InferenceCLI:
             actual_output_dir = output_dir / (pipeline_name_override or pipeline_spec.pipeline_name)
             if isolated_image is not None and harness_version is not None:
                 settings = pipeline_spec.model_dump(mode="json")
+                if pipeline_spec.provider_name in {"gemini_cli_extract", "agy_extract"}:
+                    settings["google_endpoint"] = os.environ.get(
+                        "GOOGLE_GEMINI_BASE_URL", "https://generativelanguage.googleapis.com"
+                    ).rstrip("/")
+                    settings["google_headers"] = os.environ.get("GEMINI_CLI_CUSTOM_HEADERS", "")
                 if per_file_timeout is not None:
                     settings["per_file_timeout"] = per_file_timeout
                 image_id = pin_image(actual_output_dir, isolated_image, harness_version, settings=settings)

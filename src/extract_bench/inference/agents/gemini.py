@@ -19,7 +19,6 @@ from extract_bench.utils.gemini_pricing import cli_rates
 
 HEARTBEAT_INTERVAL_S = 15.0
 _SSE_FRAME_ENDS = (b"\n\n", b"\r\r", b"\r\n\r\n")
-_MAX_ERROR_MESSAGE_CHARS = 2000
 _WEB_TOOLS = {
     "googleSearch",
     "google_search",
@@ -30,17 +29,9 @@ _WEB_TOOLS = {
 }
 
 
-def native_error_chunk(status: int, body: bytes) -> bytes:
-    """Gemini-shaped error the SDK raises as ``ApiError(status)``; keeps the upstream message."""
-    text = body.decode("utf-8", errors="replace")
-    message = text
-    try:
-        parsed = json.loads(text)
-    except json.JSONDecodeError:
-        parsed = None
-    if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict):
-        message = str(parsed["error"].get("message") or text)
-    error = {"code": status, "message": message[:_MAX_ERROR_MESSAGE_CHARS], "status": f"HTTP_{status}"}
+def native_error_chunk(status: int) -> bytes:
+    """Upstream diagnostic bodies can echo credentials. Send only the HTTP status."""
+    error = {"code": status, "message": f"Upstream HTTP {status}", "status": f"HTTP_{status}"}
     return json.dumps({"error": error}).encode() + b"\n\n"
 
 
@@ -105,9 +96,11 @@ class Relay:
         self.disconnected = threading.Event()
         self.socket: socket.socket | None = None
 
-    def headers(self, status: int, content_type: str) -> None:
+    def headers(self, status: int, content_type: str, retry_after: str | None = None) -> None:
         self.handler.send_response(status)
         self.handler.send_header("Content-Type", content_type)
+        if retry_after is not None and retry_after.isdecimal():
+            self.handler.send_header("Retry-After", retry_after)
         self.handler.send_header("Connection", "close")
         self.handler.end_headers()
 
@@ -146,10 +139,10 @@ class Relay:
         except (BrokenPipeError, ConnectionResetError):
             self.disconnected.set()
             raise
-        except (OSError, http.client.HTTPException) as exc:
+        except (OSError, http.client.HTTPException):
             if self.early and not self.disconnected.is_set():
                 with suppress(OSError):
-                    self.cli.write(native_error_chunk(502, type(exc).__name__.encode()))
+                    self.cli.write(native_error_chunk(502))
             raise
         finally:
             done.set()
@@ -159,10 +152,17 @@ class Relay:
         """Yield a parsed frame payload and its original bytes, preserving SSE framing."""
         content_type = response.headers.get_content_type()
         if not self.early:
-            self.headers(response.status, content_type)
+            self.headers(response.status, content_type, response.getheader("Retry-After"))
         if response.status != 200:
             body = response.read()
-            self.cli.write(native_error_chunk(response.status, body) if self.early else body)
+            usage = None
+            with suppress(json.JSONDecodeError, UnicodeDecodeError):
+                error = json.loads(body)
+                if isinstance(error, dict):
+                    usage = error.get("usageMetadata")
+            # Keep measured usage on failed calls without forwarding the raw body.
+            payload = json.dumps({"usageMetadata": usage}).encode() if isinstance(usage, dict) else b""
+            yield payload, native_error_chunk(response.status)
         elif content_type == "text/event-stream":
             frame: list[bytes] = []
             for line in response:
@@ -171,7 +171,7 @@ class Relay:
                     data = b"\n".join(row[5:].strip() for row in frame if row.startswith(b"data:"))
                     yield data, b"".join(frame)
                     frame.clear()
-            if len(frame) > 0:
+            if len(frame) > 0 or response.length not in (0, None):
                 raise ValueError("incomplete_stream")
         else:
             data = response.read()

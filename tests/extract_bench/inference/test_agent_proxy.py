@@ -94,8 +94,10 @@ class Vendor(BaseHTTPRequestHandler):
                     {"type": "response.completed", "response": {"model": _MODEL, "usage": final}},
                 ]
             )
-            if scenario == MESSAGES and request["model"] == "interrupted":
-                chunks[0]["message"]["model"] = "interrupted"
+            if scenario == MESSAGES and request["model"] in {"interrupted", "partial"}:
+                chunks[0]["message"]["model"] = request["model"]
+                if request["model"] == "partial":
+                    chunks[1]["delta"] = {}
                 chunks.pop()
             if scenario == RESPONSES and request["model"] == "failed":
                 chunks[0]["type"] = "response.failed"
@@ -474,13 +476,15 @@ def test_responses_recognizes_only_the_configured_models_snapshot(
         )
 
 
+@pytest.mark.parametrize("model", ["interrupted", "partial"])
 def test_claude_usage_survives_missing_stop_without_claiming_complete_coverage(
+    model: str,
     proxy: tuple[Gateway, VendorServer],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     gateway, _ = proxy
     gateway.route = MESSAGES
-    gateway.model = "interrupted"
+    gateway.model = model
     gateway.rates = {"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
     gateway.limit = None
     request(gateway, MESSAGES, path=MESSAGES, model=gateway.model)

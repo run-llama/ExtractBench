@@ -377,7 +377,29 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
         raise ProviderConfigError("Unpinned results already exist. Use a fresh output directory.")
     # Store only the fingerprint. Configs can contain provider credentials.
     digest = hashlib.sha256(json.dumps(settings, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    # The Python image runs the bind-mounted gateway and pricing sources.
+    agents = Path(__file__).parent
+    sources = [agents / name for name in ("chat.py", "gemini.py", "translated.py", "ledger.py")]
+    sources.append(agents.parents[1] / "utils/gemini_pricing.py")
+    providers = agents.parent / "providers"
+    # Price tables and route selection live in provider modules. Hash actual
+    # source bytes so an installed wheel and checkout use the same check.
+    provider = settings.get("provider_name")
+    dependencies = {
+        "agy_extract": ["gemini_cli_extract"],
+        "codex_glm_extract": ["codex_code_extract", "codex_deepseek_extract"],
+        "codex_deepseek_extract": ["codex_code_extract", "deepseek_extract"],
+        "muse_code_extract": ["codex_code_extract"],
+    }
+    if isinstance(provider, str):
+        modules = dependencies.get(provider, [])
+        if provider != "codex_glm_extract":
+            modules = [provider, *modules]
+        sources.extend(providers / "extract" / (module + ".py") for module in modules)
+        if provider == "claude_code_extract":
+            sources.append(providers / "parse/anthropic.py")
     pin = {
+        "proxy_sha256": hashlib.sha256(b"".join(source.read_bytes() for source in sources)).hexdigest(),
         "image_id": image_id,
         "harness_version": version,
         "proxy_image": PROXY_IMAGE,
