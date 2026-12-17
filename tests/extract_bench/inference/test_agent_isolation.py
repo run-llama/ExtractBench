@@ -14,11 +14,18 @@ from unittest.mock import patch
 import pytest
 
 from extract_bench.inference.agents import runtime
-from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.ledger import AttemptLedger
 from extract_bench.inference.agents.runtime import IsolatedAgent, Proxy
 from extract_bench.inference.cost_accounting import AttemptCost, summarize_attempts
 from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import ProviderConfigError
+
+
+def settled(journal: Path) -> AttemptLedger:
+    ledger = AttemptLedger(journal)
+    with ledger.measure():
+        pass
+    return ledger
 
 
 @pytest.mark.parametrize(
@@ -35,7 +42,7 @@ def test_harness_cannot_veto_or_double_a_metered_bill(
         {"request_id": "a", "phase": "end", "reason": None},
     ]
     journal.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    accounting = record_agent_cost(journal, reported, {}, complete=complete)
+    accounting = settled(journal).report(reported, {}, complete=complete)
     assert accounting["cost_usd"] == 0.025
     assert accounting["_cost_complete"]
     assert accounting["proxy"]["cli_usd"] == reported
@@ -44,7 +51,7 @@ def test_harness_cannot_veto_or_double_a_metered_bill(
 
     with journal.open("a", encoding="utf-8") as stream:
         stream.write('{"request_id":')
-    assert not record_agent_cost(journal, reported, {}, complete=complete)["_cost_complete"]
+    assert not settled(journal).report(reported, {}, complete=complete)["_cost_complete"]
 
 
 def test_unpriced_proxy_request_excludes_cli_bill_from_runner_spend(tmp_path: Path) -> None:
@@ -52,7 +59,7 @@ def test_unpriced_proxy_request_excludes_cli_bill_from_runner_spend(tmp_path: Pa
     journal.write_text('{"request_id":"a","phase":"start"}\n', encoding="utf-8")
     attempt = AttemptCost()
     with bind_provider_event_sink(attempt.observe):
-        raw = record_agent_cost(journal, 1.25, {}, complete=True)
+        raw = settled(journal).report(1.25, {}, complete=True)
     assert raw["proxy"]["cli_usd"] == 1.25 and raw["proxy"]["cli_complete"]
     assert raw["cost_usd"] is None and not raw["_cost_complete"]
     assert raw["cost_source"] == "proxy"
@@ -70,7 +77,7 @@ def test_matching_cli_subtotal_cannot_hide_a_second_open_request(tmp_path: Path)
         {"request_id": "a", "phase": "end", "reason": None},
     ]
     journal.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-    accounting = record_agent_cost(journal, 0.025, {}, complete=True)
+    accounting = settled(journal).report(0.025, {}, complete=True)
     assert accounting["cost_usd"] == 0.025
     assert not accounting["_cost_complete"]
 
@@ -125,7 +132,7 @@ with urllib.request.urlopen("http://model-gateway:8080/v1/models",timeout=5) as 
                 "https://example.invalid/chat/completions",
                 "fixture-secret",
                 marker,
-                {},
+                runtime.PricePlan({}),
                 None,
                 translation={
                     "model": marker,
@@ -294,3 +301,17 @@ def test_alias_cannot_mix_isolated_settings_or_direct_outputs(tmp_path: Path) ->
     (output / "_agent.json").unlink()
     (output / "old.result.json").write_text("{}", encoding="utf-8")
     assert not reaches_dataset("low", True)
+
+
+def test_resume_detects_changed_runtime_even_with_same_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runtime, "resolve_image", lambda _: "same-image")
+    runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={})
+    read_bytes = Path.read_bytes
+
+    def changed(path: Path) -> bytes:
+        contents = read_bytes(path)
+        return contents + b"# changed" if path == Path(runtime.__file__) else contents
+
+    monkeypatch.setattr(Path, "read_bytes", changed)
+    with pytest.raises(ProviderConfigError, match="configuration changed"):
+        runtime.pin_image(tmp_path, "fixture", "1.0.0", settings={})

@@ -1,38 +1,28 @@
 from __future__ import annotations
 
 import json
-import subprocess
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from extract_bench.inference.agents.pricing import Meter, codex_plan
+
 pytest.importorskip("pypdf", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
 from extract_bench.inference.cost_contract import (
-    COMPLETE,
-    COST_COMPONENT_EVENT,
     COST_USD,
     RAW_COST_COMPLETE,
     RAW_COST_USAGE_OBSERVED,
 )
 from extract_bench.inference.events import bind_provider_event_sink
-from extract_bench.inference.providers.base import ProviderTransientError
 from extract_bench.inference.providers.extract import codex_code_extract
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
 
 Provider = codex_code_extract.CodexCodeExtractProvider
-
-
-@pytest.fixture(autouse=True)
-def mock_external_version_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    from extract_bench.inference.providers.extract.cli_harness import CliHarness
-
-    monkeypatch.setattr(CliHarness, "prepare", lambda *args, **kwargs: {"executable": "codex", "version": "0.123.0"})
 
 
 def _pipeline() -> PipelineSpec:
@@ -67,60 +57,6 @@ def _turn_completed(**usage_overrides: int) -> str:
     return json.dumps({"type": "turn.completed", "usage": usage})
 
 
-class _TrackingLines:
-    def __init__(self, lines: list[str]):
-        self._lines = [line if line.endswith("\n") else line + "\n" for line in lines]
-        self.consumed = 0
-
-    def __iter__(self) -> _TrackingLines:
-        return self
-
-    def __next__(self) -> str:
-        if self.consumed >= len(self._lines):
-            raise StopIteration
-        line = self._lines[self.consumed]
-        self.consumed += 1
-        return line
-
-
-class _FakeStdin:
-    def __init__(self) -> None:
-        self.text = ""
-        self.closed = False
-
-    def write(self, text: str) -> int:
-        self.text += text
-        return len(text)
-
-    def close(self) -> None:
-        self.closed = True
-
-
-class _FakePopen:
-    def __init__(self, lines: list[str], *, returncode: int = 0):
-        self.stdin = _FakeStdin()
-        self.stdout = _TrackingLines(lines)
-        self.returncode = returncode
-        self._done = False
-        self.terminate_called = False
-        self.kill_called = False
-
-    def wait(self, timeout: float | None = None) -> int:
-        self._done = True
-        return self.returncode
-
-    def poll(self) -> int | None:
-        return self.returncode if (self._done or self.terminate_called) else None
-
-    def terminate(self) -> None:
-        self.terminate_called = True
-        self._done = True
-
-    def kill(self) -> None:
-        self.kill_called = True
-        self._done = True
-
-
 def _png(tmp_path: Path) -> Path:
     source = tmp_path / "invoice.png"
     source.write_bytes(b"fake-image")
@@ -136,7 +72,7 @@ def test_build_cmd_has_expected_flags(tmp_path: Path) -> None:
 
     assert cmd[0] == "codex"
     assert cmd[cmd.index("--ask-for-approval") + 1] == "never"
-    assert cmd[cmd.index("--sandbox") + 1] == "workspace-write"
+    assert cmd[cmd.index("--sandbox") + 1] == "danger-full-access"
     assert cmd[cmd.index("--cd") + 1] == str(tmp_path)
     assert 'web_search="disabled"' in cmd
     assert "--disable" in cmd
@@ -151,16 +87,6 @@ def test_build_cmd_has_expected_flags(tmp_path: Path) -> None:
     assert "--output-schema" not in cmd
     assert cmd[cmd.index("--output-last-message") + 1] == str(tmp_path / "last_message.txt")
     assert cmd[-1] == "-"
-
-
-def test_build_cmd_supports_danger_full_access_sandbox(tmp_path: Path) -> None:
-    provider = Provider("codex_code_extract", {"model": "gpt-5.4", "sandbox": "danger-full-access"})
-    cmd = provider._build_cmd(
-        workdir=tmp_path,
-        last_message_path=tmp_path / "last_message.txt",
-    )
-
-    assert cmd[cmd.index("--sandbox") + 1] == "danger-full-access"
 
 
 def test_usage_from_events_sums_turns() -> None:
@@ -321,186 +247,10 @@ def test_estimate_cost_applies_long_context_uplift() -> None:
 
     expected = 50_000 / 1_000_000 * 5.00 + 250_000 / 1_000_000 * 0.50 + 10_000 / 1_000_000 * 22.50
     assert cost == pytest.approx(expected)
-    assert provider._pricing_snapshot(usage) == {
-        "pricing_basis": "openai_api_standard",
-        "long_context_applied": True,
-        "long_context_threshold_tokens": 272_000,
-        "input_price_per_1m": 5.00,
-        "cached_input_price_per_1m": 0.50,
-        "cache_write_price_per_1m": 5.00,
-        "output_price_per_1m": 22.50,
-    }
-
-
-def test_run_inference_reads_codex_output(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    fake = _FakePopen(
-        [
-            json.dumps({"type": "thread.started", "thread_id": "t"}),
-            json.dumps(
-                {"type": "item.completed", "item": {"type": "agent_message", "text": '{"invoice_number":"A1"}'}}
-            ),
-            _turn_completed(),
-        ]
-    )
-    captured: dict[str, Any] = {}
-
-    def factory(cmd: list[str], *args: Any, cwd: str | None = None, **kwargs: Any) -> _FakePopen:
-        captured["env"] = kwargs["env"]
-        assert cwd is not None
-        output_path = Path(cwd) / "output.json"
-        output_path.write_text(json.dumps({"invoice_number": "A1"}), encoding="utf-8")
-        return fake
-
-    monkeypatch.setattr(subprocess, "Popen", factory)
-    provider = Provider("codex_code_extract", {"model": "gpt-5.4", "api_key": "sk-test"})
-
-    raw = provider.run_inference(_pipeline(), _request(str(_png(tmp_path))))
-
-    assert fake.stdin.closed
-    assert "Extract structured data" in fake.stdin.text
-    assert raw.raw_output["data"] == {"invoice_number": "A1"}
-    assert raw.raw_output["usage"]["input_tokens"] == 1000
-    assert raw.raw_output["cost_usd"] > 0
-    assert raw.raw_output["pricing"]["long_context_applied"] is False
-    assert raw.raw_output["_config"]["pricing_basis"] == "openai_api_standard"
-    assert raw.raw_output["_config"]["sandbox"] == "workspace-write"
-    assert raw.raw_output["_last_message_tail"] == ""
-    assert captured["env"]["CODEX_API_KEY"] == "sk-test"
-
-
-@pytest.mark.parametrize("usage_case", ["missing", "partial", "zero"])
-def test_run_inference_preserves_codex_cost_coverage(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, usage_case: str
-) -> None:
-    lines = [json.dumps({"type": "thread.started"})]
-    match usage_case:
-        case "partial":
-            lines += [_turn_completed(), json.dumps({"type": "turn.started"})]
-        case "zero":
-            lines += [json.dumps({"type": "turn.completed", "usage": {"input_tokens": 0, "output_tokens": 0}})]
-
-    def fake_run(*args: Any) -> tuple[int, str]:
-        _, _, _, workdir, _, trace = args
-        trace.extend(lines)
-        (workdir / "output.json").write_text("{}", encoding="utf-8")
-        return 0, ""
-
-    monkeypatch.setattr(Provider, "_run_cli", fake_run)
-    provider = Provider("codex_code_extract", {"model": "gpt-5.4", "api_key": "sk-test"})
-    events: list[tuple[str, Mapping[str, Any]]] = []
-    with bind_provider_event_sink(lambda name, payload: events.append((name, payload))):
-        raw = provider.run_inference(_pipeline(), _request(str(_png(tmp_path)))).raw_output
-
-    expected_complete = usage_case == "zero"
-    assert raw[RAW_COST_COMPLETE] is expected_complete
-    if usage_case == "partial":
-        assert raw[COST_USD] > 0
-    else:
-        assert raw[COST_USD] == (0.0 if usage_case == "zero" else None)
-    ((name, component),) = events
-    assert name == COST_COMPONENT_EVENT
-    assert component[COMPLETE] is expected_complete
-    assert component[COST_USD] == raw[COST_USD]
-
-
-def test_a_run_longer_than_20_minutes_is_not_stopped_by_the_provider(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The provider used to kill the CLI at 20 minutes and the runner restarted the document from zero.
-    Only the run's per-file timeout may stop it now: here every clock reading is an hour later."""
-    fake = _FakePopen([json.dumps({"type": "thread.started", "thread_id": "t"}), _turn_completed()])
-
-    def factory(cmd: list[str], *args: Any, cwd: str | None = None, **kwargs: Any) -> _FakePopen:
-        assert cwd is not None
-        (Path(cwd) / "output.json").write_text(json.dumps({"invoice_number": "A1"}), encoding="utf-8")
-        return fake
-
-    monkeypatch.setattr(subprocess, "Popen", factory)
-    hours = iter(range(0, 10**9, 3600))
-    monkeypatch.setattr(time, "monotonic", lambda: float(next(hours)))
-
-    raw = Provider("codex_code_extract", {"api_key": "sk-test"}).run_inference(
-        _pipeline(), _request(str(_png(tmp_path)))
-    )
-
-    assert raw.raw_output["data"] == {"invoice_number": "A1"}
-    assert not fake.terminate_called
-
-
-def test_run_inference_rejects_bwrap_sandbox_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    fake = _FakePopen(
-        [
-            json.dumps({"type": "thread.started", "thread_id": "t"}),
-            json.dumps(
-                {
-                    "type": "item.completed",
-                    "item": {
-                        "type": "command_execution",
-                        "command": "/bin/sh -c true",
-                        "exit_code": 1,
-                        "status": "failed",
-                        "aggregated_output": "bwrap: Creating new namespace failed: nesting depth exceeded (ENOSPC)\n",
-                    },
-                }
-            ),
-            json.dumps(
-                {"type": "item.completed", "item": {"type": "agent_message", "text": '{"invoice_number":null}'}}
-            ),
-            _turn_completed(),
-        ]
-    )
-
-    def factory(cmd: list[str], *args: Any, cwd: str | None = None, **kwargs: Any) -> _FakePopen:
-        assert cwd is not None
-        (Path(cwd) / "output.json").write_text(json.dumps({"invoice_number": None}), encoding="utf-8")
-        return fake
-
-    monkeypatch.setattr(subprocess, "Popen", factory)
-    provider = Provider("codex_code_extract", {"model": "gpt-5.4"})
-
-    with pytest.raises(ProviderTransientError, match="sandbox failed"):
-        provider.run_inference(_pipeline(), _request(str(_png(tmp_path))))
-
-
-class _SpanRecorder:
-    def __init__(self, name: str, kwargs: dict[str, Any]):
-        self.name = name
-        self.kwargs = kwargs
-        self.logged: list[dict[str, Any]] = []
-
-    def __enter__(self) -> _SpanRecorder:
-        return self
-
-    def __exit__(self, *exc: Any) -> None:
-        return None
-
-    def log(self, **event: Any) -> None:
-        self.logged.append(event)
-
-
-class _RecordingTracer:
-    enabled = True
-
-    def __init__(self) -> None:
-        self.spans: list[_SpanRecorder] = []
-        self.flushed = 0
-
-    def span(self, name: str, **kwargs: Any) -> _SpanRecorder:
-        span = _SpanRecorder(name, kwargs)
-        self.spans.append(span)
-        return span
-
-    def flush(self) -> None:
-        self.flushed += 1
 
 
 def test_every_registered_codex_pipeline_has_a_pricing_row() -> None:
-    """An unpriced model reports $0.00 instead of failing, so guard the registry.
 
-    ``_pricing_for_model`` returns zeros on a miss, which is indistinguishable
-    from a genuinely free run in every downstream cost report. gpt-5.6-luna and
-    gpt-5.6-terra shipped that way until this test existed.
-    """
     from extract_bench.inference.pipelines import get_pipeline, list_pipelines
 
     unpriced = []
@@ -508,8 +258,8 @@ def test_every_registered_codex_pipeline_has_a_pricing_row() -> None:
         spec = get_pipeline(name)
         if spec.provider_name != "codex_code_extract":
             continue
-        model = spec.config.get("model", Provider.DEFAULT_MODEL)
-        if Provider._pricing_for_model(model) == (0.0, 0.0, 0.0):
+        model = spec.config["model"]
+        if codex_plan(spec.provider_name, model, spec.config).rates["input"] <= 0:
             unpriced.append(f"{name} (model={model})")
 
     assert not unpriced, "codex pipelines whose model has no pricing row (would report $0.00): " + ", ".join(unpriced)
@@ -560,6 +310,7 @@ def test_recompute_cost_leaves_codex_cost_alone_without_usage() -> None:
 
 @pytest.mark.parametrize(("vendor", "metered"), [("deepseek", True), ("glm", True), ("glm", False)])
 def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
+    agent_cli: Any,
     vendor: str,
     metered: bool,
     tmp_path: Path,
@@ -593,13 +344,10 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
         handler.wfile.write(json.dumps(reply).encode())
 
     provider_cls = CodexDeepSeekExtractProvider if vendor == "deepseek" else CodexGLMExtractProvider
-    provider = provider_cls(
-        f"codex_{vendor}_extract",
-        {"api_key": "fixture-key", "base_url": vendor_url(upstream), "thinking_type": "enabled"},
-    )
 
-    def run(cmd: list[str], prompt: str, workdir: Path, example_id: str, lines: list[str]) -> tuple[int, str]:
-        base = json.loads(next(arg.split("=", 1)[1] for arg in cmd if ".base_url=" in arg))
+    def run(url: str, *, cmd: list[str], workdir: Path, lines: list[str], **kwargs: Any) -> tuple[int, str]:
+        assert any("model-gateway" in arg for arg in cmd)
+        base = url + "/v1"
         with urlopen(base + "/models", timeout=5) as response:
             model = json.load(response)["models"][0]["slug"]
         data = json.dumps({"model": model, "input": "test", "stream": True}).encode()
@@ -615,7 +363,10 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
         (workdir / "output.json").write_text("{}", encoding="utf-8")
         return 0, ""
 
-    monkeypatch.setattr(provider, "_run_cli", run)
+    provider = provider_cls(
+        f"codex_{vendor}_extract",
+        {**agent_cli(run), "api_key": "fixture-key", "base_url": vendor_url(upstream), "thinking_type": "enabled"},
+    )
     request = _request(str(_png(tmp_path))).model_copy(update={"artifact_dir": str(tmp_path)})
     raw = provider.run_inference(_pipeline(), request).raw_output
     provider.recompute_cost(raw)
@@ -641,11 +392,11 @@ def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
     turn = _turn_completed(input_tokens=140000, cached_input_tokens=0, output_tokens=1000)
     usage, _, _ = provider._usage_accounting([turn, turn])
     assert provider._estimate_cost_usd(usage) == pytest.approx(0.73)
-    assert not provider._pricing_snapshot(usage)["long_context_applied"]
 
 
 def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
     tmp_path: Path,
+    local_proxy: Any,
     vendor_url: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -654,7 +405,6 @@ def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
     from urllib.request import urlopen
 
     from extract_bench.inference.agents.chat import Gateway
-    from extract_bench.inference.agents.runtime import local_proxy
 
     pytest.importorskip("openai")
     from extract_bench.inference.providers.extract.codex_deepseek_extract import CodexDeepSeekExtractProvider
@@ -719,10 +469,29 @@ def test_openai_per_request_tier_counts_all_cache_buckets_without_repricing_shor
                 "output_tokens": 100,
             }
             gateway.record(str(prompt), "start")
-            gateway.record(str(prompt), "usage", **response_usage(usage, gateway.rates))
+            gateway.record(str(prompt), "usage", **response_usage(usage))
             gateway.record(str(prompt), "end", reason=None)
     audit = journal_bill(journal, None, complete=False)
     short = 2000 * 2 + 260000 * 0.1 + 3000 * 2.5 + 7000 * 5 + 100 * 10
     long = 2001 * 4 + 260000 * 0.2 + 3000 * 5 + 7000 * 10 + 100 * 15
     assert audit["observed_usd"] == pytest.approx((short + long) / 1e6)
     assert audit["long_context_requests"] == 1 and audit["complete"]
+    replay = journal_bill(journal, None, complete=False, reprice=codex_plan("codex_code_extract", "gpt-6.1-sol", {}))
+    assert replay == audit
+
+
+@pytest.mark.parametrize("model", ["gpt-5.4", "gpt-5.4-2026-03-05"])
+def test_snapshot_and_alias_both_charge_session_premium(model: str) -> None:
+    meter = Meter(codex_plan("codex_code_extract", model, {}))
+    bill = meter.charge({"input": 300000, "output": 1000})
+    assert bill["cost_usd"] == pytest.approx(1.5225)
+
+
+def test_renormalization_cannot_replace_a_proxy_bill_or_infer_a_tier_from_turn_totals() -> None:
+    provider = Provider("codex_code_extract", {"model": "gpt-5.6-sol"})
+    for raw in [
+        {"cost_usd": 3.045, "usage": {"input_tokens": 300000, "output_tokens": 1000}},
+        {"cost_usd": 3.045, "proxy": {}, "usage": {"input_tokens": 1, "output_tokens": 1}},
+    ]:
+        provider.recompute_cost(raw)
+        assert raw["cost_usd"] == 3.045

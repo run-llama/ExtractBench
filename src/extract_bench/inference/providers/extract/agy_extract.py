@@ -1,21 +1,4 @@
-"""Agentic extraction through Google Antigravity CLI (`agy`) in Gemini API-key mode.
-
-Same harness shape, prompt and loopback recorder as ``gemini_cli_extract``: the
-document is staged in a temp workdir, the agent reads it with its own tools and
-writes ``./output.json``. Only the CLI differs:
-
-- ``modelProvider: "gemini"`` (passed with ``--settings``) selects API-key auth,
-  so no Google sign-in is needed. ``HOME`` points at a private directory because
-  agy keeps its state under ``~/.gemini``.
-- The prompt goes over stdin as one ``--input-format stream-json`` message; text
-  print mode only accepts the prompt on argv, where a large schema would not fit.
-- agy's model IDs carry the thinking level (``gemini-4-hydrogen-high``); its
-  requests reach the recorder as the base model, which prices them.
-- Web search is off, as in Gemini CLI. agy has no setting that removes a tool
-  (and ``permissions.deny`` does not apply under
-  ``--dangerously-skip-permissions``), so a global ``PreToolUse`` hook in the
-  private home denies ``search_web`` and browser tools before they run.
-"""
+"""Run Antigravity with a private home, API-key mode and web tools disabled."""
 
 from __future__ import annotations
 

@@ -16,7 +16,7 @@ from extract_bench.evaluation.runner import EvaluationRunner
 from extract_bench.evaluation.stats import build_cost_stats, build_failure_stats, build_operational_stats
 from extract_bench.inference import runner as runner_module
 from extract_bench.inference.agents import runtime
-from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.ledger import AttemptLedger
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
     ATTEMPTS,
@@ -175,7 +175,7 @@ def test_proxy_spend_survives_failed_collection_and_retry(tmp_path: Path, failur
                 outputs=["output.json"],
                 lines=[],
             )
-            bill = record_agent_cost(agent.journal, 99.0, {}, complete=code == 0)
+            bill = agent.ledger.report(99.0, {}, complete=code == 0)
             if code != 0:
                 raise ProviderPermanentError("nonzero exit")
             return bill
@@ -691,7 +691,10 @@ def test_output_error_keeps_the_independent_bill_in_the_attempt_audit(tmp_path: 
             encoding="utf-8",
         )
         usage = {"input_tokens": 3}
-        accounting = record_agent_cost(journal, 99, usage, complete=True)
+        ledger = AttemptLedger(journal)
+        with ledger.measure():
+            pass
+        accounting = ledger.report(99, usage, complete=True)
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             raise ProviderPermanentError("invalid output")
 

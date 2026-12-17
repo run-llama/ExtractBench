@@ -265,20 +265,15 @@ class InferenceCLI:
                 print(f"Error: {e}", file=sys.stderr)
                 return 1
 
-            if harness_version is not None:
-                if pipeline_spec.provider_name not in _CODING_AGENTS:
-                    raise ValueError("--harness_version requires a coding-agent pipeline")
+            if pipeline_spec.provider_name in _CODING_AGENTS:
+                if isolated_image is None or harness_version is None:
+                    raise ValueError("Coding agents require --isolated_image and --harness_version")
                 pipeline_spec = pipeline_spec.model_copy(
                     update={"config": {**pipeline_spec.config, HARNESS_VERSION: harness_version}},
                 )
-
-            if isolated_image is not None:
-                if pipeline_spec.provider_name not in _CODING_AGENTS:
-                    raise ValueError("--isolated_image requires a coding-agent pipeline")
-                if harness_version is None:
-                    raise ValueError("--isolated_image requires --harness_version")
-                # The runner resumes by filename. Keep direct CLI results out of this run.
                 output_dir = output_dir / "isolated"
+            elif isolated_image is not None or harness_version is not None:
+                raise ValueError("--isolated_image and --harness_version require a coding-agent pipeline")
 
             actual_output_dir = output_dir / (pipeline_name_override or pipeline_spec.pipeline_name)
             if isolated_image is not None and harness_version is not None:

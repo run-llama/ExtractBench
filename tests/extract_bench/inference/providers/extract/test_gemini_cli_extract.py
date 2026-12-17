@@ -1,8 +1,6 @@
 """Native request pricing and the child process's enforced gateway route."""
 
 import json
-import sys
-from collections import deque
 from pathlib import Path
 
 import pytest
@@ -72,29 +70,15 @@ def test_child_cannot_inherit_direct_google_credentials_or_bypass_recorder(tmp_p
     provider = GeminiCliExtractProvider("gemini_cli_extract")
     home = tmp_path / "home"
     home.mkdir()
-    lines = deque(maxlen=20)
-    script = "import os,json,sys;sys.stdin.read();print(json.dumps(dict(os.environ)))"
-    code, _ = provider._run_cli(
-        [sys.executable, "-c", script],
-        tmp_path,
-        home,
-        "doc",
-        lines,
-        "prompt",
-        base_url="http://127.0.0.1:12345",
-        tool_usage={"tool_counts": {}, "shell_commands": [], "failed_tool_calls": 0},
-    )
-    env = json.loads(lines[0])
-    assert code == 0
+    env = provider._cli_env(home, "http://127.0.0.1:12345")
     assert "must-not-reach-child" not in json.dumps(env)
     assert env["GOOGLE_GEMINI_BASE_URL"] == "http://127.0.0.1:12345"
     assert env["GEMINI_API_KEY"] == "local-recorder"
-    assert "127.0.0.1" in env["NO_PROXY"] and "example.test" in env["NO_PROXY"]
 
 
 @pytest.mark.parametrize("write_output", [True, False])
 def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
-    tmp_path, monkeypatch, write_output, vendor_url
+    tmp_path, monkeypatch, write_output, vendor_url, agent_cli
 ):
     """Exercise the public request/artifact boundary, subprocess protocol, normalizer and failure journal."""
     from pypdf import PdfWriter
@@ -122,27 +106,28 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
 
     monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", vendor_url(upstream) + "/genai")
     pipeline = get_pipeline("gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence")
+
+    def cli(url, *, workdir, home_files, lines, **job):
+        from urllib.request import urlopen
+
+        settings = json.loads(home_files[".gemini/settings.json"])
+        assert {"web_fetch", "google_web_search"} <= set(settings["tools"]["exclude"])
+        with urlopen(url + "/v1beta/models/gemini-4-argon:generateContent", data=b"{}", timeout=5) as response:
+            response.read()
+        if write_output:
+            (workdir / "output.json").write_text('{"name":"example"}', encoding="utf-8")
+        (workdir / "citations.json").write_text(
+            '[{"field_path":"name","page":1,"bbox":[0.1,0.2,0.3,0.4]}]', encoding="utf-8"
+        )
+        lines.append(json.dumps({"type": "result", "status": "success", "stats": {}}))
+        return 0, ""
+
+    pipeline = pipeline.model_copy(update={"config": {**pipeline.config, **agent_cli(cli)}})
     provider = create_provider(pipeline)
     source = tmp_path / "doc.pdf"
     writer = PdfWriter()
     writer.add_blank_page(width=100, height=100)
     writer.write(source)
-    script = """
-import json, os, sys, urllib.request
-from pathlib import Path
-sys.stdin.read()
-settings = json.loads((Path(os.environ["GEMINI_CLI_HOME"]) / ".gemini/settings.json").read_text(encoding="utf-8"))
-assert {"web_fetch", "google_web_search"} <= set(settings["tools"]["exclude"])
-url = os.environ["GOOGLE_GEMINI_BASE_URL"] + "/v1beta/models/gemini-4-argon:generateContent"
-with urllib.request.urlopen(urllib.request.Request(url, data=b'{}')) as response:
-    response.read()
-if sys.argv[1] == "True":
-    Path("output.json").write_text('{"name":"example"}')
-Path("citations.json").write_text('[{"field_path":"name","page":1,"bbox":[0.1,0.2,0.3,0.4]}]')
-print(json.dumps({"type":"result", "status":"success", "stats":{}}))
-"""
-    monkeypatch.setattr(provider._harness, "prepare", lambda *args, **kwargs: {"executable": sys.executable})
-    monkeypatch.setattr(provider, "_build_cmd", lambda: [sys.executable, "-c", script, str(write_output)])
     runner = InferenceRunner(provider, pipeline, tmp_path / "output", max_concurrent=1, use_rich=False)
     request = InferenceRequest(
         example_id="group/doc",

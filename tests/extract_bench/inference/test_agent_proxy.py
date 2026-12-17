@@ -10,6 +10,7 @@ import socket
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Network
 from pathlib import Path
@@ -300,9 +301,11 @@ def test_native_stream_prices_cached_writes_and_final_output_once(
 ) -> None:
     gateway, _ = proxy
     gateway.route = route
-    gateway.rates = {"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
+    gateway.meter.plan = replace(
+        gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
+    )
     if route == RESPONSES:
-        gateway.threshold = 8
+        gateway.meter.plan = replace(gateway.meter.plan, session_threshold=8)
     status, body = request(gateway, route, path=route)
     assert status == 200 and b"[DONE]" not in body
     assert (b"message_stop" if route == MESSAGES else b"response.completed") in body
@@ -320,14 +323,14 @@ def test_muse_tier_depends_on_one_request_including_cache_hits(
     gateway, _ = proxy
     gateway.route = RESPONSES
     gateway.limit = None
-    gateway.rates = {"input": 2, "cached": 1, "write": 2, "output": 10}
-    premium = {key: rate * 3 for key, rate in gateway.rates.items()}
-    gateway.request_tier = (9, premium)
+    gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 2, "output": 10})
+    premium = {key: rate * 3 for key, rate in gateway.meter.plan.rates.items()}
+    gateway.meter.plan = replace(gateway.meter.plan, request_tier=(9, premium))
     for _ in range(2):
         assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
     normal = (7 * 2 + 2 + 7 * 10) / 1e6
     assert reconcile(events(capsys), None)["observed_usd"] == pytest.approx(2 * normal)
-    gateway.request_tier = (8, premium)
+    gateway.meter.plan = replace(gateway.meter.plan, request_tier=(8, premium))
     assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
     assert reconcile(events(capsys), None)["observed_usd"] == pytest.approx(3 * normal)
 
@@ -438,8 +441,8 @@ def test_codex_long_context_requires_one_long_prompt_and_then_prices_the_full_se
 ) -> None:
     gateway, _ = proxy
     gateway.route = RESPONSES
-    gateway.threshold = 9
-    gateway.rates = {"input": 2, "cached": 1, "write": 3, "output": 10}
+    gateway.meter.plan = replace(gateway.meter.plan, session_threshold=9)
+    gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "output": 10})
     gateway.limit = 0.0002
     for _ in range(2):
         assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
@@ -447,7 +450,7 @@ def test_codex_long_context_requires_one_long_prompt_and_then_prices_the_full_se
     assert not reconcile(short, None)["session_uplift"]
     assert reconcile(short, None)["observed_usd"] == pytest.approx(2 * 89 / 1e6)
     assert not gateway.stopped.is_set()
-    gateway.threshold = 8
+    gateway.meter.plan = replace(gateway.meter.plan, session_threshold=8)
     assert request(gateway, RESPONSES, path=RESPONSES)[0] == 200
     audit = reconcile(short + events(capsys), None)
     assert audit["session_uplift"] and audit["observed_usd"] == pytest.approx(3 * 143 / 1e6)
@@ -461,7 +464,7 @@ def test_responses_recognizes_only_the_configured_models_snapshot(
     gateway, _ = proxy
     gateway.route = RESPONSES
     gateway.model = "gpt-5.4"
-    gateway.rates = {"input": 2, "cached": 1, "write": 3, "output": 10}
+    gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "output": 10})
     gateway.limit = None
     assert request(gateway, RESPONSES, path=RESPONSES, model="gpt-5.4-2026-03-05")[0] == 400
     _, body = request(gateway, RESPONSES, path=RESPONSES, model=gateway.model)
@@ -472,7 +475,6 @@ def test_responses_recognizes_only_the_configured_models_snapshot(
             RESPONSES,
             {"type": "response.completed", "response": {"model": "gpt-5.4-mini"}},
             gateway.model,
-            gateway.rates,
         )
 
 
@@ -485,7 +487,9 @@ def test_claude_usage_survives_missing_stop_without_claiming_complete_coverage(
     gateway, _ = proxy
     gateway.route = MESSAGES
     gateway.model = model
-    gateway.rates = {"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
+    gateway.meter.plan = replace(
+        gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "write_hour": 4, "output": 10}
+    )
     gateway.limit = None
     request(gateway, MESSAGES, path=MESSAGES, model=gateway.model)
     audit = reconcile(events(capsys), None)
@@ -501,7 +505,7 @@ def test_failed_response_retains_known_charge_without_claiming_success(
     gateway, _ = proxy
     gateway.route = RESPONSES
     gateway.model = "failed"
-    gateway.rates = {"input": 2, "cached": 1, "write": 3, "output": 10}
+    gateway.meter.plan = replace(gateway.meter.plan, rates={"input": 2, "cached": 1, "write": 3, "output": 10})
     request(gateway, RESPONSES, path=RESPONSES, model="failed")
     audit = reconcile(events(capsys), None)
     assert audit["observed_usd"] == pytest.approx(89e-6) and not audit["complete"]

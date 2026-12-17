@@ -284,8 +284,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
     # Coding agents driving extraction (agentic CLI loops)
     # =========================================================================
 
-    # These run a model-driven CLI agent on your machine against benchmark
-    # documents. Run them in a container or VM.
+    # The runner requires a pinned CLI and a fresh container per document.
     register_fn(
         _pipeline_spec(
             pipeline_name="gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence",
@@ -359,7 +358,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": _model,
                     "reasoning_effort": _reasoning_effort,
-                    "sandbox": "workspace-write",
                     "max_cost_usd": 5.00,
                 },
             )
@@ -377,7 +375,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": _model,
                     "reasoning_effort": "low",
-                    "sandbox": "danger-full-access",
                     "max_cost_usd": 5.00,
                     "evidence_mode": True,
                 },
@@ -391,7 +388,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={
                 "model": "gpt-5.6-luna",
                 "reasoning_effort": "medium",
-                "sandbox": "danger-full-access",
                 "max_cost_usd": None,
                 "evidence_mode": True,
             },
@@ -414,7 +410,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                     config={
                         "model": _gpt6_model,
                         "reasoning_effort": _reasoning_effort,
-                        "sandbox": "danger-full-access",
                         "max_cost_usd": None,
                         "evidence_mode": True,
                     },
@@ -439,7 +434,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": "gpt-6-luna",
                     "reasoning_effort": _reasoning_effort,
-                    "sandbox": "danger-full-access",
                     "max_cost_usd": None,
                     "evidence_mode": True,
                     "extra_instructions": _luna_prompt_opt_instructions,

@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import math
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import record_response_cost
+from extract_bench.inference.agents.pricing import Meter, PricePlan
 from extract_bench.inference.cost_contract import (
     COMPLETE,
     COST_ATTEMPT_EVENT,
@@ -22,15 +23,6 @@ from extract_bench.inference.cost_contract import (
 from extract_bench.inference.events import emit_provider_event
 
 PROXY_JOURNAL = "proxy_journal"
-
-
-def begin_proxy_attempt(journal: Path) -> None:
-    # Persist the pointer before the listener can send a paid request. The
-    # settled audit replaces it when the listener exits normally.
-    emit_provider_event(
-        COST_ATTEMPT_EVENT,
-        **{KNOWN_COST_USD: None, COMPLETE: False, USAGE: {PROXY_JOURNAL: journal.name}},
-    )
 
 
 def compare_bills(
@@ -62,17 +54,15 @@ def reconcile(
             requests[event["request_id"]].append(event)
     rejected = unresolved = 0
     charges = []
+    long_requests = 0
     for rows in requests.values():
         # Some providers send cumulative usage updates before EOF. Recover the last known
         # amount if the stream or worker dies before the final usage event.
         phases = [row["phase"] for row in rows if row["phase"] != "progress"]
-        amounts = [row["cost_usd"] for row in rows if row["phase"] == "usage"]
-        if len(amounts) > 0:
-            charges.append(amounts[0])
-        else:
-            progress = [row["cost_usd"] for row in rows if row["phase"] == "progress"]
-            if len(progress) > 0:
-                charges.append(progress[-1])
+        bill = next((row for row in reversed(rows) if row["phase"] in {"usage", "progress"}), None)
+        if bill is not None:
+            charges.append(bill["cost_usd"])
+            long_requests += int(bill.get("long_context") is True)
         if phases == ["start", "end"] and len(rows) == 2 and rows[-1]["upstream_status"] == 429:
             rejected += 1
         elif phases != ["start", "usage", "end"] or rows[-1]["reason"] is not None:
@@ -83,49 +73,53 @@ def reconcile(
         "http_429": rejected,
         "unresolved": unresolved,
         "truncated": truncated,
-        "long_context_requests": sum(row.get("long_context") is True for row in events if row["phase"] == "usage"),
+        "long_context_requests": long_requests,
         "session_uplift": any("session_uplift_usd" in event for event in events),
         **compare_bills(total, reported, meter_complete=unresolved == 0 and not truncated, cli_complete=cli_complete),
     }
 
 
-def record_agent_cost(
-    journal: Path | None,
-    reported: float | None,
-    usage: Mapping[str, Any],
-    *,
-    complete: bool,
+class AttemptLedger:
+    """Settle once at listener shutdown, before output collection or CLI parsing."""
+
+    def __init__(self, journal: Path) -> None:
+        self.journal = journal
+        self.audit: dict[str, Any] | None = None
+
+    @contextmanager
+    def measure(self) -> Generator[None]:
+        emit_provider_event(
+            COST_ATTEMPT_EVENT,
+            **{KNOWN_COST_USD: None, COMPLETE: False, USAGE: {PROXY_JOURNAL: self.journal.name}},
+        )
+        try:
+            yield
+        finally:
+            self.audit = journal_bill(self.journal, None, complete=False)
+            self._publish(self.audit, {})
+
+    def _publish(self, audit: Mapping[str, Any], usage: Mapping[str, Any]) -> None:
+        emit_provider_event(
+            COST_ATTEMPT_EVENT,
+            **{KNOWN_COST_USD: audit["observed_usd"], COMPLETE: audit["complete"], USAGE: {**usage, "proxy": audit}},
+        )
+
+    def report(self, reported: float | None, usage: Mapping[str, Any], *, complete: bool) -> dict[str, Any]:
+        """Attach diagnostics to the settled attempt. CLI data can never change the bill."""
+        if self.audit is None:
+            raise RuntimeError("The proxy must finish before reading its bill")
+        cost = self.audit["observed_usd"]
+        comparison = compare_bills(cost, reported, meter_complete=self.audit["complete"], cli_complete=complete)
+        audit = {**self.audit, **comparison}
+        self._publish(audit, usage)
+        return {COST_USD: cost, RAW_COST_COMPLETE: audit["complete"], "proxy": audit, COST_SOURCE: "proxy"}
+
+
+def journal_bill(
+    journal: Path, reported: float | None, *, complete: bool, reprice: PricePlan | None = None
 ) -> dict[str, Any]:
-    """Use native prices only for direct runs without an independent recorder."""
-    if journal is None:
-        return {**record_response_cost(reported, usage, complete=complete), COST_SOURCE: "cli"}
-    return record_proxy_attempt(journal, reported, usage, complete=complete)
-
-
-def record_proxy_attempt(
-    journal: Path,
-    reported: float | None,
-    usage: Mapping[str, Any],
-    *,
-    complete: bool,
-) -> dict[str, Any]:
-    """Settle the journal at listener shutdown, then enrich the same attempt with CLI diagnostics."""
-    audit = journal_bill(journal, reported, complete=complete)
-    # A new component would reopen a settled attempt. Both reports describe
-    # the entire journal, even if the CLI failed before producing usage.
-    emit_provider_event(
-        COST_ATTEMPT_EVENT,
-        **{KNOWN_COST_USD: audit["observed_usd"], COMPLETE: audit["complete"], USAGE: {**usage, "proxy": audit}},
-    )
-    return {
-        COST_USD: audit["observed_usd"],
-        RAW_COST_COMPLETE: audit["complete"],
-        "proxy": audit,
-        COST_SOURCE: "proxy",
-    }
-
-
-def journal_bill(journal: Path, reported: float | None, *, complete: bool) -> dict[str, Any]:
+    """Recover recorded amounts, or replay the counters with an explicit replacement rate plan."""
+    meter = Meter(reprice) if reprice is not None else None
     truncated = False
     rows = []
     if journal.is_file():
@@ -135,5 +129,10 @@ def journal_bill(journal: Path, reported: float | None, *, complete: bool) -> di
                     # Cancellation during a write leaves the last call open.
                     truncated = True
                     break
-                rows.append(json.loads(line))
+                row = json.loads(line)
+                if meter is not None and row["phase"] in {"progress", "usage"}:
+                    row.pop("long_context", None)
+                    row.pop("session_uplift_usd", None)
+                    row.update(meter.charge(row["tokens"], model=row.get("model")))
+                rows.append(row)
     return reconcile(rows, reported, cli_complete=complete, truncated=truncated)

@@ -1,18 +1,4 @@
-"""Agentic extraction provider that shells out to the pi coding agent CLI (`pi -p`).
-
-Same harness shape as ``claude_code_extract`` / ``codex_code_extract``: each
-document is copied into an isolated temporary workdir, the agent is asked to
-inspect that local file with shell tools and write ``./output.json``, and the
-result is normalized through the standard Extract output path.
-
-Each document gets a private pi home and a models.json entry for the
-OpenAI-compatible endpoint. Direct runs use pi's per-turn dollar amounts
-computed from that entry. In isolated runs the proxy prices the requests
-at the configured rates and pi's amounts serve as a cross-check.
-
-Each document gets one CLI run with no time limit of its own; the runner's
-per-file deadline cancels it through ``cancel``.
-"""
+"""Run pi in Docker and compare its per-turn dollar totals with proxy usage."""
 
 from __future__ import annotations
 
@@ -20,16 +6,13 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import tempfile
-import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.ledger import record_agent_cost
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, chat_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
@@ -86,9 +69,6 @@ _TRANSIENT_KEYWORDS = (
     "socket hang up",
 )
 
-# pi gates model availability on "auth configured", so an endpoint without auth
-# still needs a non-empty key.
-_API_KEY_PLACEHOLDER = "unused"
 _PRICE_KEYS = ("input_price_per_1m", "output_price_per_1m", "cache_read_price_per_1m")
 
 
@@ -249,10 +229,8 @@ class PiExtractProvider(Provider):
         self._base_url: str = self.base_config["base_url"]
         self._wire_api: str = self.base_config.get("wire_api", self.DEFAULT_WIRE_API)
         self._provider_label: str = self.base_config.get("provider_label", self.DEFAULT_PROVIDER_LABEL)
-        # Key resolution: explicit config value, then the env var the pipeline
-        # names, then the non-empty placeholder pi requires.
         self._api_key_env: str = str(self.base_config.get("api_key_env") or "PI_EXTRACT_API_KEY")
-        self._api_key: str = self.base_config.get("api_key") or os.getenv(self._api_key_env) or _API_KEY_PLACEHOLDER
+        self._api_key: str = self.base_config.get("api_key") or os.getenv(self._api_key_env) or ""
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd", self.DEFAULT_MAX_COST_USD)
         self._max_tokens: int = int(self.base_config["max_tokens"])
         self._context_window: int = int(self.base_config["context_window"])
@@ -280,9 +258,6 @@ class PiExtractProvider(Provider):
         self._output_price_per_1m: float = float(self.base_config["output_price_per_1m"])
         self._cache_read_price_per_1m: float = float(self.base_config["cache_read_price_per_1m"])
 
-        self._procs: dict[str, subprocess.Popen[str]] = {}
-        self._procs_lock = threading.Lock()
-
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
             schema = add_additional_properties_false(schema)
@@ -309,7 +284,7 @@ class PiExtractProvider(Provider):
             + (f"\n\n{self._extra_instructions}" if self._extra_instructions else "")
         )
 
-    def _build_models_json(self, *, isolated: bool = False) -> dict[str, Any]:
+    def _build_models_json(self) -> dict[str, Any]:
         """Per-request pi provider config, written to a per-request PI_CODING_AGENT_DIR."""
         model_entry: dict[str, Any] = {
             "id": self._model,
@@ -330,9 +305,9 @@ class PiExtractProvider(Provider):
         return {
             "providers": {
                 self._provider_label: {
-                    "baseUrl": BASE_URL if isolated else self._base_url,
+                    "baseUrl": BASE_URL,
                     "api": self._wire_api,
-                    "apiKey": "local-proxy" if isolated else self._api_key or _API_KEY_PLACEHOLDER,
+                    "apiKey": "local-proxy",
                     "models": [model_entry],
                 }
             }
@@ -363,71 +338,6 @@ class PiExtractProvider(Provider):
             "-p",
         ]
 
-    def _run_cli(
-        self,
-        cmd: list[str],
-        workdir: Path,
-        pi_home: Path,
-        example_id: str,
-        lines: list[str],
-        prompt: str,
-    ) -> tuple[int, str]:
-        """Run the CLI with no time limit of its own; the runner's per-file deadline cancels it."""
-        env = {**os.environ, "PI_CODING_AGENT_DIR": str(pi_home)}
-
-        # stderr -> file, never an undrained PIPE (see claude_code_extract).
-        stderr_path = pi_home.parent / "pi_stderr.log"
-        try:
-            errf: Any = open(stderr_path, "w", encoding="utf-8")
-        except OSError:
-            errf = None
-
-        try:
-            try:
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(workdir),
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=errf if errf is not None else subprocess.DEVNULL,
-                    text=True,
-                    env=env,
-                )
-            except FileNotFoundError as e:
-                raise ProviderConfigError(
-                    f"pi CLI not found (tried '{self._pi_bin}'). Install "
-                    f"@earendil-works/pi-coding-agent and ensure it is on PATH: {e}"
-                ) from e
-
-            with self._procs_lock:
-                self._procs[example_id] = proc
-
-            # Hand pi the prompt and close stdin so it stops waiting for more.
-            if proc.stdin is not None:
-                try:
-                    proc.stdin.write(prompt)
-                except BrokenPipeError:
-                    pass  # pi died early; the returncode check below reports it
-                finally:
-                    proc.stdin.close()
-
-            try:
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\n")
-                    if line:
-                        lines.append(line)
-                proc.wait()
-            finally:
-                self._terminate(proc)
-                with self._procs_lock:
-                    self._procs.pop(example_id, None)
-
-            return int(proc.returncode if proc.returncode is not None else 0), self._read_tail(stderr_path)
-        finally:
-            if errf is not None:
-                errf.close()
-
     @staticmethod
     def _read_tail(path: Path, max_chars: int = 4000) -> str:
         try:
@@ -435,16 +345,6 @@ class PiExtractProvider(Provider):
         except OSError:
             return ""
         return text[-max_chars:]
-
-    @staticmethod
-    def _terminate(proc: subprocess.Popen[str]) -> None:
-        if proc.poll() is not None:
-            return
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
 
     def _raise_for_status(self, returncode: int, summary: PiEventSummary, stderr_tail: str = "") -> None:
         error_messages = summary.error_messages
@@ -472,11 +372,7 @@ class PiExtractProvider(Provider):
 
     def _pricing_snapshot(self) -> dict[str, Any]:
         return {
-            "pricing_basis": (
-                "token_usage_at_configured_rates"
-                if self.base_config.get("isolated_image") is not None
-                else "pi_reported_cost_from_models_json_rates"
-            ),
+            "pricing_basis": "token_usage_at_configured_rates",
             "input_price_per_1m": self._input_price_per_1m,
             "output_price_per_1m": self._output_price_per_1m,
             "cache_read_price_per_1m": self._cache_read_price_per_1m,
@@ -521,7 +417,7 @@ class PiExtractProvider(Provider):
             raise ProviderPermanentError(f"{type(self).__name__} currently supports PDFs only, got {src.suffix}")
 
         started_at = datetime.now()
-        harness, isolated, journal = self._harness.prepare_attempt(
+        harness, isolated = self._harness.prepare_attempt(
             pipeline,
             request,
             self.base_config.get("isolated_image"),
@@ -536,16 +432,9 @@ class PiExtractProvider(Provider):
             output_path = workdir / "output.json"
             shutil.copy2(src, workdir / staged_name)
 
-            # Per-request pi home beside the workdir: concurrent requests never
-            # share provider config and the agent never sees the key file.
-            pi_home = Path(tmp) / "pi-home" / "agent"
-            pi_home.mkdir(parents=True)
-            models = json.dumps(self._build_models_json(isolated=isolated is not None), indent=2)
-            (pi_home / "models.json").write_text(models, encoding="utf-8")
-
+            models = json.dumps(self._build_models_json())
             prompt = self._build_prompt(schema, staged_name)
             cmd = self._build_cmd()
-            cmd[0] = str(harness["executable"])
             execution_budget().remaining()
 
             lines: list[str] = []
@@ -556,30 +445,28 @@ class PiExtractProvider(Provider):
             summary: PiEventSummary | None = None
             accounting: dict[str, Any] | None = None
             try:
-                if isolated is None:
-                    returncode, stderr_tail = self._run_cli(cmd, workdir, pi_home, request.example_id, lines, prompt)
-                else:
-                    if self._wire_api != "openai-completions":
-                        raise ProviderConfigError("This proxy requires openai-completions")
-                    returncode, stderr_tail = isolated.run(
-                        proxy=chat_proxy(
-                            self.base_config,
-                            self._base_url.rstrip("/") + "/chat/completions",
-                            self._api_key,
-                            self._max_cost_usd,
-                        ),
-                        cmd=cmd,
-                        env={"PI_CODING_AGENT_DIR": str(HOME / "agent")},
-                        prompt=prompt,
-                        workdir=workdir,
-                        inputs=[staged_name],
-                        home_files={"agent/models.json": models},
-                        outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
-                        lines=lines,
-                    )
+                if self._api_key == "":
+                    raise ProviderConfigError(f"Set {self._api_key_env} for pi")
+                if self._wire_api != "openai-completions":
+                    raise ProviderConfigError("This proxy requires openai-completions")
+                returncode, stderr_tail = isolated.run(
+                    proxy=chat_proxy(
+                        self.base_config,
+                        self._base_url.rstrip("/") + "/chat/completions",
+                        self._api_key,
+                        self._max_cost_usd,
+                    ),
+                    cmd=cmd,
+                    env={"PI_CODING_AGENT_DIR": str(HOME / "agent")},
+                    prompt=prompt,
+                    workdir=workdir,
+                    inputs=[staged_name],
+                    home_files={"agent/models.json": models},
+                    outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                    lines=lines,
+                )
                 summary = summarize_pi_events(lines)
-                accounting = record_agent_cost(
-                    journal,
+                accounting = isolated.ledger.report(
                     summary.cost["total"] if summary.cost_observed else None,
                     summary.usage,
                     complete=summary.cost_complete and returncode == 0 and len(summary.error_messages) == 0,
@@ -609,12 +496,7 @@ class PiExtractProvider(Provider):
                     payload.update(exc.debug_payload)
                 exc.debug_payload = payload
                 if accounting is None:
-                    accounting = record_agent_cost(
-                        journal,
-                        summary.cost["total"] if summary.cost_observed else None,
-                        summary.usage,
-                        complete=False,
-                    )
+                    raise
                 with preserve_cost_on_error({**accounting, USAGE: summary.usage}):
                     raise
 
@@ -664,12 +546,3 @@ class PiExtractProvider(Provider):
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         return normalize_extract_result(raw_result)
-
-    def cancel(self, example_id: str) -> bool:
-        probe_cancelled = self._harness.cancel(example_id)
-        with self._procs_lock:
-            proc = self._procs.get(example_id)
-        if proc is None:
-            return probe_cancelled
-        self._terminate(proc)
-        return True

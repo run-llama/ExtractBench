@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -39,7 +40,6 @@ def test_evidence_pipeline_configs_match_measured_agent_settings() -> None:
         assert evidence.config == {
             **by_name["codex_code_extract_gpt_5_5_low"].config,
             "model": model,
-            "sandbox": "danger-full-access",
             "evidence_mode": True,
         }
 
@@ -47,7 +47,6 @@ def test_evidence_pipeline_configs_match_measured_agent_settings() -> None:
     assert luna.config == {
         "model": "gpt-5.6-luna",
         "reasoning_effort": "medium",
-        "sandbox": "danger-full-access",
         "max_cost_usd": None,
         "evidence_mode": True,
     }
@@ -113,41 +112,37 @@ def test_evidence_reaches_normalized_output(
     provider_class: type,
     citations_content: str | None,
     expected_citations: int,
-    monkeypatch: pytest.MonkeyPatch,
+    agent_cli: Callable[..., dict[str, str]],
     tmp_path: Path,
 ) -> None:
     source = tmp_path / "invoice.png"
     source.write_bytes(b"image")
-    config = {"model": "claude-opus-4-8" if provider_class is ClaudeCodeExtractProvider else "gpt-5.5"}
-    config["evidence_mode"] = True
-    provider = provider_class("agent", config)
+
+    def cli(url: str, *, workdir: Path, lines: list[str], outputs: list[str], **job: object) -> tuple[int, str]:
+        assert "citations.json" in outputs
+        (workdir / "output.json").write_text('{"invoice_number":"INV-1"}', encoding="utf-8")
+        if citations_content is not None:
+            (workdir / "citations.json").write_text(citations_content, encoding="utf-8")
+        if provider_class is ClaudeCodeExtractProvider:
+            lines.append('{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.01}')
+        return 0, ""
+
+    provider_name = "claude_code_extract" if provider_class is ClaudeCodeExtractProvider else "codex_code_extract"
+    config = {**agent_cli(cli), "api_key": "test", "evidence_mode": True}
+    provider = provider_class(provider_name, config)
     pipeline = PipelineSpec(
         pipeline_name="agent_evidence",
-        provider_name="agent",
+        provider_name=provider_name,
         product_type=ProductType.EXTRACT,
         config=config,
     )
     request = InferenceRequest(
         example_id="invoice",
+        artifact_dir=str(tmp_path),
         source_file_path=str(source),
         product_type=ProductType.EXTRACT,
         schema_override={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
     )
-
-    def run_cli(*args: object) -> tuple[int, str]:
-        workdir = next(arg for arg in args if isinstance(arg, Path) and arg.is_dir())
-        (workdir / "output.json").write_text('{"invoice_number": "INV-1"}')
-        if citations_content is not None:
-            (workdir / "citations.json").write_text(citations_content)
-        return 0, ""
-
-    monkeypatch.setattr(provider, "_run_cli", run_cli)
-    monkeypatch.setattr(provider, "_raise_for_status", lambda *args: None)
-    monkeypatch.setattr(provider._harness, "prepare", lambda *args: {"executable": "unused"})
-    if provider_class is ClaudeCodeExtractProvider:
-        monkeypatch.setattr(provider, "_parse_result_event", lambda lines: {"usage": {}, "total_cost_usd": 0.01})
-    else:
-        monkeypatch.setattr(provider, "_raise_for_sandbox_failures", lambda lines: None)
 
     raw = provider.run_inference(pipeline, request)
     result = provider.normalize(raw)

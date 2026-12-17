@@ -22,15 +22,12 @@ from typing import Any, BinaryIO, cast
 from urllib.parse import urlsplit
 
 from extract_bench.inference.agents import gemini, translated
-from extract_bench.utils.gemini_pricing import cost_from_request_usage
+from extract_bench.inference.agents.pricing import RESPONSE_SNAPSHOTS, Meter, PricePlan
+from extract_bench.utils.gemini_pricing import request_tokens
 
 PATH = "/v1/chat/completions"
 MESSAGES = "/v1/messages"
 RESPONSES = "/v1/responses"
-# Only recognize published, identically priced snapshots in upstream replies.
-# https://developers.openai.com/api/docs/models/gpt-5.4 and /gpt-5.5
-# The client must still request the exact configured model.
-_RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-04-23"}
 
 
 def _requests_web(body: dict[str, Any]) -> bool:
@@ -59,7 +56,7 @@ class StreamError(ValueError):
     """Only fixed diagnostic labels may enter the journal."""
 
 
-def token_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any]:
+def token_usage(usage: dict[str, Any]) -> dict[str, Any]:
     """Cached input is a subset of prompt tokens. Price each group exactly once."""
     prompt = usage.get("prompt_tokens")
     output = usage.get("completion_tokens")
@@ -72,17 +69,10 @@ def token_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any
     if min(prompt, output, cached) < 0 or cached > prompt or prompt + output == 0:
         raise StreamError("invalid_counters")
     counts = {"input": prompt - cached, "cached": cached, "output": output}
-    return priced_tokens(counts, rates)
+    return {"tokens": counts}
 
 
-def priced_tokens(counts: dict[str, int], rates: dict[str, float]) -> dict[str, Any]:
-    if any(type(n) is not int or n < 0 for n in counts.values()) or sum(counts.values()) == 0:
-        raise StreamError("invalid_counters")
-    cost = sum(Decimal(str(rates[key])) * n for key, n in counts.items()) / 1_000_000
-    return {"tokens": counts, "cost_usd": float(cost)}
-
-
-def response_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any]:
+def response_usage(usage: dict[str, Any]) -> dict[str, Any]:
     details = usage.get("input_tokens_details", {})
     if not isinstance(details, dict):
         raise StreamError("invalid_details")
@@ -100,10 +90,10 @@ def response_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, 
         counts["write"] = short
         if extended != 0:
             counts["write_12h"] = extended
-    return priced_tokens(counts, rates)
+    return {"tokens": counts}
 
 
-def message_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, Any]:
+def message_usage(usage: dict[str, Any]) -> dict[str, Any]:
     creation = usage.get("cache_creation") or {}
     write = usage.get("cache_creation_input_tokens", 0)
     hourly = creation.get("ephemeral_1h_input_tokens", 0)
@@ -114,16 +104,15 @@ def message_usage(usage: dict[str, Any], rates: dict[str, float]) -> dict[str, A
         raise StreamError("invalid_cache_writes")
     if any((usage.get("server_tool_use") or {}).values()):
         raise StreamError("unpriced_tool")
-    return priced_tokens(
-        {
+    return {
+        "tokens": {
             "input": usage["input_tokens"],
             "cached": usage.get("cache_read_input_tokens", 0),
             "write": short,
             "write_hour": hourly,
             "output": usage["output_tokens"],
-        },
-        rates,
-    )
+        }
+    }
 
 
 def provider_id(value: object) -> str | None:
@@ -212,7 +201,7 @@ class Stream:
             and bool(event.get("delta"))
         )
 
-    def native(self, path: str, event: dict[str, Any], model: str, rates: dict[str, float]) -> dict[str, Any] | None:
+    def native(self, path: str, event: dict[str, Any], model: str) -> dict[str, Any] | None:
         """Responses reports a final bill. Messages splits cumulative usage across start and delta."""
         kind = event["type"]
         if self.done or kind == "error":
@@ -223,11 +212,11 @@ class Stream:
             elif kind not in ("response.completed", "response.incomplete"):
                 return None
             response = event["response"]
-            if response["model"] not in (model, _RESPONSE_SNAPSHOTS.get(model, model)):
+            if response["model"] not in (model, RESPONSE_SNAPSHOTS.get(model, model)):
                 raise StreamError("unexpected_model")
             self.done = True
             self.completion_id = provider_id(response.get("id"))
-            return response_usage(response["usage"], rates)
+            return response_usage(response["usage"])
         if kind == "message_start":
             message = event["message"]
             if message["model"] != model or self.message is not None:
@@ -238,7 +227,7 @@ class Stream:
             initial_output = self.message.pop("output_tokens", 0)
             inputs = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
             if initial_output > 0 or any(self.message.get(key, 0) > 0 for key in inputs):
-                return message_usage({**self.message, "output_tokens": initial_output}, rates)
+                return message_usage({**self.message, "output_tokens": initial_output})
         elif kind == "message_delta" and self.message is not None:
             if self.final_delta:
                 raise StreamError("unexpected_event")
@@ -248,13 +237,13 @@ class Stream:
             if event.get("delta", {}).get("stop_reason") is not None:
                 self.final_delta = True
             if "output_tokens" in self.message:
-                return message_usage(self.message, rates)
+                return message_usage(self.message)
         elif kind == "message_stop":
             if self.message is None:
                 raise StreamError("missing_message_start")
             self.done = True
             if not self.final_delta:
-                return message_usage(self.message, rates)
+                return message_usage(self.message)
         return None
 
     def result(self) -> dict[str, object]:
@@ -301,13 +290,9 @@ class Gateway(ThreadingHTTPServer):
         self.route = config.get("route", PATH)
         if self.route not in (PATH, MESSAGES, RESPONSES, "gemini"):
             raise ValueError("Unsupported proxy route")
-        self.request_tier = config.get("request_tier")
-        self.threshold = config.get("session_threshold")
-        self.long_context = False
-        self.uplift = Decimal(0)
+        self.meter = Meter(PricePlan(config["rates"], config.get("request_tier"), config.get("session_threshold")))
         self.key = config["key"]
         self.model = config["model"]
-        self.rates = config["rates"]
         self.limit = config["max_cost_usd"]
         self.spent = Decimal(0)
         self.pending: dict[str, Decimal] = {}
@@ -395,36 +380,14 @@ class Gateway(ThreadingHTTPServer):
 
     def record(self, request_id: str, phase: str, **fields: Any) -> None:
         with self.lock:
-            # Price cumulative snapshots at the same tier as final usage. Only
-            # the last snapshot counts if the stream ends before settlement.
-            if phase in {"progress", "usage"} and self.request_tier is not None:
-                threshold, premium = self.request_tier
-                tokens = fields["tokens"]
-                if sum(tokens.values()) - tokens["output"] > threshold:
-                    fields.update(priced_tokens(tokens, premium))
-                    fields["long_context"] = True
+            if phase in {"progress", "usage"}:
+                fields.update(self.meter.charge(fields["tokens"], model=fields.get("model")))
             if phase == "progress":
                 self.pending[request_id] = Decimal(str(fields["cost_usd"]))
             if phase == "end" and request_id in self.pending:
                 self.spent += self.pending.pop(request_id)
             if phase == "usage":
                 self.pending.pop(request_id, None)
-                # One oversized prompt triggers the full-session premium. Repeated
-                # shorter prompts (often with cached history) cannot trigger it.
-                if self.threshold is not None:
-                    tokens = fields["tokens"]
-                    self.long_context |= sum(tokens.values()) - tokens["output"] > self.threshold
-                    self.uplift += (
-                        sum(
-                            Decimal(str(self.rates[k])) * n * (Decimal("0.5") if k == "output" else 1)
-                            for k, n in tokens.items()
-                        )
-                        / 1_000_000
-                    )
-                    if self.long_context:
-                        fields["session_uplift_usd"] = float(self.uplift)
-                        fields["cost_usd"] += float(self.uplift)
-                        self.uplift = Decimal(0)
                 self.spent += Decimal(str(fields["cost_usd"]))
             if self.limit is not None and self.spent + sum(self.pending.values()) >= Decimal(str(self.limit)):
                 self.stopped.set()
@@ -450,9 +413,9 @@ def serving(gateway: Gateway) -> Generator[None]:
             "",
             "ready",
             model=gateway.model,
-            usd_per_million=gateway.rates,
-            request_tier=gateway.request_tier,
-            session_threshold=gateway.threshold,
+            usd_per_million=gateway.meter.plan.rates,
+            request_tier=gateway.meter.plan.request_tier,
+            session_threshold=gateway.meter.plan.session_threshold,
         )
         thread = threading.Thread(target=gateway.serve_forever, args=(0.05,))
         thread.start()
@@ -660,8 +623,8 @@ class Handler(BaseHTTPRequestHandler):
         billable: bool,
     ) -> None:
         gateway = cast(Gateway, self.server)
-        usage: dict[str, Any] = {}
         bill = None
+        version: str | None = model
         if response.status != 200:
             stream.reason = "rate_limited" if response.status == 429 else "upstream_http"
         for payload, raw in relay.frames(response):
@@ -673,22 +636,18 @@ class Handler(BaseHTTPRequestHandler):
                         stream.reason = "response_error"
                     if stream.first_output_ms is None and len(item.get("candidates", [])) > 0:
                         stream.first_output_ms = elapsed
-                    if billable and "usageMetadata" in item:
-                        usage.update(item["usageMetadata"])
-                        version = provider_id(item.get("modelVersion", model))
-                        cost = cost_from_request_usage(version, usage) if version is not None else None
-                        if cost is None:
-                            bill = None
-                        else:
-                            prompt = usage["promptTokenCount"]
-                            cached = usage.get("cachedContentTokenCount", 0)
-                            tokens = {
-                                "input": prompt - cached,
-                                "cached": cached,
-                                "output": usage["totalTokenCount"] - prompt,
-                            }
-                            bill = {"cost_usd": cost, "tokens": tokens, "model": version}
-                            gateway.record(call, "progress", **bill)
+                    if "modelVersion" in item:
+                        version = provider_id(item["modelVersion"])
+                    if billable and ("usageMetadata" in item or len(item.get("candidates", [])) > 0):
+                        # Each snapshot must stand on its own. Keep earlier progress
+                        # recoverable, without promoting stale totals after more output.
+                        bill = None
+                        usage = item.get("usageMetadata")
+                        if isinstance(usage, dict) and version is not None:
+                            tokens = request_tokens(version, usage)
+                            if tokens is not None:
+                                bill = {"tokens": tokens, "model": version}
+                                gateway.record(call, "progress", **bill)
                 gateway.capture(call, "event", json.dumps(value).encode(), elapsed)
             relay.cli.write(raw)
         if bill is not None and response.status == 200:
@@ -710,7 +669,7 @@ class Handler(BaseHTTPRequestHandler):
             stream.reason = "missing_usage"
             gateway.stopped.set()
         else:
-            bill = token_usage(translated.counters(reply["usage"]), gateway.rates)
+            bill = token_usage(translated.counters(reply["usage"]))
             gateway.record(call, "usage", **bill)
             stream.charged = True
             tokens = bill["tokens"]
@@ -758,21 +717,21 @@ class Handler(BaseHTTPRequestHandler):
                 gateway.capture(call, "event", payload, elapsed)
                 model = event.get("model", gateway.model)
                 if model != gateway.model and not (
-                    gateway.route == RESPONSES and model == _RESPONSE_SNAPSHOTS.get(gateway.model, gateway.model)
+                    gateway.route == RESPONSES and model == RESPONSE_SNAPSHOTS.get(gateway.model, gateway.model)
                 ):
                     raise StreamError("unexpected_model")
                 stream.observe(event)
                 if stream.first_output_ms is None and stream.has_output(event):
                     stream.first_output_ms = elapsed
                 if gateway.route != PATH:
-                    bill = stream.native(gateway.route, event, gateway.model, gateway.rates)
+                    bill = stream.native(gateway.route, event, gateway.model)
                     if bill is not None:
                         stream.charged = stream.done or stream.final_delta
                         gateway.record(call, "usage" if stream.charged else "progress", **bill)
                 elif event.get("usage") is not None:
                     if stream.charged or not isinstance(event["usage"], dict):
                         raise StreamError("invalid_or_duplicate_usage")
-                    counts = token_usage(event["usage"], gateway.rates)
+                    counts = token_usage(event["usage"])
                     gateway.record(call, "usage", **counts)
                     stream.charged = True
             elif line.strip() != b"" and not line.startswith((b":", b"event:")):

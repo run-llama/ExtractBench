@@ -22,8 +22,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-from extract_bench.inference.agents.chat import PATH, RESPONSES, Gateway, serving
-from extract_bench.inference.agents.ledger import begin_proxy_attempt, record_proxy_attempt
+from extract_bench.inference.agents.chat import PATH, RESPONSES
+from extract_bench.inference.agents.ledger import AttemptLedger
+from extract_bench.inference.agents.pricing import PricePlan, chat_plan
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
 
@@ -51,11 +52,9 @@ def stream_proxy(
     url: str,
     key: str,
     model: str,
-    rates: Mapping[str, float],
+    plan: PricePlan,
     limit: float | None,
     *,
-    session_threshold: int | None = None,
-    request_tier: tuple[int, Mapping[str, float]] | None = None,
     translation: Mapping[str, Any] | None = None,
     gemini: Mapping[str, Any] | None = None,
 ) -> Proxy:
@@ -76,10 +75,10 @@ def stream_proxy(
             "gemini": gemini,
             "key": key,
             "model": model,
-            "rates": dict(rates),
+            "rates": plan.rates,
             "max_cost_usd": limit,
-            "session_threshold": session_threshold,
-            "request_tier": request_tier,
+            "session_threshold": plan.session_threshold,
+            "request_tier": plan.request_tier,
         },
     )
 
@@ -89,11 +88,7 @@ def chat_proxy(config: Mapping[str, Any], url: str, key: str, limit: float | Non
         url,
         key,
         config["model"],
-        {
-            "input": config["input_price_per_1m"],
-            "cached": config["cache_read_price_per_1m"],
-            "output": config["output_price_per_1m"],
-        },
+        chat_plan(config),
         limit,
     )
 
@@ -250,33 +245,6 @@ def private_trace(path: Path) -> Generator[gzip.GzipFile]:
         yield wire
 
 
-@contextmanager
-def _proxy_attempt(journal: Path) -> Generator[None]:
-    begin_proxy_attempt(journal)
-    try:
-        yield
-    finally:
-        # Both transports close their listener and drain the journal before settlement.
-        record_proxy_attempt(journal, None, {}, complete=False)
-
-
-@contextmanager
-def local_proxy(proxy: Proxy, journal: Path) -> Generator[str]:
-    """Run the same gateway on loopback for CLIs launched directly on the host."""
-    journal.parent.mkdir(parents=True, exist_ok=True)
-    config = {**proxy.config, "remaining_s": execution_budget().remaining(), "attempt": journal.name}
-    with (
-        _proxy_attempt(journal),
-        journal.open("xb", buffering=0) as ledger,
-        private_trace(wire_path(journal)) as wire,
-    ):
-        gateway = Gateway(("127.0.0.1", 0), config)
-        gateway.journal = ledger
-        gateway.wire = wire
-        with serving(gateway):
-            yield f"http://127.0.0.1:{gateway.server_port}"
-
-
 def _drain(source: IO[bytes], journal: Path) -> None:
     """Keep document contents in a private compressed file, separate from spend telemetry."""
     with source, journal.open("xb", buffering=0) as ledger, private_trace(wire_path(journal)) as wire:
@@ -379,16 +347,17 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
     digest = hashlib.sha256(json.dumps(settings, sort_keys=True, allow_nan=False).encode()).hexdigest()
     # The Python image runs the bind-mounted gateway and pricing sources.
     agents = Path(__file__).parent
-    sources = [agents / name for name in ("chat.py", "gemini.py", "translated.py", "ledger.py")]
-    sources.append(agents.parents[1] / "utils/gemini_pricing.py")
+    sources = sorted(agents.glob("*.py"))
+    sources.extend(agents.parents[1] / "utils" / name for name in ("gemini_pricing.py", "model_prices.py"))
     providers = agents.parent / "providers"
     # Price tables and route selection live in provider modules. Hash actual
     # source bytes so an installed wheel and checkout use the same check.
+    sources.extend(providers / "extract" / name for name in ("cli_harness.py", "agent_evidence.py"))
     provider = settings.get("provider_name")
     dependencies = {
         "agy_extract": ["gemini_cli_extract"],
         "codex_glm_extract": ["codex_code_extract", "codex_deepseek_extract"],
-        "codex_deepseek_extract": ["codex_code_extract", "deepseek_extract"],
+        "codex_deepseek_extract": ["codex_code_extract"],
         "muse_code_extract": ["codex_code_extract"],
     }
     if isinstance(provider, str):
@@ -396,8 +365,7 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
         if provider != "codex_glm_extract":
             modules = [provider, *modules]
         sources.extend(providers / "extract" / (module + ".py") for module in modules)
-        if provider == "claude_code_extract":
-            sources.append(providers / "parse/anthropic.py")
+
     pin = {
         "proxy_sha256": hashlib.sha256(b"".join(source.read_bytes() for source in sources)).hexdigest(),
         "image_id": image_id,
@@ -427,6 +395,7 @@ class IsolatedAgent:
         self.image = resolve_image(image)
         self.name = "extract-agent-" + uuid.uuid4().hex
         self.journal = Path(artifact_dir) / (self.name + ".requests.jsonl")
+        self.ledger = AttemptLedger(self.journal)
         self.journal.parent.mkdir(parents=True, exist_ok=True)
 
     def probe(self, executable: str) -> str:
@@ -515,7 +484,7 @@ class IsolatedAgent:
                 *cmd,
             )
             with (
-                _proxy_attempt(self.journal),
+                self.ledger.measure(),
                 self.host.listen(proxy, self.name, self.journal, self.budget),
                 tempfile.TemporaryFile() as stdin,
             ):

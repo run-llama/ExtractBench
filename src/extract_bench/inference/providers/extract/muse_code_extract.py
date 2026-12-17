@@ -1,26 +1,16 @@
-"""Agentic extraction with Meta's Muse Code CLI (`muse exec`) as the harness.
-
-Same task, workdir and ``output.json`` / ``citations.json`` contract as
-``codex_code_extract``; only the CLI and its event stream differ. Muse Code
-calls the Meta Model API with ``META_API_KEY``.
-
-Cost comes from the session export, not the ``run.usage`` event: the export has
-one usage record per model call, including background child calls that
-``run.usage`` leaves out, and Muse Ember 1.0 prices each call by its own input size.
-"""
+"""Run Muse Code in Docker. Its export includes child calls omitted from run.usage."""
 
 from __future__ import annotations
 
 import json
 import os
 import re
-import shutil
-import subprocess
 import threading
 import uuid
 from pathlib import Path
 from typing import Any
 
+from extract_bench.inference.agents.pricing import MUSE_THRESHOLD
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, stream_proxy
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
@@ -39,18 +29,6 @@ from extract_bench.inference.providers.registry import register_provider
 _META_ENV_KEY = "META_API_KEY"
 # `muse --version` prints e.g. "Muse Code 1.4.28 (1.4.28-R10562.1)"; group 1 is the exact version.
 _MUSE_VERSION_OUTPUT = re.compile(r"Muse Code ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)(?: \([^)]*\))?")
-
-# USD per million tokens (input, cached input, output); output includes reasoning.
-_MUSE_CODE_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "muse-ember-1.0": (0.10, 0.004, 0.50),
-    "muse-ember-1.1": (0.07, 0.002, 0.35),
-}
-# Muse Ember 1.0 bills a whole call at these rates once its input, cached included,
-# exceeds 200K tokens. Ember 1.1 has one rate at every prompt length, so it has no entry.
-_LONG_CONTEXT_THRESHOLD_TOKENS = 200_000
-_MUSE_CODE_LONG_CONTEXT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "muse-ember-1.0": (0.30, 0.012, 1.50),
-}
 
 # Synthetic event line carrying the per-call usage read from the session export.
 _CALL_USAGE_RECORD = "bench.muse_call_usage"
@@ -94,8 +72,6 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         if not self._meta_api_key:
             raise ProviderConfigError(f"Meta API key is required for muse_code_extract. Set {_META_ENV_KEY}.")
         cfg.setdefault("model", self.DEFAULT_MODEL)
-        if cfg["model"] not in _MUSE_CODE_PRICING_PER_M:
-            raise ProviderConfigError(f"No Muse Code pricing for model '{cfg['model']}'")
         self._muse_bin: str = cfg.get("muse_bin", "muse")
         self._max_model_steps: int = int(cfg.get("max_model_steps", self.DEFAULT_MAX_MODEL_STEPS))
         self._disable_reminders: bool = bool(cfg.get("disable_reminders", True))
@@ -107,29 +83,8 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
             "muse_code_extract",
             self._muse_bin,
             self.base_config.get(HARNESS_VERSION),
-            env={"MUSE_NO_AUTO_UPDATE": "1"},
             version_pattern=_MUSE_VERSION_OUTPUT,
         )
-
-    @staticmethod
-    def _pricing_for_model(model: str) -> tuple[float, float, float]:
-        return _MUSE_CODE_PRICING_PER_M[model]
-
-    def _muse_env(self, muse_home: Path) -> dict[str, str]:
-        # A per-request home for Muse's sessions, config and caches, so concurrent
-        # runs never share state and the user's own Muse setup is never read.
-        return {
-            _META_ENV_KEY: self._meta_api_key or "",
-            # Concurrent runs must not swap the binary mid-benchmark.
-            "MUSE_NO_AUTO_UPDATE": "1",
-            "XDG_CONFIG_HOME": str(muse_home / "config"),
-            "XDG_DATA_HOME": str(muse_home / "data"),
-            "XDG_STATE_HOME": str(muse_home / "state"),
-            "XDG_CACHE_HOME": str(muse_home / "cache"),
-        }
-
-    def _extra_subprocess_env(self) -> dict[str, str]:
-        return self._muse_env(Path(self._thread_state.muse_home))
 
     def _build_cmd(
         self,
@@ -138,14 +93,9 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         last_message_path: Path,
         image_path: Path | None = None,
     ) -> list[str]:
-        isolated = self.base_config.get("isolated_image") is not None
-        muse_home = HOME if isolated else workdir / ".muse-home"
-        if not isolated:
-            muse_home.mkdir(parents=True, exist_ok=True)
-        self._thread_state.muse_home = str(muse_home)
+        muse_home = HOME
         self._thread_state.session_id = str(uuid.uuid4())
         self._thread_state.prompt_path = str(muse_home / "prompt.txt")
-        self._thread_state.last_message_path = str(last_message_path)
 
         cmd = [
             self._muse_bin,
@@ -174,30 +124,29 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         if image_path is not None:
             cmd += ["--image", str(image_path)]
         cmd.extend(self._extra_flags)
-        if isolated:
-            # The proxy serves inference only. Pin the Ember profile locally so Muse
-            # can resolve the requested effort even when catalog discovery fails.
-            # https://dev.meta.ai/docs/muse-code/cloud-providers
-            model = {
-                "provider_id": "meta",
-                "profile_id": "tbh",
-                "model_id": self._model,
-                "display_label": self._model,
-                "context_limit": 1_007_997,
-                "reasoning_effort_variants": [
-                    {"tier": tier} for tier in ("minimal", "low", "medium", "high", "xhigh", "max")
-                ],
-                "is_default": True,
-            }
-            transport = {"base_url": BASE_URL, "auth": "bearer"}
-            cmd.extend(
-                [
-                    "-c",
-                    f"endpoint_transport={json.dumps(transport)}",
-                    "-c",
-                    f"model_catalog={json.dumps([model])}",
-                ]
-            )
+        # The proxy serves inference only. Pin the Ember profile locally so Muse
+        # can resolve the requested effort even when catalog discovery fails.
+        # https://dev.meta.ai/docs/muse-code/cloud-providers
+        model = {
+            "provider_id": "meta",
+            "profile_id": "tbh",
+            "model_id": self._model,
+            "display_label": self._model,
+            "context_limit": 1_007_997,
+            "reasoning_effort_variants": [
+                {"tier": tier} for tier in ("minimal", "low", "medium", "high", "xhigh", "max")
+            ],
+            "is_default": True,
+        }
+        transport = {"base_url": BASE_URL, "auth": "bearer"}
+        cmd.extend(
+            [
+                "-c",
+                f"endpoint_transport={json.dumps(transport)}",
+                "-c",
+                f"model_catalog={json.dumps([model])}",
+            ]
+        )
         return cmd
 
     def _run_isolated(
@@ -211,19 +160,6 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
     ) -> tuple[int, str]:
         if self._meta_api_key is None:
             raise ProviderConfigError("Isolated Muse requires META_API_KEY")
-        rates = {
-            "input": self._input_price_per_1m,
-            "cached": self._cached_input_price_per_1m,
-            "write": self._input_price_per_1m,
-            "output": self._output_price_per_1m,
-        }
-        long = _MUSE_CODE_LONG_CONTEXT_PRICING_PER_M.get(self._model)
-        tier = None
-        if long is not None:
-            tier = (
-                _LONG_CONTEXT_THRESHOLD_TOKENS,
-                {"input": long[0], "cached": long[1], "write": long[0], "output": long[2]},
-            )
         export = workdir / "session_export.json"
         # Run the export in the same private home. An unavailable native report
         # leaves the CLI status and the sidecar's request journal intact.
@@ -236,9 +172,8 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
                 "https://api.meta.ai/v1/responses",
                 self._meta_api_key,
                 self._model,
-                rates,
+                self._plan,
                 self._max_cost_usd,
-                request_tier=tier,
             ),
             cmd=["/bin/sh", "-c", wrapper, "muse-run", self._thread_state.session_id, *cmd],
             env={"MUSE_NO_AUTO_UPDATE": "1", _META_ENV_KEY: "local-proxy"},
@@ -256,54 +191,6 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         else:
             lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "calls": calls}))
         return code, stderr
-
-    def _run_cli(
-        self,
-        cmd: list[str],
-        prompt: str,
-        workdir: Path,
-        example_id: str,
-        lines: list[str],
-    ) -> tuple[int, str]:
-        if shutil.which(self._muse_bin) is None:
-            raise ProviderConfigError(f"Muse Code CLI not found (tried '{self._muse_bin}'). Install it on PATH.")
-        # ``muse exec`` reads the prompt from --prompt-file, never stdin.
-        Path(self._thread_state.prompt_path).write_text(prompt, encoding="utf-8")
-        returncode, stderr_tail = super()._run_cli(cmd, "", workdir, example_id, lines)
-        try:
-            calls = self._export_call_usages()
-        except (ProviderPermanentError, subprocess.TimeoutExpired, OSError, ValueError) as error:
-            lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "error": str(error)}))
-        else:
-            lines.append(json.dumps({"payload_type": _CALL_USAGE_RECORD, "calls": calls}))
-        final_text = self._final_text(lines)
-        if len(final_text) > 0:
-            Path(self._thread_state.last_message_path).write_text(final_text, encoding="utf-8")
-        return returncode, stderr_tail
-
-    def _export_call_usages(self) -> list[dict[str, int]]:
-        muse_home = Path(self._thread_state.muse_home)
-        export_path = muse_home / "session_export.json"
-        result = subprocess.run(
-            [
-                self._muse_bin,
-                "export",
-                "--session",
-                self._thread_state.session_id,
-                "--out",
-                str(export_path),
-            ],
-            env={**os.environ, **self._muse_env(muse_home)},
-            capture_output=True,
-            text=True,
-            timeout=300,
-            check=False,
-        )
-        if result.returncode != 0 or not export_path.exists():
-            raise ProviderPermanentError(
-                f"muse_code_extract: session export failed, so cost is unknown: {result.stderr[-2000:]}"
-            )
-        return _call_usages_from_export(json.loads(export_path.read_text(encoding="utf-8")))
 
     @classmethod
     def _payloads(cls, lines: list[str], payload_type: str) -> list[dict[str, Any]]:
@@ -331,7 +218,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
                 complete = False
             for call in event.get("calls", []):
                 usage["calls"] += 1
-                long_context = call.get("input_tokens", 0) > _LONG_CONTEXT_THRESHOLD_TOKENS
+                long_context = call.get("input_tokens", 0) > MUSE_THRESHOLD
                 for key in _USAGE_KEYS:
                     usage[key] += int(call.get(key) or 0)
                     if long_context:
@@ -340,37 +227,6 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
         observed = usage["calls"] > 0
         return usage, observed, observed and complete
-
-    def _estimate_cost_usd(self, usage: dict[str, int]) -> float:
-        def tier_cost(input_tokens: int, cached_tokens: int, output_tokens: int, rates: tuple[float, ...]) -> float:
-            input_rate, cached_rate, output_rate = rates
-            return (
-                (input_tokens - cached_tokens) * input_rate + cached_tokens * cached_rate + output_tokens * output_rate
-            ) / 1_000_000
-
-        long_in = int(usage.get("long_context_input_tokens", 0) or 0)
-        long_cached = int(usage.get("long_context_cached_input_tokens", 0) or 0)
-        long_out = int(usage.get("long_context_output_tokens", 0) or 0)
-        short_rates = (self._input_price_per_1m, self._cached_input_price_per_1m, self._output_price_per_1m)
-        long_rates = _MUSE_CODE_LONG_CONTEXT_PRICING_PER_M.get(self._model, short_rates)
-        return tier_cost(
-            int(usage.get("input_tokens", 0) or 0) - long_in,
-            int(usage.get("cached_input_tokens", 0) or 0) - long_cached,
-            int(usage.get("output_tokens", 0) or 0) - long_out,
-            short_rates,
-        ) + tier_cost(long_in, long_cached, long_out, long_rates)
-
-    def _pricing_snapshot(self, usage: dict[str, int]) -> dict[str, Any]:
-        long_rates = _MUSE_CODE_LONG_CONTEXT_PRICING_PER_M.get(self._model)
-        return {
-            "pricing_basis": "meta_api_standard",
-            "long_context_threshold_tokens": _LONG_CONTEXT_THRESHOLD_TOKENS,
-            "long_context_input_tokens": int(usage.get("long_context_input_tokens", 0) or 0),
-            "input_price_per_1m": self._input_price_per_1m,
-            "cached_input_price_per_1m": self._cached_input_price_per_1m,
-            "output_price_per_1m": self._output_price_per_1m,
-            "long_context_prices_per_1m": list(long_rates) if long_rates else None,
-        }
 
     def _config_snapshot(self) -> dict[str, Any]:
         snapshot = super()._config_snapshot()
@@ -382,7 +238,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
                 "max_model_steps": self._max_model_steps,
                 "disable_reminders": self._disable_reminders,
                 "pricing_basis": "meta_api_standard",
-                "long_context_threshold_tokens": _LONG_CONTEXT_THRESHOLD_TOKENS,
+                "long_context_threshold_tokens": MUSE_THRESHOLD,
             }
         )
         return snapshot

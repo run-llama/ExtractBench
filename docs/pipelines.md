@@ -32,21 +32,21 @@ uv run extract-bench run <pipeline_name>
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
 | `kimi_k3_extract_oneshot_structured_output_file` | Kimi K3 (Fireworks) | one-shot vision (rasterized pages), json_object mode; uses `FIREWORKS_API_KEY` |
-| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#gemini-cli) |
-| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#gemini-cli) |
-| `agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Antigravity CLI 1.5.9 | Hydrogen high thinking with page/box citations, same prompt as Gemini CLI; [setup](#antigravity-cli) |
-| `claude_code_extract_opus_4_8` / `claude_code_extract_opus_5_5` | Claude Code CLI | agentic extraction; cost from CLI `total_cost_usd`; Opus 5.5 needs CLI 2.1.280+; [setup](#claude-code) |
-| `codex_code_extract_gpt_5_4_low` / `codex_code_extract_gpt_5_5_low` / `codex_code_extract_gpt_5_5_high` | Codex CLI | agentic extraction; cost estimated from token usage; [setup](#codex-cli) |
+| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
+| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
+| `agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Antigravity CLI 1.5.9 | Hydrogen high thinking with page/box citations, same prompt as Gemini CLI; [setup](#coding-agent-setup) |
+| `claude_code_extract_opus_4_8` / `claude_code_extract_opus_5_5` | Claude Code CLI | agentic extraction; proxy accounting; Opus 5.5 needs CLI 2.1.280+; [setup](#coding-agent-setup) |
+| `codex_code_extract_gpt_5_4_low` / `codex_code_extract_gpt_5_5_low` / `codex_code_extract_gpt_5_5_high` | Codex CLI | agentic extraction; cost estimated from token usage; [setup](#coding-agent-setup) |
 | `claude_code_extract_opus_4_8_evidence` / `claude_code_extract_opus_5_5_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
-| `codex_code_extract_gpt_5_5_low_evidence` / `codex_code_extract_gpt_5_6_sol_low_evidence` / `codex_code_extract_gpt_5_6_terra_low_evidence` | Codex CLI | low-effort extraction with page and box citations; unrestricted shell |
-| `codex_code_extract_gpt_5_6_luna_medium_evidence` | Codex CLI | medium-effort extraction with page and box citations; unrestricted shell, no cost cap |
-| `codex_code_extract_gpt_6_luna_medium_evidence` / `codex_code_extract_gpt_6_luna_high_evidence` / `codex_code_extract_gpt_6_luna_xhigh_evidence` / `codex_code_extract_gpt_6_sol_low_evidence` / `codex_code_extract_gpt_6_sol_medium_evidence` / `codex_code_extract_gpt_6_sol_high_evidence` | Codex CLI | GPT-6 Luna and Sol extraction with page and box citations at the effort in the name; unrestricted shell, no cost cap |
-| `codex_code_extract_gpt_6_astra_xhigh_evidence` / `codex_code_extract_gpt_6_1_sol_{low,medium,high,xhigh}_evidence` / `codex_code_extract_gpt_6_1_terra_{low,medium}_evidence` | Codex CLI | GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra extraction with page and box citations at the effort in the name; unrestricted shell, no cost cap |
+| `codex_code_extract_gpt_5_5_low_evidence` / `codex_code_extract_gpt_5_6_sol_low_evidence` / `codex_code_extract_gpt_5_6_terra_low_evidence` | Codex CLI | low-effort extraction with page and box citations; in-container shell |
+| `codex_code_extract_gpt_5_6_luna_medium_evidence` | Codex CLI | medium-effort extraction with page and box citations; in-container shell, no cost cap |
+| `codex_code_extract_gpt_6_luna_medium_evidence` / `codex_code_extract_gpt_6_luna_high_evidence` / `codex_code_extract_gpt_6_luna_xhigh_evidence` / `codex_code_extract_gpt_6_sol_low_evidence` / `codex_code_extract_gpt_6_sol_medium_evidence` / `codex_code_extract_gpt_6_sol_high_evidence` | Codex CLI | GPT-6 Luna and Sol extraction with page and box citations at the effort in the name; in-container shell, no cost cap |
+| `codex_code_extract_gpt_6_astra_xhigh_evidence` / `codex_code_extract_gpt_6_1_sol_{low,medium,high,xhigh}_evidence` / `codex_code_extract_gpt_6_1_terra_{low,medium}_evidence` | Codex CLI | GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra extraction with page and box citations at the effort in the name; in-container shell, no cost cap |
 | `codex_code_extract_gpt_6_luna_{low,medium,high,xhigh}_evidence_prompt_opt` | Codex CLI | GPT-6 Luna evidence extraction plus a short prompt addendum: always write the output files, the documents are authorized for extraction, no field needs web access |
-| `pi_extract_hy4_vision_evidence` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#pi) |
-| `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
-| `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#muse-code) |
-| `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.191.1 (v1.2) | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#codebuddy-code) |
+| `pi_extract_hy4_vision_evidence` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
+| `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#coding-agent-setup) |
+| `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#coding-agent-setup) |
+| `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.191.1 (v1.2) | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
 | `reducto_extract` / `reducto_deep_extract` | Reducto | Standard / Deep Extract, with citations and numerical confidence |
 | `extend_extract` | Extend Performance + Review Agent | latest stable model, Review Agent scores, line/property citations; async API 2026-02-09 |
 | `extend_extract_max` | Extend Max Context + Review Agent | same settings as Performance, with `large_array_max_context` |
@@ -109,125 +109,25 @@ cp .env.example .env
 
 ### Coding-agent setup
 
-For benchmark comparisons, follow [Isolated coding agents](isolated-agents.md)
-to run a pinned CLI with one document per container. The direct examples below
-run shell commands without interactive approval. Use a disposable environment
-free of unrelated credentials, reference files and other predictions. Direct
-runs can access the host filesystem, environment and network.
+All nine coding-agent providers require Docker, `--isolated_image` and an exact
+`--harness_version`. Follow [Isolated coding agents](isolated-agents.md) to build
+an image, test isolation and run the pipeline. Put the key in the controller
+environment. The proxy uses it to authenticate requests.
 
-Run the commands below from the repository root, with Node.js 22+ and npm installed. Replace `X.Y.Z` in each example with the exact CLI release to use. Each example runs the full public Pro dataset at concurrency 1; the benchmark downloads it automatically. For a single document, replace `--dataset pro` with `--file /path/to/document.pdf`, keeping its matching `document.test.json` beside it. Omit `--dataset pro` to use original ExtractBench.
+| Harness | CLI package or Linux executable | Controller key |
+| --- | --- | --- |
+| Claude Code | `@anthropic-ai/claude-code` | `ANTHROPIC_API_KEY` or `ANTHROPIC_NON_ZDR_API_KEY` for non-ZDR pipelines |
+| Codex CLI | `@openai/codex` | `CODEX_API_KEY` |
+| Codex with DeepSeek or GLM | `@openai/codex` | `DEEPSEEK_API_KEY` or `GLM_API_KEY` for the configured endpoint |
+| Gemini CLI | `@google/gemini-cli` | `GEMINI_API_KEY` |
+| Antigravity CLI | `agy` | `GEMINI_API_KEY` |
+| pi | `@earendil-works/pi-coding-agent` | `TENCENT_TOKENHUB_API_KEY` |
+| CodeBuddy Code | `@tencent-ai/codebuddy-code` | `TENCENT_TOKENHUB_API_KEY` |
+| Muse Code | `muse` | `META_API_KEY` |
 
-Set `harness_version` in pipeline config, or pass `--harness_version X.Y.Z` to `extract-bench run` or `extract-bench inference run`; the flag becomes part of the saved pipeline config. Claude Code, Codex (including DeepSeek/GLM variants), Gemini CLI, Antigravity CLI, pi, and Muse Code verify the installed executable before extraction and reject mismatches. Install the same exact release separately and use the matching `claude_bin`, `codex_bin`, `gemini_bin`, `agy_bin`, `pi_bin`, or `muse_bin` config key for a non-default installation. Each attempt records its version and executable in `traces/<harness>/*.harness.json`; successful outputs also include `raw_output.harness`. Probe failures retain a record with an unknown actual version and the error. For a rerun, install and require the original attempt's recorded version. Omitting the pin records the installed version without requiring one. KYNEX already verifies its fixed Git revision.
-
-#### Claude Code
-
-Install [Claude Code](https://code.claude.com/docs/en/setup) and set an Anthropic API key with access to the selected model:
-
-```bash
-uv sync --extra anthropic
-npm install -g @anthropic-ai/claude-code@X.Y.Z
-claude --version
-export ANTHROPIC_API_KEY="your-anthropic-api-key"
-uv run extract-bench run claude_code_extract_opus_5_5_evidence \
-  --dataset pro --max_concurrent 1 --harness_version X.Y.Z
-```
-
-All future Claude Code benchmarks use [`--bare`](https://code.claude.com/docs/en/headless) for both plain extraction and extraction with citations. This skips automatic discovery of local instructions, skills and hooks. Claude can still read PDFs and run shell commands. For a custom run, set `"bare": false` in the pipeline config to opt out.
-
-Set `ANTHROPIC_API_KEY` or configure an `apiKeyHelper`. A logged-in Claude session alone is insufficient in bare mode. Opus 5.5 requires CLI 2.1.280 or newer. The CLI reports `total_cost_usd`.
-
-#### Codex CLI
-
-Install [Codex CLI](https://learn.chatgpt.com/docs/codex/cli) and set `CODEX_API_KEY` to an OpenAI API key with access to the selected model:
-
-```bash
-uv sync --extra openai
-npm install -g @openai/codex@X.Y.Z
-codex --version
-export CODEX_API_KEY="your-openai-api-key"
-uv run extract-bench run codex_code_extract_gpt_5_5_low_evidence \
-  --dataset pro --max_concurrent 1 --harness_version X.Y.Z
-```
-
-The adapter reads `CODEX_API_KEY`, rather than the `OPENAI_API_KEY` used by direct API pipelines. Use a CLI release supporting `exec --json --ephemeral --ignore-user-config --ignore-rules`. The provider records and verifies the selected version. All Docker variants use `danger-full-access` inside the container. In direct mode the built-in evidence variants use `danger-full-access` and the others use `workspace-write`. Direct Codex costs are estimates because a CLI turn can span several requests. Use [proxy accounting](isolated-agents.md#cost-coverage) for request-level pricing.
-
-#### Gemini CLI
-
-Install the selected Gemini CLI version and set a Google API key with access to the selected Gemini model:
-
-```bash
-uv sync --extra google
-npm install -g @google/gemini-cli@X.Y.Z
-gemini --version
-export GEMINI_API_KEY="your-google-api-key"
-uv run extract-bench run gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence \
-  --dataset pro --max_concurrent 1 --harness_version X.Y.Z
-```
-
-This pipeline uses medium thinking, a private CLI home, local tools and `citations.json` evidence. The default document deadline is three hours. The proxy stops admitting calls once measured usage reaches `max_cost_usd`. In-flight calls can exceed the limit.
-
-Requests use Google's native Gemini API. To use a native Gemini-compatible gateway, set `GOOGLE_GEMINI_BASE_URL` and any required `GEMINI_CLI_CUSTOM_HEADERS` (`name: value, name: value`). The proxy supplies credentials.
-
-Gemini CLI and Antigravity use the [shared proxy and request journals](isolated-agents.md#cost-coverage) in both direct and isolated runs. Costs include helper models, thinking tokens and measured usage from failed requests. Keep the output volume across restarts to recover interrupted attempts.
-
-#### Antigravity CLI
-
-Install Google's Antigravity CLI (`agy`) at the selected release and set a Google API key with access to Gemini 4 Hydrogen:
-
-```bash
-uv sync --extra google
-agy --version
-export GEMINI_API_KEY="your-google-api-key"
-uv run extract-bench run agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence \
-  --max_concurrent 1 --harness_version X.Y.Z
-```
-
-The pipeline reuses the Gemini CLI prompt and citations. agy runs in Gemini API-key mode (`--settings '{"modelProvider": "gemini"}'`) with a private `HOME`, receives the prompt on stdin as one stream-json message, and selects high thinking through its model ID (`gemini-4-hydrogen-high`). Its requests are priced as `gemini-4-hydrogen`. Web search is off, as in Gemini CLI: a `PreToolUse` hook in the private home denies `search_web` and browser tools, because agy has no setting that removes a tool and ignores `permissions.deny` under `--dangerously-skip-permissions`.
-
-#### pi
-
-Install the [pi coding agent](https://github.com/earendil-works/pi) and set a Tencent TokenHub API key with access to Hy4:
-
-```bash
-uv sync --extra local
-npm install -g @earendil-works/pi-coding-agent@X.Y.Z
-pi --version
-export TENCENT_TOKENHUB_API_KEY="your-tokenhub-api-key"
-uv run extract-bench run pi_extract_hy4_vision_evidence \
-  --dataset pro --max_concurrent 1 --harness_version X.Y.Z
-```
-
-Each request gets its own pi `models.json` (endpoint, key and prices) outside the agent's working directory, and pi runs without skills, extensions, prompt templates or context files. The pipeline pins reasoning to `high`, lets the model read rendered pages as images and writes `citations.json` evidence. It calls TokenHub's OpenAI-compatible endpoint, set by `base_url` in the pipeline config. pi reports cost at TokenHub's configured list rates. Direct runs flag `max_cost_usd` after completion. The isolated proxy stops new calls once measured spend reaches the limit.
-
-#### CodeBuddy Code
-
-Install Tencent's [CodeBuddy Code CLI](https://www.npmjs.com/package/@tencent-ai/codebuddy-code) and set a Tencent TokenHub API key with access to Hy4 Flash:
-
-```bash
-uv sync --extra local
-npm install -g @tencent-ai/codebuddy-code@X.Y.Z
-codebuddy --version
-export TENCENT_TOKENHUB_API_KEY="your-tokenhub-api-key"
-uv run extract-bench run codebuddy_extract_hy4_flash_evidence \
-  --max_concurrent 1 --harness_version X.Y.Z
-```
-
-Each request gets a private `HOME` outside the agent's working directory, holding a CodeBuddy `models.json` that points at TokenHub's chat-completions endpoint (`url` in the pipeline config) and refers to the key by environment variable. The run uses no MCP servers and no project settings, blocks web search and fetch, and lets the model read rendered pages as images. The schema is in `./schema.json` and, unless it is too large, also inline in the prompt. The native estimate uses CodeBuddy's reported token usage at TokenHub's list rates. Set `max_cost_usd` to stop new calls when measured spend reaches the limit.
-
-
-#### Muse Code
-
-Install Meta's [Muse Code](https://dev.meta.ai) CLI and set a Meta Model API key with access to the selected Muse Ember model:
-
-```bash
-curl -fsSL https://dev.meta.ai/install.sh | bash
-muse --version
-export META_API_KEY="your-meta-api-key"
-uv run extract-bench run muse_code_extract_ember_1_1_high_evidence \
-  --max_concurrent 1 --harness_version X.Y.Z
-```
-
-`muse --version` must print an exact version, such as `Muse Code 1.4.28 (1.4.28-R10562.1)`, which `--harness_version` pins (`1.4.28`). Each request gets a private Muse home (sessions, config and cache) outside the agent's working directory, and the CLI runs headless with `--yolo`: no approval prompts and no OS sandbox. The session export provides the native usage for each model call. Ember 1.0 bills a call at three times its rates once the call's input passes 200K tokens; Ember 1.1 has one rate at every prompt length.
+Use Claude Code 2.1.280 or newer for Opus 5.5. To run Pro, add `--dataset pro`.
+For one document, pass `--file /path/to/document.pdf` with the matching
+`document.test.json` beside it. KYNEX uses its own pinned integration.
 
 ---
 

@@ -1,12 +1,11 @@
 # Isolated coding agents
 
-Use `--isolated_image` with `--harness_version` to run each document in a
-fresh Docker container. The agent can run shell commands but has access only
+Every coding-agent run requires `--isolated_image` and `--harness_version`.
+Each document runs in a fresh Docker container. The agent can run shell commands but has access only
 to its image, staged files and the model proxy. Keep API keys on the host.
 
 Keep web search and URL fetching disabled when adding an agent. The proxy
 rejects web tools even when the provider would execute them remotely.
-Direct mode still allows shell commands to use the host network.
 
 ## Run a pinned CLI
 
@@ -38,8 +37,7 @@ and run commands. Muse Code and Antigravity require Linux images with
 
 All isolated Codex runs use `danger-full-access` inside Docker. The container
 enforces file and network isolation. A second Codex sandbox would need Linux
-namespace permissions that the container lacks. Direct runs keep the pipeline's
-sandbox setting.
+namespace permissions that the container lacks.
 
 For comparable latency, run one document at a time per dedicated VM and
 parallelize across VMs. Containers on the same host share CPU.
@@ -51,13 +49,9 @@ Archive the built image for exact replays.
 
 ## Cost coverage
 
-The nine supported CLI providers share one proxy in isolated mode.
-In direct mode, Gemini CLI, Antigravity and Codex with DeepSeek or GLM
-run that proxy on localhost. CodeBuddy, pi, Claude Code, OpenAI Codex and
-Muse Code rely on CLI reports alone in direct mode.
-
-When proxied, measured requests determine cost. The CLI bill is a
-cross-check. For DeepSeek and GLM, the CLI receives translated provider
+Concurrent agents share a proxy container. Each document has its own network,
+listener, budget and journal. The ledger settles measured requests before output
+collection. The CLI bill is a cross-check when available. For DeepSeek and GLM, the CLI receives translated provider
 usage, so agreement checks the translation. Retries include every attempt,
 even if output collection fails.
 After an interruption the runner recovers journaled charges on resume.
@@ -75,7 +69,7 @@ The proxy uses standard list prices. It counts cache reads, writes by lifetime
 and ordinary input separately. It selects long-context rates per request for
 GPT-5.6 and GPT-6 models, Haiku 5.5, Ember 1.0 and Gemini 3.1 Pro.
 GPT-5.4 and GPT-5.5 use a session premium when one request exceeds 272,000
-input tokens. For direct DeepSeek API calls the benchmark uses peak prices.
+input tokens. Codex with DeepSeek on its native endpoint uses peak prices.
 See the attempt journal for the applied charges.
 
 ## Add a pipeline
@@ -94,5 +88,7 @@ For a new CLI, follow the [CodeBuddy provider](../src/extract_bench/inference/pr
 3. Use [`IsolatedAgent`](../src/extract_bench/inference/agents/runtime.py)
    and point the CLI at the proxy’s `BASE_URL` with a placeholder key. Route
    subagent calls through the same proxy. Collect only named regular files.
-4. Pass native usage to `record_agent_cost` for comparison. Test isolation,
-   missing usage and failed attempts before running a dataset.
+4. Define prices in [pricing.py](../src/extract_bench/inference/agents/pricing.py).
+   Pass the CLI estimate to `agent.ledger.report` for comparison. Use
+   `journal_bill(..., reprice=plan)` to replay saved counters offline.
+   Test isolation, missing usage and failed attempts before running a dataset.

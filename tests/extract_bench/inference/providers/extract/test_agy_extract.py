@@ -42,16 +42,18 @@ def test_agy_prompt_arrives_as_one_stream_json_user_message_and_success_result_p
     lines: deque[str] = deque(maxlen=20)
     tool_usage = {"tool_counts": {}, "shell_commands": [], "failed_tool_calls": 0}
     prompt = 'Extract "fields"\nfrom ./input.pdf'
-    code, _ = provider._run_cli(
+    proc = subprocess.run(
         [sys.executable, "-c", FAKE_AGY],
-        tmp_path,
-        home,
-        "doc",
-        lines,
-        prompt,
-        base_url="http://127.0.0.1:1",
-        tool_usage=tool_usage,
+        input=provider._stdin_payload(prompt),
+        env=provider._cli_env(home, "http://model-gateway:8080"),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
     )
+    lines.extend(proc.stdout.splitlines())
+    code = proc.returncode
+    tool_usage = provider._tool_usage(provider._events(lines))
     events = provider._events(lines)
     init = events[0]
     assert code == 0

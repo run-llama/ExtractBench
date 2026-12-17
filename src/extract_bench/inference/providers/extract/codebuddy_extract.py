@@ -1,41 +1,17 @@
-"""Agentic extraction provider that shells out to Tencent's CodeBuddy Code CLI (`codebuddy -p`).
-
-Same harness shape as ``claude_code_extract`` / ``codex_code_extract``: each
-document is copied into an isolated temporary workdir with ``./schema.json``,
-the agent is asked to inspect that local file with shell tools and write
-``./output.json`` (and ``./citations.json`` in evidence mode), and the result is
-normalized through the standard Extract output path.
-
-Each request gets a private ``HOME`` beside the workdir with
-``.codebuddy/models.json`` pointing at the configured OpenAI-compatible
-chat-completions endpoint. The key is written as an environment-variable
-reference (``${TENCENT_TOKENHUB_API_KEY}``) that CodeBuddy expands at startup,
-so the file never holds the key and the user's real ``~/.codebuddy`` is never
-touched.
-
-CodeBuddy reports token usage but no dollar cost, so cost is computed from
-the usage counters at the per-million rates in the pipeline config. Its
-``input_tokens`` already include cached reads, which are billed at the cache
-rate; ``output_tokens`` include reasoning tokens.
-
-Each document gets one CLI run with no time limit of its own; the runner's
-per-file deadline cancels it through ``cancel``.
-"""
+"""Run CodeBuddy in Docker with a private model configuration and proxy credentials."""
 
 from __future__ import annotations
 
 import json
 import os
 import shutil
-import subprocess
 import tempfile
-import threading
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.pricing import chat_plan, token_cost
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, chat_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, USAGE
@@ -92,10 +68,6 @@ _TRANSIENT_KEYWORDS = (
     "econnreset",
     "econnrefused",
     "socket hang up",
-)
-# Host settings that would point CodeBuddy at another model or account.
-_EXCLUDED_ENV_VARS = frozenset(
-    {"PWD", "CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN", "CODEBUDDY_BASE_URL", "CODEBUDDY_MODEL"}
 )
 _PRICE_KEYS = ("input_price_per_1m", "output_price_per_1m", "cache_read_price_per_1m")
 _EMPTY_USAGE = {
@@ -246,23 +218,6 @@ def _trace_tail(lines: Sequence[str]) -> list[Any]:
     return tail
 
 
-def _read_tail(path: Path, max_chars: int = 4000) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")[-max_chars:]
-    except OSError:
-        return ""
-
-
-def _terminate(proc: subprocess.Popen[str]) -> None:
-    if proc.poll() is not None:
-        return
-    proc.terminate()
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        proc.kill()
-
-
 def _classify_error(returncode: int, message: str) -> ProviderError:
     lowered = message.lower()
     if any(keyword in lowered for keyword in _BILLING_KEYWORDS):
@@ -299,8 +254,6 @@ class CodeBuddyExtractProvider(Provider):
         self._api_key: str | None = self.base_config.get("api_key") or os.getenv(self._api_key_env)
         self._codebuddy_bin: str = str(self.base_config.get("codebuddy_bin", "codebuddy"))
         self._harness = CliHarness("codebuddy_extract", self._codebuddy_bin, self.base_config.get(HARNESS_VERSION))
-        # Enforced while the CLI runs: the process is stopped once the running
-        # cost passes this amount. None disables the limit.
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
         self._max_input_tokens: int = int(self.base_config.get("max_input_tokens", self.DEFAULT_MAX_INPUT_TOKENS))
         self._max_output_tokens: int = int(self.base_config.get("max_output_tokens", self.DEFAULT_MAX_OUTPUT_TOKENS))
@@ -317,9 +270,6 @@ class CodeBuddyExtractProvider(Provider):
         self._input_price_per_1m: float = float(self.base_config["input_price_per_1m"])
         self._cache_read_price_per_1m: float = float(self.base_config["cache_read_price_per_1m"])
         self._output_price_per_1m: float = float(self.base_config["output_price_per_1m"])
-
-        self._procs: dict[str, subprocess.Popen[str]] = {}
-        self._procs_lock = threading.Lock()
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
@@ -363,14 +313,14 @@ class CodeBuddyExtractProvider(Provider):
             return prompt, "inline"
         return self._build_prompt(schema, staged_name, schema_file=_SCHEMA_FILE_NAME), "file"
 
-    def _build_models_json(self, *, url: str | None = None) -> dict[str, Any]:
+    def _build_models_json(self) -> dict[str, Any]:
         return {
             "models": [
                 {
                     "id": self._model,
                     "name": self._model,
                     "vendor": self._vendor,
-                    "url": self._url if url is None else url,
+                    "url": f"{BASE_URL}/chat/completions",
                     "apiKey": f"${{{self._api_key_env}}}",
                     "maxInputTokens": self._max_input_tokens,
                     "maxOutputTokens": self._max_output_tokens,
@@ -423,89 +373,13 @@ class CodeBuddyExtractProvider(Provider):
             self._api_key_env: key,
         }
 
-    def _subprocess_env(self, home: Path, workdir: Path) -> dict[str, str]:
-        env = {key: value for key, value in os.environ.items() if key not in _EXCLUDED_ENV_VARS}
-        env.update(self._agent_env(home, workdir, self._api_key or ""))
-        return env
-
     def _estimate_cost(self, usage: Mapping[str, Any]) -> float:
-        return (
-            int(usage.get("uncached_input_tokens", 0) or 0) * self._input_price_per_1m
-            + int(usage.get("cache_read_input_tokens", 0) or 0) * self._cache_read_price_per_1m
-            + int(usage.get("output_tokens", 0) or 0) * self._output_price_per_1m
-        ) / 1_000_000
-
-    def _run_cli(
-        self,
-        cmd: list[str],
-        workdir: Path,
-        home: Path,
-        example_id: str,
-        lines: list[str],
-        prompt: str,
-    ) -> tuple[int, str]:
-        """Run the CLI with no time limit of its own; the runner's per-file deadline cancels it."""
-        stderr_path = home.parent / "codebuddy_stderr.log"
-        with open(stderr_path, "w", encoding="utf-8") as errf:
-            try:
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(workdir),
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=errf,
-                    text=True,
-                    env=self._subprocess_env(home, workdir),
-                )
-            except FileNotFoundError as e:
-                raise ProviderConfigError(
-                    f"codebuddy CLI not found (tried '{self._codebuddy_bin}'). "
-                    f"Install @tencent-ai/codebuddy-code and ensure it is on PATH: {e}"
-                ) from e
-
-            with self._procs_lock:
-                self._procs[example_id] = proc
-
-            if proc.stdin is not None:
-                try:
-                    proc.stdin.write(prompt)
-                except BrokenPipeError:
-                    pass  # the CLI died early; the status check below reports it
-                finally:
-                    proc.stdin.close()
-
-            stages: dict[str, Mapping[str, Any]] = {}
-            try:
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\n")
-                    if not line:
-                        continue
-                    lines.append(line)
-                    if self._max_cost_usd is None:
-                        continue
-                    try:
-                        event = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    update = _stage_update(event) if isinstance(event, dict) else None
-                    if update is None:
-                        continue
-                    stages[update[0]] = update[1]
-                    running_cost = self._estimate_cost(_sum_stage_usage(stages))
-                    if running_cost > self._max_cost_usd:
-                        _terminate(proc)
-                        raise ProviderPermanentError(
-                            f"codebuddy_extract exceeded max_cost_usd ${self._max_cost_usd:.4f} "
-                            f"(spent ${running_cost:.4f}); stopped mid-run."
-                        )
-                proc.wait()
-            finally:
-                _terminate(proc)
-                with self._procs_lock:
-                    self._procs.pop(example_id, None)
-
-        return int(proc.returncode if proc.returncode is not None else 0), _read_tail(stderr_path)
+        tokens = {
+            "input": usage["uncached_input_tokens"],
+            "cached": usage["cache_read_input_tokens"],
+            "output": usage["output_tokens"],
+        }
+        return float(token_cost(tokens, chat_plan(self.base_config).rates)) if sum(tokens.values()) > 0 else 0.0
 
     @staticmethod
     def _raise_for_status(returncode: int, events: Sequence[Mapping[str, Any]], stderr_tail: str) -> None:
@@ -580,7 +454,7 @@ class CodeBuddyExtractProvider(Provider):
             raise ProviderConfigError(f"{self._api_key_env} is required for codebuddy_extract.")
 
         started_at = datetime.now()
-        harness, isolated, journal = self._harness.prepare_attempt(
+        harness, isolated = self._harness.prepare_attempt(
             pipeline,
             request,
             self.base_config.get("isolated_image"),
@@ -589,24 +463,13 @@ class CodeBuddyExtractProvider(Provider):
         num_pages = page_count(src)
 
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            workdir = root / "work"
-            home = root / "home"
-            workdir.mkdir()
-            (home / ".codebuddy").mkdir(parents=True)
-            models_path = home / ".codebuddy" / "models.json"
-            models = self._build_models_json(url=f"{BASE_URL}/chat/completions" if isolated is not None else None)
-            models_path.write_text(json.dumps(models, indent=2), encoding="utf-8")
-            models_path.chmod(0o600)
-            mcp_config = home / "mcp_config.json"
-            mcp_config.write_text('{"mcpServers": {}}', encoding="utf-8")
-
+            workdir = Path(tmp)
+            models = self._build_models_json()
             staged_name = f"input{ext}"
             output_path = workdir / "output.json"
             shutil.copy2(src, workdir / staged_name)
             prompt, schema_delivery = self._stage_prompt(schema, staged_name, workdir)
-            cmd = self._build_cmd(mcp_config if isolated is None else HOME / "mcp_config.json")
-            cmd[0] = str(harness["executable"])
+            cmd = self._build_cmd(HOME / "mcp_config.json")
             execution_budget().remaining()
 
             lines: list[str] = []
@@ -618,27 +481,23 @@ class CodeBuddyExtractProvider(Provider):
             accounting: dict[str, Any] | None = None
             usage: dict[str, int] = dict(_EMPTY_USAGE)
             try:
-                if isolated is None:
-                    returncode, stderr_tail = self._run_cli(cmd, workdir, home, request.example_id, lines, prompt)
-                else:
-                    returncode, stderr_tail = isolated.run(
-                        proxy=chat_proxy(self.base_config, self._url, self._api_key, self._max_cost_usd),
-                        cmd=cmd,
-                        env=self._agent_env(HOME, Path("/app"), "local-proxy"),
-                        prompt=prompt,
-                        workdir=workdir,
-                        inputs=[staged_name, _SCHEMA_FILE_NAME],
-                        home_files={
-                            ".codebuddy/models.json": models_path.read_text(encoding="utf-8"),
-                            "mcp_config.json": mcp_config.read_text(encoding="utf-8"),
-                        },
-                        outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
-                        lines=lines,
-                    )
+                returncode, stderr_tail = isolated.run(
+                    proxy=chat_proxy(self.base_config, self._url, self._api_key, self._max_cost_usd),
+                    cmd=cmd,
+                    env=self._agent_env(HOME, Path("/app"), "local-proxy"),
+                    prompt=prompt,
+                    workdir=workdir,
+                    inputs=[staged_name, _SCHEMA_FILE_NAME],
+                    home_files={
+                        ".codebuddy/models.json": json.dumps(models),
+                        "mcp_config.json": '{"mcpServers": {}}',
+                    },
+                    outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                    lines=lines,
+                )
                 events = _parse_json_lines(lines)
                 usage, observed, complete = usage_from_events(events)
-                accounting = record_agent_cost(
-                    journal,
+                accounting = isolated.ledger.report(
                     self._estimate_cost(usage) if observed else None,
                     usage,
                     complete=complete and returncode == 0,
@@ -660,10 +519,7 @@ class CodeBuddyExtractProvider(Provider):
                     payload.update(exc.debug_payload)
                 exc.debug_payload = payload
                 if accounting is None:
-                    usage, observed, _ = usage_from_events(events)
-                    accounting = record_agent_cost(
-                        journal, self._estimate_cost(usage) if observed else None, usage, complete=False
-                    )
+                    raise
                 with preserve_cost_on_error({**accounting, USAGE: usage}):
                     raise
 
@@ -708,12 +564,3 @@ class CodeBuddyExtractProvider(Provider):
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         return normalize_extract_result(raw_result)
-
-    def cancel(self, example_id: str) -> bool:
-        probe_cancelled = self._harness.cancel(example_id)
-        with self._procs_lock:
-            proc = self._procs.get(example_id)
-        if proc is None:
-            return probe_cancelled
-        _terminate(proc)
-        return True

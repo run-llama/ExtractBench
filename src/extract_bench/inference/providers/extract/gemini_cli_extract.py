@@ -1,21 +1,4 @@
-"""Agentic extraction provider that shells out to the Gemini CLI (`gemini -p`).
-
-Same harness shape as ``claude_code_extract`` / ``pi_extract``: the document is
-staged in a temp workdir, the agent reads it with its own tools (``read_file``
-sends a PDF to the model natively) and writes ``./output.json`` against the
-benchmark schema.
-
-Each request gets its own ``GEMINI_CLI_HOME`` with a generated ``settings.json``
-(gateway API-key auth, web tools excluded, telemetry off), so the user's ``~/.gemini``
-hooks, extensions and OAuth session never leak into a run and concurrent
-requests never share state. ``thinking_level`` is pinned through a
-``modelConfigs.customOverrides`` entry: left alone, the CLI picks its own
-thinking config per model alias.
-
-The shared proxy journals native Gemini requests and responses. Costs use per-request usage as it arrives,
-including hidden thinking tokens; missing usage remains explicitly unknown.
-The CLI terminal stats are retained for comparison, never added a second time.
-"""
+"""Run Gemini CLI against the metered Gemini endpoint in Docker."""
 
 from __future__ import annotations
 
@@ -23,9 +6,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
-import threading
 from collections import deque
 from collections.abc import Sequence
 from datetime import datetime
@@ -33,8 +14,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from extract_bench.inference.agents.ledger import record_agent_cost
-from extract_bench.inference.agents.runtime import BASE_URL, HOME, local_proxy, stream_proxy
+from extract_bench.inference.agents.pricing import PricePlan
+from extract_bench.inference.agents.runtime import BASE_URL, HOME, stream_proxy
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
@@ -126,8 +107,6 @@ class GeminiCliExtractProvider(Provider):
             if separator == "" or name in {"host", "content-length", "transfer-encoding", "connection"}:
                 raise ProviderConfigError("Invalid GEMINI_CLI_CUSTOM_HEADERS forwarding header")
             self._headers[name] = value
-        self._procs: dict[str, subprocess.Popen[str]] = {}
-        self._procs_lock = threading.Lock()
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
@@ -204,94 +183,6 @@ class GeminiCliExtractProvider(Provider):
     def _result_event(events: Sequence[dict[str, Any]]) -> dict[str, Any] | None:
         """The terminal event as ``{"status": "success" | ..., "error": ..., "stats": ...}``."""
         return next((e for e in reversed(events) if e.get("type") == "result"), None)
-
-    def _run_cli(
-        self,
-        cmd: list[str],
-        workdir: Path,
-        home: Path,
-        example_id: str,
-        lines: deque[str],
-        prompt: str,
-        *,
-        base_url: str,
-        tool_usage: dict[str, Any],
-    ) -> tuple[int, str]:
-        """Run the CLI with no time limit of its own; the runner's per-file timeout cancels it."""
-        # Only the recorder receives provider credentials. Child tools inherit this environment.
-        env = {"PATH": os.environ["PATH"], "HOME": str(home), **self._cli_env(home, base_url)}
-
-        for name in ("NO_PROXY", "no_proxy"):
-            env[name] = ",".join(filter(None, [os.environ.get(name), "127.0.0.1", "localhost"]))
-
-        # stderr -> file, never an undrained PIPE (see claude_code_extract).
-        stderr_path = home / "gemini_stderr.log"
-        with open(stderr_path, "w", encoding="utf-8") as errf:
-            execution_budget().remaining()
-            try:
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(workdir),
-                    stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE,
-                    stderr=errf,
-                    text=True,
-                    env=env,
-                )
-            except FileNotFoundError as e:
-                raise ProviderConfigError(
-                    f"gemini CLI not found (tried '{self._gemini_bin}'). Install @google/gemini-cli: {e}"
-                ) from e
-
-            with self._procs_lock:
-                self._procs[example_id] = proc
-                if execution_budget().cancelled.is_set():
-                    self._terminate(proc)
-            try:
-                assert proc.stdin is not None and proc.stdout is not None
-                try:
-                    proc.stdin.write(self._stdin_payload(prompt))
-                except BrokenPipeError:
-                    pass  # the CLI died early; the exit code reports it
-                finally:
-                    proc.stdin.close()
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\n")
-                    if line != "":
-                        lines.append(line)
-                        for event in self._events([line]):
-                            usage = self._tool_usage([event])
-                            for name, count in usage["tool_counts"].items():
-                                tool_usage["tool_counts"][name] = tool_usage["tool_counts"].get(name, 0) + count
-                            tool_usage["shell_commands"].extend(usage["shell_commands"])
-                            tool_usage["failed_tool_calls"] += usage["failed_tool_calls"]
-                proc.wait()
-            finally:
-                self._terminate(proc)
-                with self._procs_lock:
-                    self._procs.pop(example_id, None)
-
-        stderr_tail = self._read_tail(stderr_path)
-        return int(proc.returncode or 0), stderr_tail
-
-    @staticmethod
-    def _read_tail(path: Path, max_chars: int = 4000) -> str:
-        try:
-            with path.open("rb") as stream:
-                stream.seek(max(0, path.stat().st_size - max_chars * 4))
-                return stream.read().decode("utf-8", errors="replace")[-max_chars:]
-        except OSError:
-            return ""
-
-    @staticmethod
-    def _terminate(proc: subprocess.Popen[str]) -> None:
-        if proc.poll() is not None:
-            return
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
 
     @staticmethod
     def _events(lines: Sequence[str]) -> list[dict[str, Any]]:
@@ -415,25 +306,22 @@ class GeminiCliExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness, isolated, journal = self._harness.prepare_attempt(
+        harness, isolated = self._harness.prepare_attempt(
             pipeline,
             request,
             self.base_config.get("isolated_image"),
-            local=True,
         )
-        assert journal is not None
         proxy = stream_proxy(
             self._base_url + "/",
             self._api_key,
             self._model,
-            {},
+            PricePlan({}),
             self._max_cost_usd,
             gemini={"headers": self._headers, "early_headers": self.EARLY_STREAM_HEADERS},
         )
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
-        # The CLI home sits beside the workdir, not inside it, so the agent never sees it.
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp) / "work"
             home = Path(tmp) / "home"
@@ -444,55 +332,38 @@ class GeminiCliExtractProvider(Provider):
 
             prompt = self._build_prompt(schema, staged_name)
             cmd = self._build_cmd()
-            cmd[0] = harness["executable"]
             execution_budget().remaining()
             lines: deque[str] = deque(maxlen=_TRACE_TAIL_EVENTS)
-            tool_usage = {"tool_counts": {}, "shell_commands": [], "failed_tool_calls": 0}
             returncode: int | None = None
             stderr_tail = ""
             agent_citations: Any = None
             request_retry_observed = False
             try:
-                if isolated is None:
-                    with local_proxy(proxy, journal) as base_url:
-                        returncode, stderr_tail = self._run_cli(
-                            cmd,
-                            workdir,
-                            home,
-                            request.example_id,
-                            lines,
-                            prompt,
-                            base_url=base_url,
-                            tool_usage=tool_usage,
-                        )
-                    with (home / "gemini_stderr.log").open(encoding="utf-8", errors="replace") as stderr:
-                        request_retry_observed = any(_REQUEST_RETRY_PATTERN.search(line) is not None for line in stderr)
-                else:
-                    output: list[str] = []
-                    files = {
-                        str(path.relative_to(home)): path.read_text(encoding="utf-8")
-                        for path in home.rglob("*")
-                        if path.is_file()
-                    }
-                    returncode, stderr_tail = isolated.run(
-                        proxy=proxy,
-                        cmd=cmd,
-                        env=self._cli_env(HOME, BASE_URL.removesuffix("/v1")),
-                        prompt=self._stdin_payload(prompt),
-                        workdir=workdir,
-                        inputs=[staged_name],
-                        home_files=files,
-                        outputs=["output.json"] + (["citations.json"] if self._evidence_mode else []),
-                        lines=output,
-                    )
-                    lines.extend(output)
-                    tool_usage = self._tool_usage(self._events(output))
-                    request_retry_observed = _REQUEST_RETRY_PATTERN.search(stderr_tail) is not None
+                output: list[str] = []
+                files = {
+                    str(path.relative_to(home)): path.read_text(encoding="utf-8")
+                    for path in home.rglob("*")
+                    if path.is_file()
+                }
+                returncode, stderr_tail = isolated.run(
+                    proxy=proxy,
+                    cmd=cmd,
+                    env=self._cli_env(HOME, BASE_URL.removesuffix("/v1")),
+                    prompt=self._stdin_payload(prompt),
+                    workdir=workdir,
+                    inputs=[staged_name],
+                    home_files=files,
+                    outputs=["output.json"] + (["citations.json"] if self._evidence_mode else []),
+                    lines=output,
+                )
+                lines.extend(output)
+                tool_usage = self._tool_usage(self._events(output))
+                request_retry_observed = _REQUEST_RETRY_PATTERN.search(stderr_tail) is not None
                 result_event = self._result_event(self._events(lines))
                 stats = result_event.get("stats") if result_event is not None else None
                 native = self._native_cost(stats)
                 usage = {"cli_stats": stats}
-                accounting = record_agent_cost(journal, native, usage, complete=native is not None and returncode == 0)
+                accounting = isolated.ledger.report(native, usage, complete=native is not None and returncode == 0)
                 self._raise_for_status(returncode, result_event, stderr_tail)
                 data = self._read_output_json(workdir)
                 if self._evidence_mode:
@@ -504,7 +375,7 @@ class GeminiCliExtractProvider(Provider):
                     "trace_tail": self._trace_tail(lines),
                     "config": self._config_snapshot(),
                     "request_retry_observed": request_retry_observed,
-                    "trace_path": str(journal),
+                    "trace_path": str(isolated.journal),
                     **(exc.debug_payload or {}),
                 }
                 raise
@@ -521,7 +392,7 @@ class GeminiCliExtractProvider(Provider):
             **accounting,
             "request_retry_observed": request_retry_observed,
             "cost_per_page_usd": cost_usd / num_pages if cost_usd is not None and num_pages > 0 else None,
-            "trace_path": str(journal),
+            "trace_path": str(isolated.journal),
             "cost_exceeded_budget": self._max_cost_usd is not None
             and cost_usd is not None
             and cost_usd > self._max_cost_usd,
@@ -547,12 +418,3 @@ class GeminiCliExtractProvider(Provider):
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         return normalize_extract_result(raw_result)
-
-    def cancel(self, example_id: str) -> bool:
-        probe_cancelled = self._harness.cancel(example_id)
-        with self._procs_lock:
-            proc = self._procs.get(example_id)
-        if proc is None:
-            return probe_cancelled
-        self._terminate(proc)
-        return True

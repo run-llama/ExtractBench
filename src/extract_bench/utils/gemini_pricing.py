@@ -77,6 +77,20 @@ def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | Non
     https://ai.google.dev/gemini-api/docs/latest-model
     The CLI's Flash and Pro helpers use the shared standard Gemini pricing maps.
     """
+    tokens = request_tokens(model, usage)
+    if tokens is None:
+        return None
+    prompt = tokens["input"] + tokens["cached"]
+    cached = tokens["cached"]
+    rates = cli_rates(model, prompt)
+    if rates is None:
+        return None
+    input_rate, output_rate, cache_rate = rates
+    return float(((prompt - cached) * input_rate + cached * cache_rate + tokens["output"] * output_rate) / 1e6)
+
+
+def request_tokens(model: str, usage: Mapping[str, Any]) -> dict[str, int] | None:
+    """Normalize one complete Gemini usage snapshot, including thinking."""
     if any(type(usage.get(key)) is not int or usage[key] < 0 for key in ("promptTokenCount", "totalTokenCount")):
         return None
     prompt, total = usage["promptTokenCount"], usage["totalTokenCount"]
@@ -85,11 +99,9 @@ def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | Non
         return None
     if usage.get("toolUsePromptTokenCount", 0) != 0:
         return None
-    rates = cli_rates(model, prompt)
-    if rates is None:
+    if cli_rates(model, prompt) is None:
         return None
-    input_rate, output_rate, cache_rate = rates
-    return float(((prompt - cached) * input_rate + cached * cache_rate + (total - prompt) * output_rate) / 1e6)
+    return {"input": prompt - cached, "cached": cached, "output": total - prompt}
 
 
 def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
