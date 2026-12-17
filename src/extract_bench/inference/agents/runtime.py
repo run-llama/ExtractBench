@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
-from extract_bench.inference.agents.ledger import record_agent_cost
+from extract_bench.inference.agents.ledger import record_proxy_attempt
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
 
@@ -312,16 +312,6 @@ def _listener(
                 proc.kill()
 
 
-@contextmanager
-def _account_interruption(journal: Path) -> Generator[None]:
-    try:
-        yield
-    except (TimeoutError, subprocess.SubprocessError, OSError, tarfile.TarError):
-        if journal.is_file():
-            record_agent_cost(journal, None, {}, complete=False)
-        raise
-
-
 def resolve_image(image: str) -> str:
     if not isinstance(image, str) or len(image) == 0 or image.startswith("-"):
         raise ProviderConfigError("Expected an installed Docker image")
@@ -389,7 +379,7 @@ class IsolatedAgent:
         outputs: Sequence[str],
         lines: list[str],
     ) -> tuple[int, str]:
-        with _account_interruption(self.journal), ExitStack() as cleanup:
+        with ExitStack() as cleanup:
             tmp = Path(cleanup.enter_context(tempfile.TemporaryDirectory()))
             # Only these inputs enter the untrusted container. The mount and its parent
             # contain neither the journal nor any other document.
@@ -442,7 +432,10 @@ class IsolatedAgent:
                 *cmd,
             )
             cleanup.callback(_remove, "rm", "-f", self.name)
-            with self.host.listen(proxy, self.name, self.journal, self.budget):
+            with ExitStack() as session:
+                # Close the listener and drain the journal before settling the bill, even on failure.
+                session.callback(record_proxy_attempt, self.journal, None, {}, complete=False)
+                session.enter_context(self.host.listen(proxy, self.name, self.journal, self.budget))
                 with subprocess.Popen(
                     ["docker", "start", "-ai", self.name],
                     stdin=subprocess.PIPE,

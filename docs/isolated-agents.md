@@ -38,6 +38,10 @@ contribute to `cost_usd`. A gap leaves `_cost_complete=false` and preserves
 the measured subtotal. If no request has a price, the cost is null, even
 when the agent reports a total. Usable predictions remain available.
 
+The runner records the proxy bill when the listener closes, before collecting
+output files or parsing the CLI report. A failed extraction can have a complete
+bill. Retries include the measured cost of every attempt exactly once.
+
 The audit retains `proxy.observed_usd` and `proxy.cli_usd`. It reports
 `proxy.agreement` only when both bills are complete. Missing or conflicting
 CLI totals do not affect the measured bill. Direct runs without a recorder

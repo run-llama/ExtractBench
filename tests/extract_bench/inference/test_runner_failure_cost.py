@@ -8,12 +8,15 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from extract_bench.evaluation.runner import EvaluationRunner
 from extract_bench.evaluation.stats import build_cost_stats, build_failure_stats, build_operational_stats
 from extract_bench.inference import runner as runner_module
+from extract_bench.inference.agents import runtime
+from extract_bench.inference.agents.ledger import record_agent_cost
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
     ATTEMPTS,
@@ -121,6 +124,69 @@ def test_retry_cost_includes_failed_attempt_without_assuming_unknown_bill_is_zer
         assert len(accounting[ATTEMPTS]) == 2
         assert accounting[SUCCESSFUL_ATTEMPT_COST_USD] == 3
         assert json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8")) == accounting
+    finally:
+        runner.shutdown()
+
+
+@pytest.mark.parametrize("failure", ["output", "listener", "truncated", "nonzero"])
+def test_proxy_spend_survives_failed_collection_and_retry(tmp_path: Path, failure: str) -> None:
+    def paid(amount: float, fail: bool) -> dict[str, Any]:
+        with (
+            patch.object(runtime, "resolve_image", return_value="image"),
+            patch.object(runtime, "_docker"),
+            patch.object(runtime, "_remove"),
+            patch.object(runtime.ProxyHost, "listen") as listen,
+            patch.object(runtime.subprocess, "Popen") as start,
+            patch.object(runtime, "_output") as collect,
+        ):
+            agent = runtime.IsolatedAgent("image", tmp_path)
+            proc = start.return_value.__enter__.return_value
+            proc.communicate.return_value = ("", "")
+            proc.returncode = int(fail and failure == "nonzero")
+            rows = [
+                {"request_id": "a", "phase": "start"},
+                {"request_id": "a", "phase": "usage", "cost_usd": amount},
+                {"request_id": "a", "phase": "end", "reason": None},
+            ]
+            journal = "".join(json.dumps(row) + "\n" for row in rows)
+            if fail and failure == "truncated":
+                journal += '{"request_id":'
+            agent.journal.write_text(journal, encoding="utf-8")
+            if fail and failure == "listener":
+                listen.return_value.__exit__.side_effect = ProviderPermanentError("proxy exited")
+            elif fail and failure != "nonzero":
+                collect.side_effect = ProviderPermanentError("invalid output")
+            code, _ = agent.run(
+                proxy=runtime.Proxy(tmp_path / "proxy.py", {}),
+                cmd=["agent"],
+                env={},
+                prompt="",
+                workdir=tmp_path,
+                inputs=[],
+                home_files={},
+                outputs=["output.json"],
+                lines=[],
+            )
+            bill = record_agent_cost(agent.journal, 99.0, {}, complete=code == 0)
+            if code != 0:
+                raise ProviderPermanentError("nonzero exit")
+            return bill
+
+    runner = _runner(tmp_path, [lambda: paid(1.25, True), lambda: paid(0.75, False)])
+    request = InferenceRequest(
+        example_id="doc", source_file_path=str(tmp_path / "doc.pdf"), product_type=ProductType.EXTRACT
+    )
+    try:
+        with pytest.raises(ProviderPermanentError, match="invalid output|proxy exited|nonzero exit"):
+            runner._run_provider_inference(request)
+        first = json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8"))
+        assert first[KNOWN_COST_USD] == 1.25
+        assert first[COST_COMPLETE] is (failure != "truncated")
+        raw = runner._run_provider_inference(request)
+        bill = raw.raw_output[ATTEMPT_ACCOUNTING]
+        assert bill[KNOWN_COST_USD] == 2.0
+        assert bill[TOTAL_COST_USD] == (None if failure == "truncated" else 2.0)
+        assert bill[SUCCESSFUL_ATTEMPT_COST_USD] == 0.75
     finally:
         runner.shutdown()
 

@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from extract_bench.inference.cost_accounting import record_response_cost
-from extract_bench.inference.cost_contract import COST_SOURCE
+from extract_bench.inference.cost_contract import (
+    COMPLETE,
+    COST_ATTEMPT_EVENT,
+    COST_SOURCE,
+    COST_USD,
+    KNOWN_COST_USD,
+    RAW_COST_COMPLETE,
+    USAGE,
+)
+from extract_bench.inference.events import emit_provider_event
 
 
 def compare_bills(
@@ -78,9 +87,21 @@ def record_agent_cost(
             cli_complete=complete,
         )
         audit.update(requests=meter["requests"], unresolved=meter["unresolved"])
-        return {**_record_bill(audit, usage), "_proxy_usage": dict(meter)}
+        ledger = record_response_cost(audit["observed_usd"], {**usage, "proxy": audit}, complete=audit["complete"])
+        return {**ledger, "proxy": audit, COST_SOURCE: "proxy", "_proxy_usage": dict(meter)}
     if journal is None:
         return {**record_response_cost(reported, usage, complete=complete), COST_SOURCE: "cli"}
+    return record_proxy_attempt(journal, reported, usage, complete=complete)
+
+
+def record_proxy_attempt(
+    journal: Path,
+    reported: float | None,
+    usage: Mapping[str, Any],
+    *,
+    complete: bool,
+) -> dict[str, Any]:
+    """Settle the journal at listener shutdown, then enrich the same attempt with CLI diagnostics."""
     truncated = False
     rows = []
     if journal.is_file():
@@ -92,10 +113,15 @@ def record_agent_cost(
                     break
                 rows.append(json.loads(line))
     audit = reconcile(rows, reported, cli_complete=complete, truncated=truncated)
-    return _record_bill(audit, usage)
-
-
-def _record_bill(audit: Mapping[str, Any], usage: Mapping[str, Any]) -> dict[str, Any]:
-    # A missing request bill must also stay unknown in the runner's cumulative spend.
-    ledger = record_response_cost(audit["observed_usd"], {**usage, "proxy": audit}, complete=audit["complete"])
-    return {**ledger, "proxy": audit, COST_SOURCE: "proxy"}
+    # A new component would reopen a settled attempt. Both reports describe
+    # the entire journal, even if the CLI failed before producing usage.
+    emit_provider_event(
+        COST_ATTEMPT_EVENT,
+        **{KNOWN_COST_USD: audit["observed_usd"], COMPLETE: audit["complete"], USAGE: {**usage, "proxy": audit}},
+    )
+    return {
+        COST_USD: audit["observed_usd"],
+        RAW_COST_COMPLETE: audit["complete"],
+        "proxy": audit,
+        COST_SOURCE: "proxy",
+    }
