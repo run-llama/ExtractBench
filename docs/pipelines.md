@@ -28,7 +28,7 @@ uv run extract-bench run <pipeline_name>
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
-| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed one-shot vision over 150 DPI page images, native JSON Schema, provider-default reasoning. Uses `MISTRAL_API_KEY`. [Setup](#mistral-api). |
+| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the original PDF via Document QnA, with provider-default reasoning. Uses `MISTRAL_API_KEY`. [Setup](#mistral-api). |
 | `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | one-shot vision (rasterized pages), json_object mode, thinking off; uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
@@ -122,10 +122,12 @@ cp .env.example .env
 
 ### Mistral API
 
-Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`. PDF input
-requires Poppler's `pdfinfo` and `pdftoppm` on `PATH`. The pipelines use Mistral's OpenAI-compatible
-endpoint and price reported input, cached input, and output tokens at the
-[preview rates](https://mistral.ai/fr/news/mistral-5/).
+Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`. Both pipelines
+send the original PDF bytes as an inline `document_url` in one streamed Chat Completions request.
+Mistral runs OCR server-side and passes the extracted text and images to the model. A size rejection
+fails the document. [Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
+
+The cost estimate uses reported chat usage at the [preview token rates](https://mistral.ai/fr/news/mistral-5/).
 
 ### Coding-agent setup
 

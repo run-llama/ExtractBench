@@ -182,7 +182,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
-    # Mistral's Chat API accepts page images and a JSON schema in one request.
+    # Mistral's native Chat API accepts the original PDF and processes it with Document QnA.
     for _variant in ("flash", "nano"):
         register_fn(
             _pipeline_spec(
@@ -191,7 +191,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": f"mistral-5-0-{_variant}",
                     "additional_properties_false": True,
-                    "dpi": 150,
                 },
             )
         )

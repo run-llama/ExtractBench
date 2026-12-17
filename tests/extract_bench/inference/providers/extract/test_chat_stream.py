@@ -1,5 +1,6 @@
 """Exercise streamed JSON through the real SDK transport and provider parser."""
 
+import base64
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -15,6 +16,7 @@ from openai import APIConnectionError, OpenAI
 from pypdf import PdfWriter
 
 from extract_bench.inference.pipelines import get_pipeline
+from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import glm_zai_extract
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider, GLMZaiExtractProvider
@@ -90,21 +92,28 @@ def test_streamed_length_stop_keeps_json_values_reasoning_and_terminal_usage(
     assert result["cost_usd"] == pytest.approx(18 / 1_000_000)
 
 
-@pytest.mark.parametrize(("variant", "expected_cost"), [("flash", 0.000535), ("nano", 0.0002675)])
-def test_mistral_pipeline_streams_all_pdf_pages_and_prices_cached_usage(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, variant: str, expected_cost: float
+@pytest.mark.parametrize(
+    ("variant", "expected_cost", "finish_reason"),
+    [("flash", 0.000535, "stop"), ("nano", 0.0002675, "model_length")],
+)
+def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    variant: str,
+    expected_cost: float,
+    finish_reason: str,
 ) -> None:
     pdf_path = tmp_path / "invoice.pdf"
     writer = PdfWriter()
     for _ in range(2):
         writer.add_blank_page(width=612, height=792)
     writer.write(pdf_path)
-    monkeypatch.setattr(glm_zai_extract, "render_pages", lambda *_: ["cGFnZTE=", "cGFnZTI="])
 
     requests: list[dict[str, Any]] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        assert request.url == "https://api.mistral.ai/openai/v1/chat/completions"
+        assert request.url == "https://api.mistral.ai/v1/chat/completions"
+        assert request.headers["Accept"] == "text/event-stream"
         assert request.headers["Authorization"] == "Bearer test-key"
         requests.append(json.loads(request.content))
         usage = {
@@ -113,10 +122,12 @@ def test_mistral_pipeline_streams_all_pdf_pages_and_prices_cached_usage(
             "completion_tokens": 500,
             "total_tokens": 2500,
         }
+        thinking = {"type": "thinking", "thinking": [{"type": "text", "text": "Read totals."}]}
+        answer = {"type": "text", "text": '{"amount":'}
         body = (
-            _event({"index": 0, "delta": {"content": '{"amount":'}, "finish_reason": None})
-            + _event({"index": 0, "delta": {"content": "12}"}, "finish_reason": "stop"})
-            + _event(None, usage)
+            _event({"index": 0, "delta": {"content": [thinking]}, "finish_reason": None})
+            + _event({"index": 0, "delta": {"content": [answer]}, "finish_reason": None})
+            + _event({"index": 0, "delta": {"content": "12}"}, "finish_reason": finish_reason}, usage)
             + b"data: [DONE]\n\n"
         )
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=body)
@@ -142,10 +153,14 @@ def test_mistral_pipeline_streams_all_pdf_pages_and_prices_cached_usage(
 
     (request,) = requests
     assert request["stream"] is True
-    assert request["stream_options"] == {"include_usage": True}
+    assert "stream_options" not in request
     assert "max_tokens" not in request
-    images = [block["image_url"]["url"] for block in request["messages"][1]["content"] if block["type"] == "image_url"]
-    assert images == ["data:image/png;base64,cGFnZTE=", "data:image/png;base64,cGFnZTI="]
+    user_blocks = request["messages"][1]["content"]
+    assert sorted(block["type"] for block in user_blocks) == ["document_url", "text"]
+    (document,) = (block["document_url"] for block in user_blocks if block["type"] == "document_url")
+    media_type, encoded_pdf = document.split(",", 1)
+    assert media_type == "data:application/pdf;base64"
+    assert base64.b64decode(encoded_pdf, validate=True) == pdf_path.read_bytes()
     response_format = request["response_format"]
     assert response_format["type"] == "json_schema"
     assert response_format["json_schema"]["schema"]["required"] == ["amount"]
@@ -154,6 +169,38 @@ def test_mistral_pipeline_streams_all_pdf_pages_and_prices_cached_usage(
     assert output.extracted_data == {"amount": 12}
     assert raw.raw_output["cost_usd"] == pytest.approx(expected_cost)
     assert raw.raw_output["cost_per_page_usd"] == pytest.approx(expected_cost / 2)
+    assert raw.raw_output["reasoning_content"] == "Read totals."
+    assert raw.raw_output["truncated"] is (finish_reason == "model_length")
+
+
+def test_mistral_does_not_shorten_a_pdf_after_size_rejection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    pdf_path = tmp_path / "oversized.pdf"
+    writer = PdfWriter()
+    for _ in range(3):
+        writer.add_blank_page(width=612, height=792)
+    writer.write(pdf_path)
+    attempts: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        attempts.append(request)
+        return httpx.Response(413, json={"message": "Document too large"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
+        monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+        monkeypatch.setattr(glm_zai_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
+        pipeline = get_pipeline("mistral_5_flash_extract_oneshot_structured_output_file")
+        provider = create_provider(pipeline)
+        with pytest.raises(ProviderPermanentError, match="Document too large"):
+            provider.run_inference(
+                pipeline,
+                InferenceRequest(
+                    example_id="oversized",
+                    source_file_path=str(pdf_path),
+                    product_type=ProductType.EXTRACT,
+                    schema_override={"type": "object", "properties": {"amount": {"type": "number"}}},
+                ),
+            )
+    assert len(attempts) == 1
 
 
 class _InterruptedBody(httpx.SyncByteStream):
