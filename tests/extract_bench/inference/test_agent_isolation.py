@@ -2,6 +2,8 @@
 
 import json
 import os
+import subprocess
+import sys
 import threading
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
@@ -169,6 +171,33 @@ with urllib.request.urlopen("http://model-gateway:8080/test",timeout=5) as respo
     assert a["address"] != b["address"]
 
 
+def test_controller_exit_reclaims_shared_proxy_and_network() -> None:
+    if os.environ.get("EXTRACT_BENCH_TEST_IMAGE") is None:
+        pytest.skip("Set EXTRACT_BENCH_TEST_IMAGE to exercise the Docker boundary")
+    # Exit without running any Python finally blocks. The cleanup process
+    # inherits the capture pipes, so EOF also waits for its Docker commands.
+    controller = """
+import os
+from pathlib import Path
+from extract_bench.inference.agents import runtime
+with runtime._proxy_container(Path(runtime.__file__), runtime.ExecutionBudget(60)) as name:
+    print(name, flush=True)
+    os._exit(17)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", controller],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 17, result.stderr
+    name = result.stdout.strip()
+    assert name.startswith("extract-proxy-")
+    assert name not in runtime._docker("ps", "-a", "--format", "{{.Names}}").decode().splitlines()
+    assert name + "-out" not in runtime._docker("network", "ls", "--format", "{{.Name}}").decode().splitlines()
+
+
 def test_same_tag_cannot_resume_with_different_image(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     images = iter(["first", "first", "rebuilt"])
     monkeypatch.setattr(runtime, "resolve_image", lambda name: next(images))
@@ -187,7 +216,7 @@ def test_staged_input_has_a_private_host_parent(tmp_path: Path) -> None:
         patch.object(runtime, "resolve_image", return_value="image"),
         patch.object(runtime.tempfile, "tempdir", str(shared)),
         patch.object(runtime, "_docker") as docker,
-        patch.object(runtime, "_remove"),
+        patch.object(runtime, "_docker_resources"),
         patch.object(runtime.ProxyHost, "listen", side_effect=ProviderConfigError("stop before launch")),
     ):
 

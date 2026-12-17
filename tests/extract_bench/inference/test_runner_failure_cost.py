@@ -134,7 +134,7 @@ def test_proxy_spend_survives_failed_collection_and_retry(tmp_path: Path, failur
         with (
             patch.object(runtime, "resolve_image", return_value="image"),
             patch.object(runtime, "_docker"),
-            patch.object(runtime, "_remove"),
+            patch.object(runtime, "_docker_resources"),
             patch.object(runtime.ProxyHost, "listen") as listen,
             patch.object(runtime.subprocess, "Popen") as start,
             patch.object(runtime, "_output") as collect,

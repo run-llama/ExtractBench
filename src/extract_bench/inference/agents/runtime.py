@@ -9,6 +9,7 @@ import json
 import os
 import select
 import subprocess
+import sys
 import tarfile
 import tempfile
 import threading
@@ -94,8 +95,21 @@ def _docker(*args: str, timeout: float = 60) -> bytes:
     return subprocess.run(["docker", *args], capture_output=True, timeout=timeout, check=True).stdout
 
 
-def _remove(*args: str) -> None:
-    subprocess.run(["docker", *args], check=True, capture_output=True, timeout=30)
+@contextmanager
+def _docker_resources(container: str, network: str = "") -> Generator[None]:
+    """Assign cleanup before creation, even if the controller is killed without unwinding."""
+    script = Path(__file__).with_name("_cleanup.py")
+    with subprocess.Popen(
+        [sys.executable, "-I", "-S", str(script), container, network],
+        stdin=subprocess.PIPE,
+        start_new_session=True,
+    ) as guard:
+        try:
+            yield
+        finally:
+            guard.communicate(b"1")
+            if guard.returncode != 0:
+                raise ProviderPermanentError(f"Docker cleanup failed for {container}")
 
 
 def _output(container: str, name: str, destination: Path) -> None:
@@ -158,7 +172,7 @@ class ProxyHost:
     ) -> Generator[None]:
         with self._lease(proxy.script.resolve(), budget) as name, ExitStack() as cleanup:
             _docker("network", "connect", "--alias", "model-gateway", network, name)
-            cleanup.callback(_remove, "network", "disconnect", network, name)
+            cleanup.callback(_docker, "network", "disconnect", network, name)
             # The alias exists on every internal bridge. Only the controller
             # knows which interface belongs to this attempt.
             interface = json.loads(
@@ -178,15 +192,13 @@ class ProxyHost:
 def _proxy_container(script: Path, budget: ExecutionBudget) -> Generator[str]:
     name = "extract-proxy-" + uuid.uuid4().hex
     outbound = name + "-out"
-    with ExitStack() as cleanup:
+    with _docker_resources(name, outbound):
         _docker("network", "create", outbound)
-        cleanup.callback(_remove, "network", "rm", outbound)
         # Keep PID 1 attached to controller stdin so EOF also ends the host
         # if the controller disappears. Only the trusted adapter is mounted.
         command = [
             "docker",
             "run",
-            "--rm",
             "-i",
             "--name",
             name,
@@ -216,7 +228,7 @@ def _proxy_container(script: Path, budget: ExecutionBudget) -> Generator[str]:
                 try:
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:
-                    _remove("rm", "-f", name)
+                    proc.kill()
 
 
 def wire_path(journal: Path) -> Path:
@@ -362,10 +374,12 @@ class IsolatedAgent:
         self.journal.parent.mkdir(parents=True, exist_ok=True)
 
     def probe(self, executable: str) -> str:
-        return (
-            _docker(
+        name = self.name + "-probe"
+        with _docker_resources(name):
+            version = _docker(
                 "run",
-                "--rm",
+                "--name",
+                name,
                 *_CONTAINER,
                 "--network=none",
                 "--entrypoint",
@@ -374,9 +388,7 @@ class IsolatedAgent:
                 "--version",
                 timeout=min(30, self.budget.remaining()),
             )
-            .decode()
-            .strip()
-        )
+            return version.decode().strip()
 
     def run(
         self,
@@ -414,6 +426,7 @@ class IsolatedAgent:
             for path in [tmp, *tmp.rglob("*")]:
                 path.chmod(0o755 if path.is_dir() else 0o644)
 
+            cleanup.enter_context(_docker_resources(self.name, self.name))
             _docker(
                 "network",
                 "create",
@@ -422,7 +435,6 @@ class IsolatedAgent:
                 "com.docker.network.bridge.gateway_mode_ipv4=isolated",
                 self.name,
             )
-            cleanup.callback(_remove, "network", "rm", self.name)
             _docker(
                 "create",
                 "-i",
@@ -446,7 +458,6 @@ class IsolatedAgent:
                 "agent",
                 *cmd,
             )
-            cleanup.callback(_remove, "rm", "-f", self.name)
             begin_proxy_attempt(self.journal)
             with ExitStack() as session:
                 # Close the listener and drain the journal before settling the bill, even on failure.
