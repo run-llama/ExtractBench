@@ -373,11 +373,13 @@ ANTHROPIC_API_KEY=...
 # To evaluate Google-based pipelines:
 GOOGLE_API_KEY=...
 
-# Codex coding-agent pipelines authenticate the codex CLI:
+# API key for the Codex model proxy:
 CODEX_API_KEY=...
 ```
 
 ExtractBench does not use LLM-as-a-judge; all value scoring is deterministic. Your keys only ever call the extraction system you are evaluating.
+
+Coding-agent pipelines require Docker and a pinned CLI version. See [Isolated coding agents](docs/isolated-agents.md) for image setup and a runnable example.
 
 ### CLI Reference
 

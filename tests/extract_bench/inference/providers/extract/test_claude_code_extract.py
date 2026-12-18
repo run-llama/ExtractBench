@@ -9,10 +9,7 @@ import pytest
 pytest.importorskip("pypdf", reason="dev and runners extras required")
 
 from extract_bench.inference.cost_contract import (
-    COMPLETE,
     COST_ACCOUNTING,
-    COST_COMPONENT_EVENT,
-    COST_USD,
     KNOWN_COST_USD,
     USAGE,
 )
@@ -20,7 +17,6 @@ from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import claude_code_extract
 from extract_bench.inference.providers.extract.claude_code_extract import ClaudeCodeExtractProvider
-from extract_bench.inference.providers.extract.cli_harness import CliHarness
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
@@ -31,12 +27,11 @@ def _large_schema() -> dict[str, Any]:
     return {"type": "object", "properties": fields}
 
 
-@pytest.mark.parametrize(("config", "expected"), [({}, True), ({"bare": False}, False)])
-def test_bare_by_default_unless_explicitly_disabled(config: dict[str, bool], expected: bool, tmp_path: Path) -> None:
-    provider = ClaudeCodeExtractProvider("claude_code_extract", config)
+def test_claude_disables_web_tools_and_user_settings(tmp_path: Path) -> None:
+    provider = ClaudeCodeExtractProvider("claude_code_extract")
     command = provider._build_cmd("extract", tmp_path / "mcp.json")
-    assert ("--bare" in command) is expected
-    assert provider._config_snapshot()["bare"] is expected
+    assert {"WebSearch", "WebFetch"} <= set(command[command.index("--disallowedTools") + 1].split())
+    assert "--bare" in command
 
 
 def test_small_schema_stays_inline(tmp_path: Path) -> None:
@@ -66,11 +61,25 @@ def test_oversized_schema_moves_to_file(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("terminal_error", [False, True])
 def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, terminal_error: bool
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, terminal_error: bool, agent_cli: Any, vendor_url: Any
 ) -> None:
-    def fake_run(
-        self: ClaudeCodeExtractProvider, cmd: list[str], workdir: Path, example_id: str, lines: list[str]
-    ) -> tuple[int, str]:
+    from urllib.request import urlopen
+
+    def endpoint(request: Any) -> None:
+        request.rfile.read(int(request.headers["Content-Length"]))
+        request.send_response(200)
+        request.send_header("Content-Type", "text/event-stream")
+        request.end_headers()
+        for event in [
+            {"type": "message_start", "message": {"model": "claude-opus-4-8", "usage": {"input_tokens": 1000}}},
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": {"output_tokens": 100}},
+            {"type": "message_stop"},
+        ]:
+            request.wfile.write(f"data: {json.dumps(event)}\n\n".encode())
+
+    def fake_run(url: str, *, lines: list[str], **job: Any) -> tuple[int, str]:
+        with urlopen(url + "/v1/messages", data=b'{"model":"claude-opus-4-8","stream":true}', timeout=5) as reply:
+            reply.read()
         lines.append(
             json.dumps(
                 {
@@ -84,14 +93,19 @@ def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
         )
         return int(terminal_error), ""
 
-    monkeypatch.setattr(ClaudeCodeExtractProvider, "_run_cli", fake_run)
-    monkeypatch.setattr(CliHarness, "prepare", lambda *args: {"executable": "claude"})
+    from extract_bench.inference.agents import runtime
+
+    proxy = runtime.stream_proxy
+    endpoint_url = vendor_url(endpoint) + "/v1/messages"
+    monkeypatch.setattr(claude_code_extract, "stream_proxy", lambda url, *args: proxy(endpoint_url, *args))
+    config = {**agent_cli(fake_run), "api_key": "fixture"}
     monkeypatch.setattr(claude_code_extract, "page_count", lambda _: 1)
     source = tmp_path / "source.pdf"
     source.write_bytes(b"test input")
     pipeline = PipelineSpec(pipeline_name="test", provider_name="claude_code_extract", product_type=ProductType.EXTRACT)
     request = InferenceRequest(
         example_id="test",
+        artifact_dir=str(tmp_path),
         source_file_path=str(source),
         product_type=ProductType.EXTRACT,
         schema_override={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
@@ -101,11 +115,34 @@ def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
         bind_provider_event_sink(lambda name, payload: events.append((name, payload))),
         pytest.raises(ProviderPermanentError, match="error_during_execution|output.json") as excinfo,
     ):
-        ClaudeCodeExtractProvider("claude_code_extract").run_inference(pipeline, request)
+        ClaudeCodeExtractProvider("claude_code_extract", config).run_inference(pipeline, request)
 
-    expected = {KNOWN_COST_USD: 1.25, COMPLETE: True, USAGE: {"input_tokens": 1_000}}
-    ((name, component),) = events
-    assert name == COST_COMPONENT_EVENT
-    assert component[COST_USD] == expected[KNOWN_COST_USD]
-    assert component[USAGE] == expected[USAGE]
-    assert excinfo.value.debug_payload[COST_ACCOUNTING] == expected
+    assert events[-1][1][KNOWN_COST_USD] == pytest.approx(0.0075)
+    audit = excinfo.value.debug_payload[COST_ACCOUNTING]
+    assert audit[KNOWN_COST_USD] == pytest.approx(0.0075)
+    assert audit[USAGE]["proxy"]["cli_usd"] == 1.25
+
+
+def test_haiku_interruption_keeps_the_latest_tiered_subtotal(tmp_path: Path) -> None:
+    from extract_bench.inference.agents.chat import Gateway, message_usage
+    from extract_bench.inference.agents.ledger import journal_bill
+
+    provider = ClaudeCodeExtractProvider("claude_code_extract", {"model": "claude-haiku-5-5", "api_key": "test"})
+    config = provider._inference_proxy().config
+    journal = tmp_path / "calls"
+    with Gateway(("127.0.0.1", 0), {**config, "remaining_s": 60}) as gateway, journal.open("wb") as output:
+        gateway.journal = output
+        gateway.record("a", "start")
+        for generated in (1, 100):
+            usage = {
+                "input_tokens": 1,
+                "cache_read_input_tokens": 90000,
+                "cache_creation_input_tokens": 10000,
+                "cache_creation": {"ephemeral_5m_input_tokens": 3000, "ephemeral_1h_input_tokens": 7000},
+                "output_tokens": generated,
+            }
+            gateway.record("a", "progress", **message_usage(usage))
+    audit = journal_bill(journal, None, complete=False)
+    expected = 0.5 + 90000 * 0.05 + 3000 * 0.625 + 7000 + 100 * 2.5
+    assert audit["observed_usd"] == pytest.approx(expected / 1e6)
+    assert not audit["complete"]

@@ -14,7 +14,6 @@ pytest.importorskip("pypdf")
 
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.extract.agy_extract import AgyExtractProvider
-from extract_bench.inference.providers.extract.gemini_cli_trace import GeminiCliTrace
 
 # Mimics agy: one stream-json user message on stdin, then init/step_update/result events.
 FAKE_AGY = r"""
@@ -43,17 +42,18 @@ def test_agy_prompt_arrives_as_one_stream_json_user_message_and_success_result_p
     lines: deque[str] = deque(maxlen=20)
     tool_usage = {"tool_counts": {}, "shell_commands": [], "failed_tool_calls": 0}
     prompt = 'Extract "fields"\nfrom ./input.pdf'
-    code, _ = provider._run_cli(
+    proc = subprocess.run(
         [sys.executable, "-c", FAKE_AGY],
-        tmp_path,
-        home,
-        "doc",
-        lines,
-        prompt,
-        base_url="http://127.0.0.1:1",
-        trace=GeminiCliTrace(tmp_path / "trace", {"example_id": "doc"}),
-        tool_usage=tool_usage,
+        input=provider._stdin_payload(prompt),
+        env=provider._cli_env(home, "http://model-gateway:8080"),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=5,
     )
+    lines.extend(proc.stdout.splitlines())
+    code = proc.returncode
+    tool_usage = provider._tool_usage(provider._events(lines))
     events = provider._events(lines)
     init = events[0]
     assert code == 0
@@ -86,8 +86,27 @@ def test_agy_home_installs_a_hook_that_denies_web_tools(tmp_path: Path, monkeypa
     AgyExtractProvider("agy_extract")._prepare_home(home)
     (group,) = json.loads((home / ".gemini" / "config" / "hooks.json").read_text())["no-web"]["PreToolUse"]
     matcher = re.compile(group["matcher"])
-    assert all(matcher.fullmatch(name) for name in ("search_web", "browser_subagent"))
+    assert all(matcher.fullmatch(name) for name in ("search_web", "browser_subagent", "read_url_content"))
     assert not any(matcher.fullmatch(name) for name in ("run_command", "read_file", "write_file"))
     (hook,) = group["hooks"]
     output = subprocess.run(["sh", "-c", hook["command"]], capture_output=True, text=True, check=True).stdout
     assert json.loads(output)["decision"] == "deny"
+
+
+def test_terminal_usage_can_be_priced_without_request_recorder_totals(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GEMINI_API_KEY", "fixture")
+    agent = AgyExtractProvider("agy_extract", {"model": "gemini-4-hydrogen-high"})
+    result = agent._result_event(
+        [
+            {
+                "event": "result",
+                "result": {
+                    "status": "SUCCESS",
+                    "usage": {"input_tokens": 1000, "cached_input_tokens": 100, "total_tokens": 1200},
+                },
+            }
+        ]
+    )
+    assert result is not None
+    assert agent._native_cost(result["stats"]) == pytest.approx((900 * 1.5 + 100 * 0.075 + 200 * 7.5) / 1e6)
+    assert agent._native_cost({"usage": {}}) is None

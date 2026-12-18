@@ -5,19 +5,21 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
-import subprocess
-import threading
-import uuid
-from collections.abc import Mapping
-from contextlib import suppress
-from dataclasses import dataclass, field
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.limits import execution_budget
-from extract_bench.inference.providers.base import ProviderConfigError
+from extract_bench.inference.agents.runtime import (
+    Installation,
+    IsolatedAgent,
+    ProxyHost,
+    install_cli,
+    pin_image,
+    wire_path,
+)
+from extract_bench.inference.providers.base import Provider, ProviderConfigError
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 
@@ -25,24 +27,102 @@ HARNESS_VERSION = "harness_version"
 CLAUDE_UPDATE_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1"}
 _EXACT_VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 _VERSION_OUTPUT = re.compile(rf"(?:codex-cli )?({_EXACT_VERSION})(?: \(Claude Code\))?")
-# Local startup only; inference keeps the runner's full execution budget.
-_VERSION_PROBE_TIMEOUT_S = 30
 
 
-@dataclass
-class _Probe:
-    cancelled: threading.Event = field(default_factory=threading.Event)
-    process: subprocess.Popen[str] | None = None
+_CODEX = "@openai/codex"
+_CODEX_OPTIONS = {
+    "reasoning_effort",
+    "extra_instructions",
+    "input_price_per_1m",
+    "cached_input_price_per_1m",
+    "cache_write_price_per_1m",
+    "output_price_per_1m",
+}
+_TRANSLATED = _CODEX_OPTIONS | {"base_url", "thinking_type", "max_tokens"}
+_CHAT = {
+    "enable_vision",
+    "api_key_env",
+    "extra_instructions",
+    "input_price_per_1m",
+    "cache_read_price_per_1m",
+    "output_price_per_1m",
+}
+# Each entry binds the executable and its distribution to the variant fields
+# accepted in a named pipeline definition. Runtime pins are separate.
+AGENTS: dict[str, tuple[str, str, set[str]]] = {
+    "claude_code_extract": ("claude", "@anthropic-ai/claude-code", {"effort", "non_zdr"}),
+    "codex_code_extract": ("codex", _CODEX, _CODEX_OPTIONS),
+    "codex_deepseek_extract": ("codex", _CODEX, _TRANSLATED),
+    "codex_glm_extract": ("codex", _CODEX, _TRANSLATED),
+    "gemini_cli_extract": ("gemini", "@google/gemini-cli", {"thinking_level"}),
+    "agy_extract": ("agy", "agy", set()),
+    "muse_code_extract": ("muse", "muse", {"reasoning_effort"}),
+    "pi_extract": (
+        "pi",
+        "@earendil-works/pi-coding-agent",
+        _CHAT | {"base_url", "provider_label", "context_window", "max_tokens", "reasoning_effort"},
+    ),
+    "codebuddy_extract": (
+        "codebuddy",
+        "@tencent-ai/codebuddy-code",
+        _CHAT | {"vendor", "url", "max_input_tokens", "max_output_tokens"},
+    ),
+}
+
+
+class CodingAgentProvider(Provider):
+    version_pattern = _VERSION_OUTPUT
+
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
+        super().__init__(provider_name, dict(base_config) if base_config is not None else {})
+        executable, _, fields = AGENTS[provider_name]
+        unknown = self.base_config.keys() - fields - {"model", "api_key", "evidence_mode", HARNESS_VERSION}
+        if len(unknown) > 0:
+            raise ProviderConfigError(f"Unsupported {provider_name} settings: {', '.join(sorted(unknown))}")
+        self._harness = CliHarness(
+            provider_name,
+            executable,
+            self.base_config.get(HARNESS_VERSION),
+            version_pattern=self.version_pattern,
+        )
+
+    @contextmanager
+    def install(self, pipeline: PipelineSpec, directory: Path) -> Generator[None]:
+        """Share one verified installation across all concurrent documents in the run."""
+        version = self._harness.version
+        if version is None:
+            raise ProviderConfigError("Coding agents require --harness_version")
+        _, package, _ = AGENTS[self.provider_name]
+        with install_cli(package, version) as installation:
+            pin_image(
+                directory,
+                installation.image,
+                version,
+                settings=pipeline.model_dump(mode="json"),
+                cli_sha256=installation.digest,
+            )
+            self._harness.installation = installation
+            try:
+                yield
+            finally:
+                self._harness.installation = None
+
+    @staticmethod
+    def _prepare_schema(schema: dict[str, Any]) -> dict[str, Any]:
+        from extract_bench.inference.providers.extract.direct_model_utils import add_additional_properties_false
+
+        return add_additional_properties_false(schema)
 
 
 class CliHarness:
+    installation: Installation | None = None
+
     def __init__(
         self,
         name: str,
         executable: str,
         version: str | None,
         *,
-        env: Mapping[str, str] | None = None,
         version_pattern: re.Pattern[str] | None = None,
     ) -> None:
         if version is not None and (not isinstance(version, str) or re.fullmatch(_EXACT_VERSION, version) is None):
@@ -50,16 +130,12 @@ class CliHarness:
         self.name = name
         self.executable = executable
         self.version = version
-        self.env = dict(env) if env is not None else {}
         # Matches the whole `--version` output; group 1 is the exact version.
         self.version_pattern = version_pattern or _VERSION_OUTPUT
-        self._probes: dict[str, _Probe] = {}
-        self._lock = threading.Lock()
+        self._proxy_host = ProxyHost()
 
     @staticmethod
-    def _persist(path: Path | None, record: Mapping[str, Any]) -> None:
-        if path is None:
-            return
+    def _persist(path: Path, record: Mapping[str, Any]) -> None:
         temporary = path.with_suffix(".tmp")
         with temporary.open("w", encoding="utf-8") as stream:
             json.dump(record, stream)
@@ -67,9 +143,22 @@ class CliHarness:
             os.fsync(stream.fileno())
         temporary.replace(path)
 
-    def prepare(self, pipeline: PipelineSpec, request: InferenceRequest) -> Mapping[str, Any]:
-        # Persist intent before probing: even a hung --version has an attempt
-        # record. UUIDs preserve separate retries and concurrent documents.
+    def prepare_attempt(
+        self,
+        pipeline: PipelineSpec,
+        request: InferenceRequest,
+    ) -> tuple[Mapping[str, Any], IsolatedAgent]:
+        if self.installation is None or self.version is None:
+            raise ProviderConfigError("Coding agents require a managed installation and --harness_version")
+        agent = IsolatedAgent(
+            self.installation.image,
+            request.artifact_dir,
+            host=self._proxy_host,
+            cli_container=self.installation.container,
+        )
+        directory = agent.journal.parent / self.name
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"{agent.name}.harness.json"
         record: dict[str, Any] = {
             "example_id": request.example_id,
             "pipeline_name": pipeline.pipeline_name,
@@ -78,76 +167,23 @@ class CliHarness:
             "executable": self.executable,
             "version": None,
             "requested_version": self.version,
+            "image_id": agent.image,
+            "cli_sha256": self.installation.digest,
+            "journal": agent.journal.name,
+            "wire_trace": wire_path(agent.journal).name,
         }
-        path = None
-        if request.artifact_dir is not None:
-            directory = Path(request.artifact_dir) / self.name
-            directory.mkdir(parents=True, exist_ok=True)
-            path = directory / f"{uuid.uuid4().hex}.harness.json"
-        state = _Probe()
-        with self._lock:
-            self._probes[request.example_id] = state
+        self._persist(path, record)
         try:
-            self._persist(path, record)
-            executable = shutil.which(self.executable)
-            if executable is None:
-                raise ProviderConfigError(f"{self.name} executable not found: {self.executable}")
-            # Use the native-install symlink target for both probe and extraction.
-            record["executable"] = str(Path(executable).resolve())
-            self._persist(path, record)
-            budget = execution_budget()
-            with self._lock:
-                if state.cancelled.is_set():
-                    raise TimeoutError(f"{self.name} version probe cancelled")
-                timeout = min(_VERSION_PROBE_TIMEOUT_S, budget.remaining())
-                state.process = subprocess.Popen(
-                    [record["executable"], "--version"],
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    text=True,
-                    env={**os.environ, **self.env},
-                )
-            try:
-                stdout, stderr = state.process.communicate(timeout=timeout)
-            except subprocess.TimeoutExpired as error:
-                raise TimeoutError(f"{self.name} version probe timed out after {timeout:.1f}s") from error
-            if state.cancelled.is_set():
-                raise TimeoutError(f"{self.name} version probe cancelled")
-            budget.remaining()
-            if state.process.returncode != 0:
-                raise ProviderConfigError(f"{self.name} version probe failed: {stderr.strip()}")
-            match = self.version_pattern.fullmatch(stdout.strip())
+            found = agent.probe(self.executable)
+            match = self.version_pattern.fullmatch(found)
             if match is None:
-                raise ProviderConfigError(f"Unrecognized {self.name} version output: {stdout.strip()!r}")
+                raise ProviderConfigError(f"Unrecognized {self.name} version output: {found!r}")
             record["version"] = match[1]
-            if self.version is not None and match[1] != self.version:
-                raise ProviderConfigError(
-                    f"{self.name} version mismatch: requested {self.version}, found {match[1]}. "
-                    "Install the requested version or select its executable in pipeline config.",
-                    debug_payload={"harness": dict(record)},
-                )
-            self._persist(path, record)
-            return record
+            if match[1] != self.version:
+                raise ProviderConfigError(f"Expected pinned {self.name} version {self.version}, got {found!r}")
         except Exception as error:
             record["error"] = str(error)
-            self._persist(path, record)
             raise
         finally:
-            with self._lock:
-                self._probes.pop(request.example_id, None)
-            if state.process is not None:
-                if state.process.poll() is None:
-                    with suppress(ProcessLookupError):
-                        state.process.kill()
-                state.process.communicate()
-
-    def cancel(self, example_id: str) -> bool:
-        with self._lock:
-            state = self._probes.get(example_id)
-            if state is None:
-                return False
-            state.cancelled.set()
-            if state.process is not None and state.process.poll() is None:
-                with suppress(ProcessLookupError):
-                    state.process.kill()
-        return True
+            self._persist(path, record)
+        return record, agent

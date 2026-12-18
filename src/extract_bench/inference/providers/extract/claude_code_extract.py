@@ -1,29 +1,4 @@
-"""Agentic extraction provider that shells out to the Claude Code CLI (`claude -p`).
-
-Mirrors the pure-``claude -p`` (no LlamaExtract skill) condition from
-``agent_extract_experiments``: the document is staged in a temp workdir, Claude is
-prompted to read it agentically and write ``./output.json`` against the benchmark
-schema, and the extraction + cost are read back from the ``stream-json`` trace.
-
-The CLI's terminal ``{"type":"result"}`` event carries ``total_cost_usd``, so no
-pricing table is needed. Per-document spend is bounded by two controls, both
-driven by ``max_cost_usd``:
-
-1. ``--max-budget-usd`` — native CLI hard dollar cap (the deterministic backstop;
-   the CLI itself stops spending past it). Passed only when ``max_cost_usd`` is set.
-2. streaming ``max_cost_usd`` guard — the provider reads the ``stream-json`` stdout
-   incrementally and terminates the subprocess the instant accumulated interim cost
-   crosses the cap (belt-and-suspenders over (1), plus ``cost_exceeded_budget``
-   reporting on the terminal event).
-
-Each document gets one run, with no time limit of its own: the runner does not retry
-it, and only the run's per-file timeout stops it (the runner then kills the CLI via
-``cancel``). A provider-side limit used to kill a run at 20 minutes and the runner
-restarted the document from zero, while latency and cost kept only the last run.
-
-Note: CLI v2.1.x dropped ``--max-turns``; ``--max-budget-usd`` is the supported
-spend backstop, so the loop is bounded by dollars rather than turn count.
-"""
+"""Run Claude Code in Docker. The CLI terminal cost cross-checks the proxy bill."""
 
 from __future__ import annotations
 
@@ -31,14 +6,14 @@ import json
 import math
 import os
 import shutil
-import subprocess
 import tempfile
-import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
+from extract_bench.inference.agents.pricing import claude_plan
+from extract_bench.inference.agents.runtime import BASE_URL, Proxy, stream_proxy
+from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     TOTAL_COST_USD,
@@ -46,7 +21,6 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
-    Provider,
     ProviderConfigError,
     ProviderPermanentError,
     ProviderRateLimitError,
@@ -57,10 +31,13 @@ from extract_bench.inference.providers.extract.agent_evidence import (
     citations_from_agent_file,
     read_agent_citations_file,
 )
-from extract_bench.inference.providers.extract.cli_harness import CLAUDE_UPDATE_ENV, HARNESS_VERSION, CliHarness
+from extract_bench.inference.providers.extract.cli_harness import (
+    CLAUDE_UPDATE_ENV,
+    HARNESS_VERSION,
+    CodingAgentProvider,
+)
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
-    add_additional_properties_false,
     normalize_extract_result,
     page_count,
 )
@@ -92,7 +69,7 @@ _SCHEMA_FILE_NAME = "schema.json"
 
 
 @register_provider("claude_code_extract")
-class ClaudeCodeExtractProvider(Provider):
+class ClaudeCodeExtractProvider(CodingAgentProvider):
     """Agentic extraction by shelling out to the Claude Code CLI (`claude -p`).
 
     Stages the document in a temp workdir, prompts the agent to read it and write
@@ -107,32 +84,12 @@ class ClaudeCodeExtractProvider(Provider):
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
-        # Cost controls (see module docstring):
-        self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
-        self._claude_bin: str = self.base_config.get("claude_bin", "claude")
-        self._harness = CliHarness(
-            "claude_code",
-            self._claude_bin,
-            self.base_config.get(HARNESS_VERSION),
-            env=CLAUDE_UPDATE_ENV,
-        )
-        self._extra_flags: list[str] = list(self.base_config.get("extra_flags", []))
-        # Keep local hooks, skills and CLAUDE.md out of benchmark runs.
-        self._bare: bool = bool(self.base_config.get("bare", True))
         # --effort: thinking/effort level (low|medium|high|xhigh|max). Sonnet runs
         # unbounded extended thinking at the CLI default and never converges on dense
         # docs within the wall-clock timeout; "low" makes it converge. None → omit
         # the flag (use the CLI default, which is what Opus runs at).
         self._effort: str | None = self.base_config.get("effort")
-        self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
         self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
-        # Track live subprocesses for cancel(): example_id -> Popen
-        self._procs: dict[str, subprocess.Popen[str]] = {}
-        self._procs_lock = threading.Lock()
-        # non_zdr: authenticate with ANTHROPIC_NON_ZDR_API_KEY (a key from a
-        # data-retention-enabled workspace); required for models unavailable
-        # under zero-data-retention. The key is exported to the subprocess as
-        # ANTHROPIC_API_KEY, which is what the CLI reads.
         self._non_zdr: bool = bool(self.base_config.get("non_zdr", False))
         if self._non_zdr:
             self._api_key = self.base_config.get("api_key") or os.getenv("ANTHROPIC_NON_ZDR_API_KEY")
@@ -142,16 +99,20 @@ class ClaudeCodeExtractProvider(Provider):
                     "(required when non_zdr=true; falling back to a ZDR key would fail at request time)"
                 )
         else:
-            # API key is optional here: claude may be authed via a logged-in session.
             self._api_key = self.base_config.get("api_key") or os.getenv("ANTHROPIC_API_KEY")
 
     # ------------------------------------------------------------------
     # Schema + prompt + command construction
     # ------------------------------------------------------------------
-    def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
-        if self._additional_properties_false:
-            schema = add_additional_properties_false(schema)
-        return schema
+    def _inference_proxy(self) -> Proxy:
+        if self._api_key is None:
+            raise ProviderConfigError("Claude Code requires an Anthropic API key")
+        return stream_proxy(
+            "https://api.anthropic.com/v1/messages",
+            self._api_key,
+            self._model,
+            claude_plan(self._model),
+        )
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str, schema_file: str | None = None) -> str:
         if schema_file is None:
@@ -194,29 +155,10 @@ class ClaudeCodeExtractProvider(Provider):
         return self._build_prompt(schema, staged_name, schema_file=_SCHEMA_FILE_NAME), "file"
 
     def _build_cmd(self, prompt: str, mcp_config_path: Path) -> list[str]:
-        # ---------------------------------------------------------------
-        # SECURITY: this runs UNSANDBOXED, by design. `bypassPermissions`
-        # lets the agent execute shell commands on the host without
-        # prompting; `--bare` is a reproducibility flag (no hooks/plugins/
-        # CLAUDE.md), NOT a sandbox. Restricting permissions here has been
-        # left alone deliberately: the agent needs free rein to read and
-        # convert the document to reach paper-comparable scores, and a
-        # half-configured sandbox silently degrades the result instead of
-        # failing loudly.
-        #
-        # Consequences for anyone running this pipeline:
-        #   - benchmark PDFs are untrusted input; a prompt-injection payload
-        #     in a document can drive the agent's shell
-        #   - the workdir is a temp dir, but the agent is not confined to it
-        #   - WebFetch/WebSearch are disabled below, which is NOT egress
-        #     control — the agent can still reach the network via Bash
-        # Run it in a container/VM if that matters to you. Using it as-is is
-        # an accepted, at-your-own-risk trade for benchmark fidelity.
-        # ---------------------------------------------------------------
         cmd = [
-            self._claude_bin,
+            self._harness.executable,
             "--print",
-            *(["--bare"] if self._bare else []),
+            "--bare",
             "--model",
             self._model,
             "--permission-mode",
@@ -234,142 +176,11 @@ class ClaudeCodeExtractProvider(Provider):
         # Bound thinking/effort when configured (Sonnet needs "low" to converge).
         if self._effort:
             cmd += ["--effort", str(self._effort)]
-        # Native CLI hard dollar cap (deterministic spend backstop). CLI v2.1.x
-        # has no --max-turns, so the loop is bounded by dollars instead.
-        if self._max_cost_usd is not None:
-            cmd += ["--max-budget-usd", str(self._max_cost_usd)]
         # Terminate option parsing before the positional prompt. Claude CLI
         # options such as --disallowedTools accept a variadic value list and
         # otherwise consume the prompt when no later option follows them.
-        cmd += [*self._extra_flags, "--", prompt]
+        cmd += ["--", prompt]
         return cmd
-
-    # ------------------------------------------------------------------
-    # Subprocess execution + streaming budget guard
-    # ------------------------------------------------------------------
-    def _run_cli(self, cmd: list[str], workdir: Path, example_id: str, lines: list[str]) -> tuple[int, str]:
-        """Run the CLI, streaming stdout and enforcing the cost budget.
-
-        Appends stream-json stdout lines into the caller-owned ``lines`` buffer
-        (so a partial trace survives a budget kill) and returns
-        ``(returncode, stderr_tail)``. There is no time limit here: the runner's
-        per-file timeout cancels the run. Raises:
-        - ``ProviderConfigError`` if the ``claude`` binary is missing.
-        - ``ProviderPermanentError`` if the streaming cost crosses ``max_cost_usd``.
-        """
-        env = {**os.environ, **CLAUDE_UPDATE_ENV}
-        if self._api_key:
-            env["ANTHROPIC_API_KEY"] = self._api_key
-
-        # stderr -> file sink, never a PIPE. With --verbose always on, the CLI can
-        # emit more diagnostics than the OS pipe buffer (~64 KB) holds; an undrained
-        # stderr PIPE would block the child mid-write, stall our stdout loop, and
-        # hang until the per-file timeout. A file has no such limit. Mirrors the local
-        # llamaparse/llamaextract subprocess providers. We keep the tail for debugging.
-        stderr_path = workdir / "claude_stderr.log"
-        try:
-            errf: Any = open(stderr_path, "w", encoding="utf-8")
-        except OSError:
-            errf = None
-
-        try:
-            try:
-                proc = subprocess.Popen(
-                    cmd,
-                    cwd=str(workdir),
-                    stdout=subprocess.PIPE,
-                    stderr=errf if errf is not None else subprocess.DEVNULL,
-                    text=True,
-                    env=env,
-                )
-            except FileNotFoundError as e:
-                raise ProviderConfigError(
-                    f"claude CLI not found (tried '{self._claude_bin}'). Install "
-                    "@anthropic-ai/claude-code and ensure it is on PATH: {e}".format(e=e)
-                ) from e
-
-            with self._procs_lock:
-                self._procs[example_id] = proc
-
-            running_cost: float | None = None
-
-            try:
-                assert proc.stdout is not None
-                for raw_line in proc.stdout:
-                    line = raw_line.rstrip("\n")
-                    if not line:
-                        continue
-                    lines.append(line)
-
-                    event_cost, event_type = self._event_cost_and_type(line)
-                    if event_cost is not None:
-                        running_cost = event_cost if running_cost is None else max(running_cost, event_cost)
-                        # Only the streaming (interim) guard kills mid-run. The terminal
-                        # ``result`` event is post-hoc — by then the spend is already
-                        # incurred, so it is reported via ``cost_exceeded_budget`` instead
-                        # of triggering a pointless kill.
-                        if (
-                            event_type != "result"
-                            and self._max_cost_usd is not None
-                            and running_cost > self._max_cost_usd
-                        ):
-                            self._terminate(proc)
-                            raise ProviderPermanentError(
-                                "claude_code_extract exceeded max_cost_usd budget "
-                                f"${self._max_cost_usd:.4f} (spent ${running_cost:.4f}); "
-                                "subprocess terminated mid-run. Not retriable."
-                            )
-
-                # Stream drained naturally; reap the process.
-                proc.wait()
-            finally:
-                with self._procs_lock:
-                    self._procs.pop(example_id, None)
-
-            return int(proc.returncode or 0), self._read_stderr_tail(stderr_path)
-        finally:
-            if errf is not None:
-                errf.close()
-
-    @staticmethod
-    def _read_stderr_tail(path: Path, max_chars: int = 4000) -> str:
-        """Return the last ``max_chars`` of the captured stderr log (for debugging)."""
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            return ""
-        return text[-max_chars:]
-
-    @staticmethod
-    def _terminate(proc: subprocess.Popen[str]) -> None:
-        """Terminate a subprocess, escalating to kill after a short grace period."""
-        if proc.poll() is not None:
-            return
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
-    @staticmethod
-    def _event_cost_and_type(line: str) -> tuple[float | None, str | None]:
-        """Return ``(total_cost_usd, event_type)`` for a stream-json line.
-
-        ``total_cost_usd`` is the CLI's cumulative running cost; either field is
-        ``None`` when absent or the line is not a JSON object.
-        """
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            return None, None
-        if not isinstance(event, dict):
-            return None, None
-        event_type = event.get("type")
-        event_type = event_type if isinstance(event_type, str) else None
-        cost = event.get(TOTAL_COST_USD)
-        if isinstance(cost, (int, float)):
-            return float(cost), event_type
-        return None, event_type
 
     @staticmethod
     def _parse_result_event(lines: list[str]) -> dict[str, Any] | None:
@@ -477,11 +288,10 @@ class ClaudeCodeExtractProvider(Provider):
         return {
             "model": self._model,
             HARNESS_VERSION: self._harness.version,
-            "max_cost_usd": self._max_cost_usd,
-            "bare": self._bare,
+            "bare": True,
             "non_zdr": self._non_zdr,
             "effort": self._effort,
-            "additional_properties_false": self._additional_properties_false,
+            "additional_properties_false": True,
             "evidence_mode": self._evidence_mode,
         }
 
@@ -509,7 +319,7 @@ class ClaudeCodeExtractProvider(Provider):
             )
 
         started_at = datetime.now()
-        harness = self._harness.prepare(pipeline, request)
+        harness, isolated = self._harness.prepare_attempt(pipeline, request)
         schema = self._prepare_schema(request.schema_override)
         num_pages = page_count(src)
 
@@ -521,11 +331,24 @@ class ClaudeCodeExtractProvider(Provider):
             mcp_config.write_text('{"mcpServers": {}}')
 
             prompt, schema_delivery = self._stage_prompt(schema, staged_name, workdir)
-            cmd = self._build_cmd(prompt, mcp_config)
-            cmd[0] = str(harness["executable"])
+            cmd = self._build_cmd(prompt, Path("/app/mcp_config.json"))
             execution_budget().remaining()
             lines: list[str] = []
-            returncode, stderr_tail = self._run_cli(cmd, workdir, request.example_id, lines)
+            returncode, stderr_tail = isolated.run(
+                proxy=self._inference_proxy(),
+                cmd=cmd,
+                env={
+                    **CLAUDE_UPDATE_ENV,
+                    "ANTHROPIC_API_KEY": "local-proxy",
+                    "ANTHROPIC_BASE_URL": BASE_URL.removesuffix("/v1"),
+                },
+                prompt="",
+                workdir=workdir,
+                inputs=[staged_name, mcp_config.name] + ([_SCHEMA_FILE_NAME] if schema_delivery == "file" else []),
+                home_files={},
+                outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                lines=lines,
+            )
             result_event = self._parse_result_event(lines)
             usage = result_event.get(USAGE, {}) if result_event is not None else {}
             if not isinstance(usage, dict):
@@ -539,7 +362,8 @@ class ClaudeCodeExtractProvider(Provider):
                 and terminal_cost >= 0
                 else None
             )
-            accounting = record_response_cost(cost_usd, usage)
+            accounting = isolated.ledger.report(cost_usd, usage, complete=cost_usd is not None)
+            cost_usd = accounting["cost_usd"]
             with preserve_cost_on_error({**accounting, USAGE: usage}):
                 self._raise_for_status(returncode, result_event, lines, stderr_tail)
                 data = self._read_output_json(workdir)
@@ -557,9 +381,6 @@ class ClaudeCodeExtractProvider(Provider):
             "schema_delivery": schema_delivery,
             **accounting,
             COST_PER_PAGE_USD: (cost_usd / num_pages) if cost_usd is not None and num_pages else None,
-            "cost_exceeded_budget": (
-                self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
-            ),
             "_config": self._config_snapshot(),
             # Auditable record of what the agent actually ran (tools + every Bash
             # command), persisted with the raw.json.
@@ -585,12 +406,3 @@ class ClaudeCodeExtractProvider(Provider):
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         return normalize_extract_result(raw_result)
-
-    def cancel(self, example_id: str) -> bool:
-        probe_cancelled = self._harness.cancel(example_id)
-        with self._procs_lock:
-            proc = self._procs.get(example_id)
-        if proc is None:
-            return probe_cancelled
-        self._terminate(proc)
-        return True
