@@ -17,6 +17,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Removed
 
+- Import `set_path` directly from `parse_bench.test_cases.extract_field_paths`. ExtractBench no longer re-exports it.
 - Extract field rules reject `expected_value`, `bboxes` and `max_evidence`. Remove `max_evidence` from custom annotations. It never limited scoring. Keep the canonical answer in `expected_output` and use `evidence` entries with `value`, `page` and `bbox` for each location. Use `FieldEvidence` in place of `ExtractFieldBbox`. The loader no longer reconstructs answers from field rules for drift checks.
 
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10

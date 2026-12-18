@@ -7,7 +7,6 @@ import pytest
 from extract_bench.test_cases.extract_field_paths import (
     get_path,
     parse_field_path,
-    set_path,
 )
 
 # -----------------------------------------------------------------------------
@@ -48,61 +47,6 @@ def test_parse_complex_path() -> None:
 def test_parse_empty_raises() -> None:
     with pytest.raises(ValueError):
         parse_field_path("")
-
-
-# -----------------------------------------------------------------------------
-# set_path
-# -----------------------------------------------------------------------------
-
-
-def test_set_path_simple_key() -> None:
-    target: dict = {}
-    set_path(target, ["a"], 1)
-    assert target == {"a": 1}
-
-
-def test_set_path_nested_keys() -> None:
-    target: dict = {}
-    set_path(target, ["a", "b", "c"], 42)
-    assert target == {"a": {"b": {"c": 42}}}
-
-
-def test_set_path_array_element() -> None:
-    target: dict = {}
-    set_path(target, ["a", 0, "b"], "hi")
-    assert target == {"a": [{"b": "hi"}]}
-
-
-def test_set_path_auto_pads_with_none() -> None:
-    target: dict = {}
-    set_path(target, ["a", 3, "b"], "x")
-    assert target == {"a": [None, None, None, {"b": "x"}]}
-
-
-def test_set_path_does_not_clobber_siblings() -> None:
-    target: dict = {}
-    set_path(target, ["a", "x"], 1)
-    set_path(target, ["a", "y"], 2)
-    assert target == {"a": {"x": 1, "y": 2}}
-
-
-def test_set_path_does_not_clobber_array_siblings() -> None:
-    target: dict = {}
-    set_path(target, ["items", 0, "name"], "A")
-    set_path(target, ["items", 1, "name"], "B")
-    assert target == {"items": [{"name": "A"}, {"name": "B"}]}
-
-
-def test_set_path_type_mismatch_raises() -> None:
-    target: dict = {"a": "scalar"}
-    with pytest.raises(TypeError):
-        set_path(target, ["a", "b"], 1)
-
-
-def test_set_path_type_mismatch_int_into_dict_raises() -> None:
-    target: dict = {"a": {"not_a_list": 1}}
-    with pytest.raises(TypeError):
-        set_path(target, ["a", 0], "x")
 
 
 # -----------------------------------------------------------------------------
