@@ -196,8 +196,6 @@ def _lint_rules(
             len(rule.match_by_keys) > 0
             and all(isinstance(token, str) for token in tokens)
             and (rule.evidence is None or len(rule.evidence) == 0)
-            and len(rule.bboxes) == 0
-            and rule.expected_value is None
         )
         node = _schema_node_at(root, tokens, match_by=match_by)
         if node is None:

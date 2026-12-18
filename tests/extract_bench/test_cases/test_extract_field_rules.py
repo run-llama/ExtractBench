@@ -64,24 +64,6 @@ def test_bbox_accepts_any_length_list() -> None:
 # -----------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("structural", "expected"),
-    [
-        ("match_by:sku", ("sku",)),
-        ("match_by:cusip, title_of_class , ,put_call", ("cusip", "title_of_class", "put_call")),
-        ("match_by: , ", ()),
-        ("ordered", ()),
-        (None, ()),
-    ],
-)
-def test_match_by_keys_preserve_composite_order_and_skip_empty_keys(
-    structural: str | None,
-    expected: tuple[str, ...],
-) -> None:
-    rule = ExtractFieldTestRule(field_path="rows", structural=structural)
-    assert rule.match_by_keys == expected
-
-
 def test_rule_verified_defaults_to_true() -> None:
     rule = ExtractFieldTestRule(field_path="po_number", expected_value="PO-1")
     assert rule.verified is True
@@ -249,3 +231,21 @@ def test_extract_field_rule_rejects_unknown_normalizers() -> None:
         ExtractFieldTestRule(field_path="f", normalizers=["case-insensitive"])
     rule = ExtractFieldTestRule(field_path="f", normalizers=["case_insensitive", "lenient_date"])
     assert rule.normalizers == ["case_insensitive", "lenient_date"]
+
+
+@pytest.mark.parametrize(
+    ("structural", "expected"),
+    [
+        ("match_by:sku", ("sku",)),
+        ("match_by:cusip, title_of_class , ,put_call", ("cusip", "title_of_class", "put_call")),
+        ("match_by: , ", ()),
+        ("ordered", ()),
+        (None, ()),
+    ],
+)
+def test_match_by_keys_preserve_composite_order_and_skip_empty_keys(
+    structural: str | None,
+    expected: tuple[str, ...],
+) -> None:
+    rule = ExtractFieldTestRule(field_path="rows", structural=structural)
+    assert rule.match_by_keys == expected
