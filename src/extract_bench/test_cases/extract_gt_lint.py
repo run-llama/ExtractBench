@@ -35,7 +35,6 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import parse_match_by_keys
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import (
     effective_schema,
     invalid_output_values,
@@ -194,9 +193,7 @@ def _lint_rules(
         # The auxiliary scorer pairs rows by dict keys across all parents.
         # A rule carrying a reading or location still needs a concrete path.
         match_by = (
-            rule.structural is not None
-            and rule.structural.startswith("match_by:")
-            and len(parse_match_by_keys(rule.structural.split(":", 1)[1])) > 0
+            len(rule.match_by_keys) > 0
             and all(isinstance(token, str) for token in tokens)
             and (rule.evidence is None or len(rule.evidence) == 0)
             and len(rule.bboxes) == 0

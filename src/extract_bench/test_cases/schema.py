@@ -433,6 +433,14 @@ class ExtractFieldTestRule(BaseModel):
         ),
     )
 
+    @property
+    def match_by_keys(self) -> tuple[str, ...]:
+        """Ordered identity fields for array rows, empty for other structural rules."""
+        if self.structural is None or not self.structural.startswith("match_by:"):
+            return ()
+        spec = self.structural.partition(":")[2]
+        return tuple(key for key in map(str.strip, spec.split(",")) if key != "")
+
 
 ExtractRuleUnion = ExtractFieldTestRule | dict[str, Any]
 
