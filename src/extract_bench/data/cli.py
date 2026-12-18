@@ -1,6 +1,5 @@
 """Command-line interface for data management."""
 
-import subprocess
 import sys
 from pathlib import Path
 
@@ -11,7 +10,6 @@ from extract_bench.data.download import (
     is_dataset_ready,
     read_manifest,
 )
-from extract_bench.data.pdf_preflight import FIFTY_MB, prepare_pdf
 from extract_bench.data.pro_names import migrate_pro_layout
 
 
@@ -52,31 +50,6 @@ class DataCLI:
 
             traceback.print_exc()
             return 1
-
-    def prepare_pdf(
-        self,
-        file: str | Path,
-        cache_dir: str | Path,
-        max_bytes: int = FIFTY_MB,
-        allow_arithmetic: bool = False,
-    ) -> int:
-        """Prepare a verified PDF copy for a provider's file limit.
-
-        Use the same cache_dir as EXTRACT_BENCH_PDF_PREFLIGHT_DIR during inference.
-        Arithmetic JPEG is optional because decoder support varies by provider.
-        """
-        source = Path(file)
-        try:
-            prepared = prepare_pdf(source, Path(cache_dir), max_bytes, allow_arithmetic=allow_arithmetic)
-        except (ValueError, OSError, subprocess.SubprocessError) as error:
-            print(f"PDF preflight failed: {error}", file=sys.stderr)
-            return 1
-        if prepared is None:
-            print(f"{source} already fits within {max_bytes} bytes.")
-        else:
-            print(prepared.path)
-            print(prepared.record.model_dump_json(indent=2))
-        return 0
 
     def migrate_pro_names(self, path: str | Path, write: bool = False) -> int:
         """Translate one existing Pro dataset or pipeline directory; dry-run unless --write."""

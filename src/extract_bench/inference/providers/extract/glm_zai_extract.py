@@ -93,6 +93,7 @@ class GLMZaiExtractProvider(Provider):
     _provider_label = "glm_zai"
     _fit_document = True
     _pdf_max_bytes: int | None = None
+    _allow_arithmetic_pdf = False
     _dpi: int | None = None
     _max_pages: int | None = None
 
@@ -341,7 +342,8 @@ class GLMZaiExtractProvider(Provider):
                     self._call_api,
                     inline_schema=True,
                     pdf_max_bytes=self._pdf_max_bytes,
-                    retry_prepared_pdf=self._pdf_max_bytes is not None,
+                    retry_pdf_compression=self._pdf_max_bytes is not None,
+                    allow_arithmetic_pdf=self._allow_arithmetic_pdf,
                     fit_rejected_input=self._fit_document,
                 )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):

@@ -12,9 +12,9 @@ pytest.importorskip("openai", reason="dev and runners extras required; run: uv s
 import httpx
 from openai import APIStatusError
 
-from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_DIR_ENV, PDF_PREFLIGHT_METADATA
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA
 from extract_bench.evaluation.stats import build_operational_stats
-from extract_bench.inference.providers.extract import input_fitting, openai_responses
+from extract_bench.inference.providers.extract import openai_responses
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
 from extract_bench.schemas.product import ProductType
@@ -91,10 +91,10 @@ class _FakeFiles:
 @pytest.mark.parametrize(
     ("base_url", "reject_original", "uploads"),
     [
-        (None, False, ("prepared.pdf",)),
-        ("https://api.openai.com/v1", False, ("prepared.pdf",)),
+        (None, False, ("document.pdf",)),
+        ("https://api.openai.com/v1", False, ("document.pdf",)),
         ("http://gateway.invalid/openai/v1", False, ("original.pdf",)),
-        ("http://gateway.invalid/openai/v1", True, ("original.pdf", "prepared.pdf")),
+        ("http://gateway.invalid/openai/v1", True, ("original.pdf", "document.pdf")),
     ],
 )
 def test_openai_gateway_uses_prepared_pdf_only_after_upload_rejection(
@@ -108,23 +108,14 @@ def test_openai_gateway_uses_prepared_pdf_only_after_upload_rejection(
         monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     else:
         monkeypatch.setenv("OPENAI_BASE_URL", base_url)
-    monkeypatch.setenv(PDF_PREFLIGHT_DIR_ENV, str(tmp_path))
+    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
     source = tmp_path / "original.pdf"
-    if reject_original:
-        pypdf = pytest.importorskip("pypdf", reason="runners extra required")
-        writer = pypdf.PdfWriter()
-        writer.add_blank_page(width=72, height=72)
-        writer.add_blank_page(width=72, height=72)
-        writer.write(source)
-    else:
-        source.write_bytes(b"original PDF")
-    prepared = tmp_path / "prepared.pdf"
-    prepared.write_bytes(b"smaller PDF")
-    monkeypatch.setattr(
-        input_fitting,
-        "find_prepared_pdf",
-        lambda *_: SimpleNamespace(path=prepared, record=SimpleNamespace(model_dump=lambda: {})),
-    )
+    with pikepdf.Pdf.new() as pdf:
+        for _ in range(2):
+            page = pdf.add_blank_page(page_size=(72, 72))
+            page.Contents = pikepdf.Stream(pdf, b"q Q\n" * 4000)
+        pdf.save(source, compress_streams=False)
+    monkeypatch.setattr(openai_responses, "FIFTY_MB", source.stat().st_size // 2)
 
     class Files(_FakeFiles):
         def create(self, **kwargs: Any) -> Any:
@@ -158,7 +149,7 @@ def test_openai_gateway_uses_prepared_pdf_only_after_upload_rejection(
     )
 
     assert tuple(Path(upload["file"].name).name for upload in files.created) == uploads
-    assert (PDF_PREFLIGHT_METADATA in raw.raw_output) is ("prepared.pdf" in uploads)
+    assert (PDF_PREFLIGHT_METADATA in raw.raw_output) is ("document.pdf" in uploads)
     if reject_original:
         assert raw.raw_output["pages_truncated"] == 0
         assert raw.raw_output.get("truncated", False) is False

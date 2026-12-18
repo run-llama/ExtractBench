@@ -123,52 +123,30 @@ cp .env.example .env
 ### Mistral API
 
 Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`. Both pipelines
-send the original PDF bytes as an inline `document_url` in one streamed Chat Completions request.
+send the full PDF as an inline `document_url` in a streamed Chat Completions request.
 Mistral runs OCR server-side and passes the extracted text and images to the model. Mistral 5 controls
-sampling temperature through its reasoning setting. The provider submits the entire PDF. Requests that
-exceed Mistral's limit can use a verified copy from [oversized PDF preflight](#oversized-pdf-preflight).
+sampling temperature through its reasoning setting. [Oversized PDF preflight](#oversized-pdf-preflight)
+applies Mistral's 50 MB limit.
 [Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
 
 The cost estimate uses reported chat usage at the [preview token rates](https://mistral.ai/fr/news/mistral-5/).
 
 ### Oversized PDF preflight
 
-The native PDF paths for Mistral Document QnA, first-party OpenAI Responses, and Gemini can share
-verified, losslessly repacked copies of PDFs above their file limits. Matching PDFs
-within the provider limit go through as-is. Preserve the original files and sidecars
-in the dataset directory.
+Mistral Document QnA, first-party OpenAI Responses, and Gemini repack oversized PDFs during the
+timed extraction attempt. Mistral and Gemini allow 50,000,000 bytes, and OpenAI requires files
+smaller than 50 MB on api.openai.com. These routes send PDFs within their limits as-is on the first
+attempt. OpenAI-compatible gateways start with the original PDF. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
 
-```bash
-# Install jpegtran from libjpeg-turbo for optimizing embedded JPEG streams.
-uv sync --locked --extra openai --extra pdf-preflight
-export EXTRACT_BENCH_PDF_PREFLIGHT_DIR="$PWD/output/pdf-preflight"
-uv run extract-bench data prepare_pdf /path/to/oversized.pdf "$EXTRACT_BENCH_PDF_PREFLIGHT_DIR" \
-  --max_bytes 49999999
-```
+An explicit file or request byte-size rejection can trigger one lossless retry from the
+original PDF with the full schema. Page and context limits follow each provider's usual error
+handling. An oversized PDF that cannot be repacked to the documented limit reports a size failure.
 
-Use 49,999,999 bytes to cover all three routes. Mistral and Gemini allow 50,000,000 bytes,
-and OpenAI requires each file to be under 50 MB on api.openai.com. OpenAI-compatible gateways receive the
-original PDF on the first attempt. Claude applies its limit to the entire
-request payload, so the PDF preflight does not apply to that adapter. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing) · [Claude PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
-
-If the original PDF gets an explicit file or request byte-size rejection, these native PDF paths
-can send a verified smaller copy once before applying the provider's usual error handling.
-The retry is available only while the original PDF and full schema are still in use.
-Page-count and context-window errors follow the usual
-provider policy. To cache a PDF that exceeds an observed limit below the published one, prepare it
-with a `--max_bytes` target below its original size.
-
-Preflight tries structural recompression followed by lossless JPEG entropy optimization.
-It validates page count, page geometry, extracted text, and rendered pixels before publishing
-a content-addressed copy with its original and prepared hashes. Reuse the cache for both
-models in comparisons and keep the manifest with the run artifacts. The scorer uses the
-original case and annotations. A result records the manifest under `pdf_preflight` when
-the provider used a prepared copy. Use a fresh output directory when changing the cache for an existing run.
-
-Use a dedicated cache for copies prepared with `--allow_arithmetic`. Verify the target
-provider can read them before using that cache in a full run. Check extracted values from
-late pages in the canary, since an HTTP success can still hide a document-reading failure.
-If no verified copy is available, earlier provider-specific size handling applies.
+Install libjpeg-turbo's `jpegtran` for PDFs that need embedded JPEG optimization. Mistral can
+also use arithmetic JPEG coding when Huffman coding is insufficient. The repacker checks page count,
+geometry, text, and rendered pixels. Each attempt keeps its copy in a temporary directory and records
+the two hashes, sizes, and elapsed preparation time under `pdf_preflight`. The scorer uses the original
+document and annotations.
 
 ### Coding-agent setup
 

@@ -33,6 +33,7 @@ class MistralExtractProvider(GLMZaiExtractProvider):
     _fit_document = False
     # Document QnA shares Mistral OCR's raw PDF size limit.
     _pdf_max_bytes = FIFTY_MB
+    _allow_arithmetic_pdf = True
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         config = {} if base_config is None else dict(base_config)

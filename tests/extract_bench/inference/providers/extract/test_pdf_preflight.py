@@ -1,4 +1,4 @@
-"""Exercise verified PDF selection and the preparation cache."""
+"""Exercise lossless PDF preparation during an inference attempt."""
 
 import hashlib
 from pathlib import Path
@@ -6,74 +6,64 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("pypdf", reason="runners extra required")
+pytest.importorskip("pypdf", reason="openai, google, or runners extra required")
+pytest.importorskip("fitz", reason="openai, google, or runners extra required")
 
-from pypdf import PdfWriter
+from pypdf import PdfReader
 
-from extract_bench.data.pdf_preflight import (
-    PDF_PREFLIGHT_DIR_ENV,
-    PDF_PREFLIGHT_METADATA,
-    PdfPreflightRecord,
-    prepare_pdf,
-)
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA
+from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract.input_fitting import fit_input
+
+pikepdf = pytest.importorskip("pikepdf", reason="openai, google, or runners extra required")
 
 
 @pytest.fixture
-def pdf_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path, PdfPreflightRecord]:
+def compressible_pdf(tmp_path: Path) -> Path:
     source = tmp_path / "original.pdf"
-    writer = PdfWriter()
-    writer.add_blank_page(width=72, height=72)
-    writer.add_blank_page(width=72, height=72)
-    writer.add_metadata({"/FixturePadding": "size difference " * 16})
-    writer.write(source)
-    original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-    cache_dir = tmp_path / "cache"
-    entry = cache_dir / original_hash
-    entry.mkdir(parents=True)
-    candidate = entry / "document.pdf"
-    writer.metadata = None
-    writer.write(candidate)
-    candidate_bytes = candidate.read_bytes()
-    record = PdfPreflightRecord(
-        source_sha256=original_hash,
-        source_bytes=source.stat().st_size,
-        prepared_sha256=hashlib.sha256(candidate_bytes).hexdigest(),
-        prepared_bytes=len(candidate_bytes),
-        pages=2,
-        render_dpi=150,
-        arithmetic_jpeg=False,
-        qpdf_version="test",
-        pymupdf_version="test",
-        jpegtran_version=None,
-    )
-    (entry / "manifest.json").write_text(record.model_dump_json(), encoding="utf-8")
-    monkeypatch.setenv(PDF_PREFLIGHT_DIR_ENV, str(cache_dir))
-    return source, candidate, record
+    with pikepdf.Pdf.new() as pdf:
+        for _ in range(2):
+            page = pdf.add_blank_page(page_size=(100, 100))
+            page.Contents = pikepdf.Stream(pdf, b"0 0 40 40 re f\n" + b"q Q\n" * 5000)
+        pdf.save(source, compress_streams=False)
+    return source
 
 
-def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
-    pdf_cache: tuple[Path, Path, PdfPreflightRecord],
-) -> None:
-    source, candidate, record = pdf_cache
+def test_pdf_is_prepared_fresh_for_each_oversized_request(compressible_pdf: Path) -> None:
+    source = compressible_pdf
+    original = source.read_bytes()
     sent = []
 
     def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
-        sent.append(path)
+        assert len(PdfReader(path).pages) == 2
+        sent.append((path, hashlib.sha256(path.read_bytes()).hexdigest()))
         return {"data": {}}
 
-    ordinary = fit_input({}, source, send, pdf_max_bytes=source.stat().st_size)
-    assert sent == [source]
+    ordinary = fit_input({}, source, send, pdf_max_bytes=len(original))
+    assert sent[0][0] == source
     assert PDF_PREFLIGHT_METADATA not in ordinary
 
-    oversized = fit_input({}, source, send, pdf_max_bytes=record.prepared_bytes, fit_rejected_input=False)
-    assert sent == [source, candidate]
-    assert oversized[PDF_PREFLIGHT_METADATA]["prepared_sha256"] == record.prepared_sha256
+    for _ in range(2):
+        result = fit_input({}, source, send, pdf_max_bytes=len(original) // 2)
+        assert result[PDF_PREFLIGHT_METADATA]["prepared_sha256"] == sent[-1][1]
+        assert result[PDF_PREFLIGHT_METADATA]["prepared_bytes"] <= len(original) // 2
+        assert not sent[-1][0].exists()
 
-    candidate.write_bytes(b"altered")
-    with pytest.raises(ValueError, match="hash or size check"):
-        fit_input({}, source, send, pdf_max_bytes=record.prepared_bytes)
-    assert sent == [source, candidate]
+    assert sent[1][0] != sent[2][0]
+    assert sent[1][1] == sent[2][1]
+    assert source.read_bytes() == original
+
+
+def test_pdf_that_cannot_meet_documented_byte_limit_is_never_uploaded(compressible_pdf: Path) -> None:
+    def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
+        pytest.fail("An oversized PDF reached the transport.")
+
+    with pytest.raises(ProviderPermanentError, match="could not meet the 1-byte limit"):
+        fit_input({}, compressible_pdf, send, pdf_max_bytes=1)
+
+
+class _SizeRejection(Exception):
+    status_code = 400
 
 
 @pytest.mark.parametrize(
@@ -85,71 +75,37 @@ def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
     ],
 )
 def test_pdf_retries_once_for_byte_rejection_on_full_document_routes(
-    pdf_cache: tuple[Path, Path, PdfPreflightRecord],
-    message: str,
-    preflight_first: bool,
-    attempts: tuple[str, ...],
+    compressible_pdf: Path, message: str, preflight_first: bool, attempts: tuple[str, ...]
 ) -> None:
-    source, _, record = pdf_cache
     sent = []
-
-    class Rejection(Exception):
-        status_code = 400
 
     def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
         sent.append(path)
-        raise Rejection(message)
+        raise _SizeRejection(message)
 
-    with pytest.raises(Rejection, match=message):
+    source_bytes = compressible_pdf.stat().st_size
+    with pytest.raises(_SizeRejection, match=message):
         fit_input(
             {},
-            source,
+            compressible_pdf,
             send,
-            pdf_max_bytes=record.prepared_bytes if preflight_first else record.source_bytes,
-            retry_prepared_pdf=True,
+            pdf_max_bytes=source_bytes // 2 if preflight_first else source_bytes,
+            retry_pdf_compression=True,
             fit_rejected_input=False,
         )
     assert tuple(path.name for path in sent) == attempts
+    assert all(not path.exists() for path in sent if path != compressible_pdf)
 
 
-def test_pdf_byte_rejection_after_page_reduction_keeps_the_reduced_input(
-    pdf_cache: tuple[Path, Path, PdfPreflightRecord],
-) -> None:
-    source, _, _ = pdf_cache
+def test_pdf_byte_rejection_after_page_reduction_keeps_the_reduced_input(compressible_pdf: Path) -> None:
     sent = []
-
-    class Rejection(Exception):
-        status_code = 400
 
     def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
         sent.append(path.name)
-        if path == source:
-            raise Rejection("Document contains too many pages")
-        raise Rejection("File size exceeds the allowed limit")
+        if path == compressible_pdf:
+            raise _SizeRejection("Document contains too many pages")
+        raise _SizeRejection("File size exceeds the allowed limit")
 
-    with pytest.raises(Rejection, match="File size exceeds"):
-        fit_input({}, source, send, retry_prepared_pdf=True)
+    with pytest.raises(_SizeRejection, match="File size exceeds"):
+        fit_input({}, compressible_pdf, send, retry_pdf_compression=True)
     assert sent == ["original.pdf", "first-1.pdf"]
-
-
-def test_prepare_pdf_caches_verified_copy_and_preserves_the_source(tmp_path: Path) -> None:
-    pikepdf = pytest.importorskip("pikepdf", reason="pdf-preflight extra required")
-    pytest.importorskip("fitz", reason="pdf-preflight extra required")
-    source = tmp_path / "original.pdf"
-    with pikepdf.Pdf.new() as pdf:
-        page = pdf.add_blank_page(page_size=(100, 100))
-        page.Contents = pikepdf.Stream(pdf, b"0 0 40 40 re f\n" + b"q Q\n" * 5000)
-        pdf.save(source, compress_streams=False)
-
-    original = source.read_bytes()
-    max_bytes = len(original) // 2
-    cache_dir = tmp_path / "cache"
-    prepared = prepare_pdf(source, cache_dir, max_bytes)
-
-    assert prepared is not None
-    assert prepared.path.stat().st_size < max_bytes
-    assert source.read_bytes() == original
-    assert prepared.record.pages == 1
-
-    reused = prepare_pdf(source, cache_dir, max_bytes)
-    assert reused == prepared

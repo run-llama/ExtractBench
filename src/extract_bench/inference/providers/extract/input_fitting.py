@@ -3,7 +3,6 @@
 import base64
 import io
 import json
-import os
 import re
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -11,7 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
-from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_DIR_ENV, PDF_PREFLIGHT_METADATA, find_prepared_pdf
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA, prepare_pdf
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
@@ -209,26 +208,29 @@ def fit_input[Source: (Path, str, list[str])](
     *,
     inline_schema: bool = False,
     pdf_max_bytes: int | None = None,
-    retry_prepared_pdf: bool = False,
+    retry_pdf_compression: bool = False,
+    allow_arithmetic_pdf: bool = False,
     fit_rejected_input: bool = True,
 ) -> dict[str, Any]:
-    """Use a verified PDF copy when available, then apply the provider's size retry policy."""
+    """Compress oversized PDFs within the request budget, then fit rejected input."""
     budget = execution_budget()
     current: Path | str | list[str] = source
     preflight = None
-    cache_dir_env = os.environ.get(PDF_PREFLIGHT_DIR_ENV)
-    cache_dir = Path(cache_dir_env) if cache_dir_env is not None and cache_dir_env != "" else None
-    if pdf_max_bytes is not None and cache_dir is not None and isinstance(source, Path):
-        prepared = find_prepared_pdf(source, cache_dir, pdf_max_bytes)
-        if prepared is not None:
-            current = prepared.path
-            preflight = prepared.record.model_dump()
+    pdf = source if isinstance(source, Path) and source.suffix.lower() == ".pdf" else None
     compact = False
     prune_rounds = scale_rounds = dropped = 0
     first_error = None
     pages_sent = None
     temp = None
     with ExitStack() as stack, budget.activate():
+        if pdf is not None and pdf_max_bytes is not None and pdf.stat().st_size > pdf_max_bytes:
+            temp = Path(stack.enter_context(TemporaryDirectory()))
+            candidate = temp / "document.pdf"
+            record = prepare_pdf(pdf, candidate, pdf_max_bytes, budget, allow_arithmetic=allow_arithmetic_pdf)
+            if record is None:
+                raise ProviderPermanentError(f"Lossless PDF compression could not meet the {pdf_max_bytes}-byte limit.")
+            current = candidate
+            preflight = record.model_dump()
         while True:
             budget.remaining()
             try:
@@ -238,18 +240,21 @@ def fit_input[Source: (Path, str, list[str])](
                 # Only the original request can switch to a prepared copy. Any fitting
                 # already underway keeps its current document and schema.
                 if (
-                    retry_prepared_pdf
+                    retry_pdf_compression
                     and preflight is None
                     and first_error is None
-                    and cache_dir is not None
-                    and isinstance(source, Path)
+                    and pdf is not None
                     and _is_pdf_byte_size_rejection(exc)
                 ):
                     budget.remaining()
-                    prepared = find_prepared_pdf(source, cache_dir)
-                    if prepared is not None:
-                        current = prepared.path
-                        preflight = prepared.record.model_dump()
+                    temp = Path(stack.enter_context(TemporaryDirectory()))
+                    candidate = temp / "document.pdf"
+                    record = prepare_pdf(
+                        pdf, candidate, pdf.stat().st_size - 1, budget, allow_arithmetic=allow_arithmetic_pdf
+                    )
+                    if record is not None:
+                        current = candidate
+                        preflight = record.model_dump()
                         first_error = str(exc)
                         continue
                 if not fit_rejected_input or not is_size_error(exc):

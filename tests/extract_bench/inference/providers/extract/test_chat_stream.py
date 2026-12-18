@@ -3,6 +3,7 @@
 import base64
 import json
 from collections.abc import Iterator
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ pytest.importorskip("pypdf", reason="runners extra required")
 pytest.importorskip("openai", reason="runners extra required")
 
 from openai import APIConnectionError, OpenAI
-from pypdf import PdfWriter
+from pypdf import PdfReader, PdfWriter
 
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
@@ -178,16 +179,22 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
     assert raw.raw_output["truncated"] is (finish_reason != "stop")
 
 
-def test_mistral_does_not_shorten_a_pdf_after_size_rejection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_mistral_retries_size_rejection_with_the_full_compressed_pdf(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
     pdf_path = tmp_path / "oversized.pdf"
-    writer = PdfWriter()
-    for _ in range(3):
-        writer.add_blank_page(width=612, height=792)
-    writer.write(pdf_path)
-    attempts: list[httpx.Request] = []
+    with pikepdf.Pdf.new() as pdf:
+        for _ in range(3):
+            page = pdf.add_blank_page()
+            page.Contents = pikepdf.Stream(pdf, b"q Q\n" * 4000)
+        pdf.save(pdf_path, compress_streams=False)
+    attempts: list[bytes] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        attempts.append(request)
+        blocks = json.loads(request.content)["messages"][1]["content"]
+        (document,) = (block["document_url"] for block in blocks if block["type"] == "document_url")
+        attempts.append(base64.b64decode(document.split(",", 1)[1], validate=True))
         return httpx.Response(413, json={"message": "Document too large"})
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
@@ -205,7 +212,10 @@ def test_mistral_does_not_shorten_a_pdf_after_size_rejection(monkeypatch: pytest
                     schema_override={"type": "object", "properties": {"amount": {"type": "number"}}},
                 ),
             )
-    assert len(attempts) == 1
+    original, repacked = attempts
+    assert original == pdf_path.read_bytes()
+    assert len(repacked) < len(original)
+    assert len(PdfReader(BytesIO(repacked)).pages) == 3
 
 
 class _InterruptedBody(httpx.SyncByteStream):
