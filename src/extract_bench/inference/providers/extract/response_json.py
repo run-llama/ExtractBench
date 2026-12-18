@@ -182,5 +182,5 @@ def parse_model_json(
         "truncated": repaired
         or deep_pruned > 0
         or finish_reason
-        in {"length", "model_length", "max_tokens", "MAX_TOKENS", "max_output_tokens", STREAM_INTERRUPTED},
+        in {"error", "length", "model_length", "max_tokens", "MAX_TOKENS", "max_output_tokens", STREAM_INTERRUPTED},
     }

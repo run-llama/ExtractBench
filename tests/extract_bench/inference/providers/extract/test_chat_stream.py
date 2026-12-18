@@ -94,7 +94,11 @@ def test_streamed_length_stop_keeps_json_values_reasoning_and_terminal_usage(
 
 @pytest.mark.parametrize(
     ("variant", "expected_cost", "finish_reason"),
-    [("flash", 0.000535, "stop"), ("nano", 0.0002675, "model_length")],
+    [
+        ("flash", 0.000535, "stop"),
+        ("nano", 0.0002675, "model_length"),
+        pytest.param("flash", 0.000535, "error", id="server-error-after-parseable-json"),
+    ],
 )
 def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
     monkeypatch: pytest.MonkeyPatch,
@@ -171,7 +175,7 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
     assert raw.raw_output["cost_usd"] == pytest.approx(expected_cost)
     assert raw.raw_output["cost_per_page_usd"] == pytest.approx(expected_cost / 2)
     assert raw.raw_output["reasoning_content"] == "Read totals."
-    assert raw.raw_output["truncated"] is (finish_reason == "model_length")
+    assert raw.raw_output["truncated"] is (finish_reason != "stop")
 
 
 def test_mistral_does_not_shorten_a_pdf_after_size_rejection(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
