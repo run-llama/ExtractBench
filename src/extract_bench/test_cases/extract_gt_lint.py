@@ -35,6 +35,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import parse_match_by_keys
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import (
     effective_schema,
     invalid_output_values,
@@ -189,7 +190,18 @@ def _lint_rules(
         except ValueError as exc:
             findings.append(LintFinding("rules.path_invalid", where, str(exc)))
             continue
-        node = _schema_node_at(resolved_schema, tokens)
+        # The auxiliary scorer pairs rows by dict keys across all parents.
+        # A rule carrying a reading or location still needs a concrete path.
+        match_by = (
+            rule.structural is not None
+            and rule.structural.startswith("match_by:")
+            and len(parse_match_by_keys(rule.structural.split(":", 1)[1])) > 0
+            and all(isinstance(token, str) for token in tokens)
+            and (rule.evidence is None or len(rule.evidence) == 0)
+            and len(rule.bboxes) == 0
+            and rule.expected_value is None
+        )
+        node = _schema_node_at(resolved_schema, tokens, match_by=match_by)
         if node is None:
             findings.append(
                 LintFinding("rules.path_not_in_schema", where, "field_path does not resolve in data_schema")
@@ -216,7 +228,7 @@ def _lint_rules(
                             f"expected_output value {reference!r} must match an exact reading or fall within a range",
                         )
                     )
-        if output is not None and not _output_has_path(output, tokens):
+        if output is not None and not _output_has_path(output, tokens, match_by=match_by):
             findings.append(
                 LintFinding("rules.path_not_in_output", where, "field_path does not resolve in expected_output")
             )
@@ -236,13 +248,15 @@ def _covers_reference(evidence: Sequence[FieldEvidence], reference: Any) -> bool
     return False
 
 
-def _output_has_path(output: dict[str, Any], tokens: list[str | int]) -> bool:
+def _output_has_path(output: Any, tokens: list[str | int], *, match_by: bool) -> bool:
     """True when the path exists in the ground truth, or dead-ends at a null
     ancestor (an absent optional object/array whose leaves are vacuously null)."""
-    cursor: Any = output
-    for token in tokens:
+    cursor = output
+    for index, token in enumerate(tokens):
         if cursor is None:
             return True
+        if match_by and isinstance(cursor, list):
+            return all(_output_has_path(row, tokens[index:], match_by=True) for row in cursor)
         if isinstance(token, int):
             if not isinstance(cursor, list) or not 0 <= token < len(cursor):
                 return False
@@ -258,12 +272,19 @@ def _output_has_path(output: dict[str, Any], tokens: list[str | int]) -> bool:
 # schema navigation
 
 
-def _schema_node_at(resolved_schema: dict[str, Any], tokens: list[str | int]) -> dict[str, Any] | None:
+def _schema_node_at(
+    resolved_schema: dict[str, Any], tokens: list[str | int], *, match_by: bool
+) -> dict[str, Any] | None:
     """The effective schema node a field path lands on, or None when the schema
     declares nothing there. Integer tokens descend into ``items``; string tokens
-    into ``properties`` or a schema-valued ``additionalProperties``."""
+    into ``properties`` or a schema-valued ``additionalProperties``. A nested
+    ``match_by`` path like ``entities.aliases`` implicitly crosses parent arrays."""
     node = effective_schema(resolved_schema)
+    crossed_array = False
     for token in tokens:
+        while match_by and isinstance(node.get("items"), dict):
+            node = effective_schema(node["items"])
+            crossed_array = True
         if isinstance(token, int):
             items = node.get("items")
             if not isinstance(items, dict):
@@ -277,4 +298,6 @@ def _schema_node_at(resolved_schema: dict[str, Any], tokens: list[str | int]) ->
             node = effective_schema(node["additionalProperties"])
         else:
             return None
+    if crossed_array and not isinstance(node.get("items"), dict):
+        return None
     return node

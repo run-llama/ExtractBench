@@ -138,6 +138,40 @@ def test_legacy_entries_are_still_path_checked_when_allowed() -> None:
 # --- rule bodies and paths ----------------------------------------------
 
 
+def _nested_payload() -> dict[str, Any]:
+    payload = _payload()
+    payload["data_schema"]["$defs"]["Holding"]["properties"]["lots"] = {
+        "type": "array",
+        "items": {"type": "object", "properties": {"id": {"type": "string"}}},
+    }
+    payload["expected_output"]["holdings"] = [{"lots": [{"id": "A"}]}, {"lots": []}]
+    payload["_field_rules"] = {"holdings.lots": {"structural": "match_by:id", "evidence": []}}
+    return payload
+
+
+def test_nested_match_by_covers_all_parent_rows_without_an_index() -> None:
+    payload = _nested_payload()
+    assert lint_extract_sidecar(payload) == []
+    del payload["expected_output"]["holdings"][1]["lots"]
+    assert _codes(lint_extract_sidecar(payload)) == ["rules.path_not_in_output"]
+
+
+def test_empty_parent_array_still_requires_a_declared_nested_array() -> None:
+    payload = _nested_payload()
+    payload["expected_output"]["holdings"] = []
+    assert lint_extract_sidecar(payload) == []
+    payload["_field_rules"]["holdings.typo"] = {"structural": "match_by:id"}
+    payload["_field_rules"]["holdings.amount"] = {"structural": "match_by:id"}
+    assert _codes(lint_extract_sidecar(payload)) == ["rules.path_not_in_schema", "rules.path_not_in_schema"]
+
+
+def test_nested_match_by_does_not_relax_evidence_paths() -> None:
+    payload = _nested_payload()
+    payload["_field_rules"]["holdings.lots"]["evidence"] = [{"page": 1}]
+    payload["_field_rules"]["holdings.amount"] = {"evidence": [{"min": 1}]}
+    assert _codes(lint_extract_sidecar(payload)) == ["rules.path_not_in_schema", "rules.path_not_in_schema"]
+
+
 def test_rule_path_must_resolve_in_schema() -> None:
     payload = _payload()
     payload["_field_rules"]["holdings[0].nope"] = {"evidence": []}

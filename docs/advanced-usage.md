@@ -35,6 +35,41 @@ are skipped. These describe client admission, not backend worker capacity.
 
 An array-parent field rule can declare row keys, for example `"holdings": {"structural": "match_by:cusip,put_call", "evidence": []}`. Array-record metrics partition top-level arrays by these keys when more than 100 million candidate row pairs remain after exact matches. Each dense assignment has a 100 million-pair memory ceiling.
 
+For auxiliary accuracy, `"entities.aliases": {"structural": "match_by:name"}`
+pairs aliases by name within each entity. Omit parent indices for these rules.
+Use explicit indices for evidence about a particular row.
+
+## Numeric ranges
+
+Each evidence entry can specify an inclusive `min`, `max`, or both. Omit a
+bound to leave that side open. A range can omit `value`. If present, it must
+be a finite number within the range.
+
+```json
+{
+  "_field_rules": {
+    "rows[0].amount": {
+      "evidence": [
+        {"page": 1, "min": 95, "max": 105},
+        {"page": 3, "value": 300}
+      ]
+    }
+  }
+}
+```
+
+Here, 102 can earn grounding credit on page 1 and 300 on page 3. A location
+without a value or bounds applies to all readings. Only finite numbers match
+a range. Overlapping ranges earn credit once per cell.
+
+For a one-sided range or distinct endpoints, `extract-bench dataset lint`
+requires the reference in `expected_output` to match at least one range or
+exact reading. Equal endpoints behave like an exact reading for both value
+and grounding.
+
+In large tables, broad ranges can make many rows match each other. The number
+of candidate pairs can grow quadratically and reach the scorer's memory limit.
+
 ## Excluding diagnostic fields from evaluation
 
 Set `exclude_from_metrics: true` to keep a field in extraction outputs while
