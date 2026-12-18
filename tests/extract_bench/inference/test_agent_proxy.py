@@ -28,6 +28,8 @@ _MODEL = "synthetic-model"
 
 
 class Vendor(BaseHTTPRequestHandler):
+    server: VendorServer
+
     def do_POST(self) -> None:
         assert self.path == "/vendor/chat"
         assert self.headers.get("X-Client") is None
@@ -80,7 +82,7 @@ class Vendor(BaseHTTPRequestHandler):
                 "input_tokens_details": {"cached_tokens": 2, "cache_write_tokens": 3},
                 "output_tokens": 7,
             }
-            chunks = (
+            chunks: list[dict[str, Any]] = (
                 [
                     {"type": "message_start", "message": {"model": _MODEL, "usage": initial}},
                     {
@@ -105,8 +107,8 @@ class Vendor(BaseHTTPRequestHandler):
                 chunks[0]["response"]["model"] = "failed"
             if scenario == RESPONSES and request["model"] == "gpt-5.4":
                 chunks[0]["response"]["model"] = "gpt-5.4-2026-03-05"
-            for chunk in chunks:
-                self.wfile.write(f"event: {chunk['type']}\ndata: {json.dumps(chunk)}\n\n".encode())
+            for event in chunks:
+                self.wfile.write(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n".encode())
             return
         if scenario == "disconnect":
             self.wfile.write(b": connected\n\n")
@@ -114,13 +116,16 @@ class Vendor(BaseHTTPRequestHandler):
             self.wfile.write(b": heartbeat\n\n" * 100)
         if scenario == "truncated":
             return
-        if scenario == "error":
-            self.wfile.write(b'data: {"error":{"message":"PRIVATE_ERROR"}}\n\n')
-            return
-        if scenario == "output":
+        if scenario in {"output", "error", "echo_key"}:
             for field in ("content", "reasoning_content", "tool_calls"):
                 delta = {"id": "completion-456", "choices": [{"delta": {field: "PRIVATE_DATA"}}]}
                 self.wfile.write(b"data: " + json.dumps(delta).encode() + b"\n\n")
+        if scenario == "error":
+            self.wfile.write(b'data: {"error":{"message":"PRIVATE_ERROR"}}\n\n')
+            return
+        if scenario == "echo_key":
+            self.wfile.write(b'data: {"error":{"message":"fixture\\u002dkey"}}\n\n')
+            return
         if scenario in {"metered", "disconnect", "duplicate", "malformed"}:
             usage = {"prompt_tokens": 10, "completion_tokens": 2, "prompt_tokens_details": {"cached_tokens": 4}}
             if scenario == "malformed":
@@ -338,7 +343,13 @@ def test_muse_tier_depends_on_one_request_including_cache_hits(
     assert reconcile(events(capsys), None)["observed_usd"] == pytest.approx(3 * normal)
 
 
+@pytest.mark.parametrize(
+    ("scenario", "last_frame"),
+    [("output", "[DONE]"), ("error", {"error": {"message": "PRIVATE_ERROR"}}), ("echo_key", {"redacted": True})],
+)
 def test_unmetered_output_has_private_trace_and_independent_timeline(
+    scenario: str,
+    last_frame: object,
     proxy: tuple[Gateway, VendorServer],
     capsys: pytest.CaptureFixture[str],
     tmp_path: Path,
@@ -346,11 +357,12 @@ def test_unmetered_output_has_private_trace_and_independent_timeline(
     relay, _ = proxy
     wire = io.BytesIO()
     relay.wire = wire
-    request(relay, "output")
+    _, body = request(relay, scenario)
+    assert b"PRIVATE_ERROR" not in body and b"fixture" not in body
     journal = tmp_path / "attempt.requests.jsonl"
     _drain(io.BytesIO(wire.getvalue() + capsys.readouterr().out.encode()), journal)
     metadata = journal.read_bytes()
-    assert b"PRIVATE_DATA" not in metadata
+    assert b"PRIVATE_" not in metadata and b"fixture" not in metadata
     end = json.loads(metadata.splitlines()[-1])
     path = wire_path(journal)
     assert path.stat().st_mode & 0o077 == 0
@@ -360,7 +372,7 @@ def test_unmetered_output_has_private_trace_and_independent_timeline(
     assert {row["request_id"] for row in frames} == {end["request_id"]}
     assert frames[0]["body"]["stream_options"]["include_usage"] is True
     assert frames[1]["body"]["choices"][0]["delta"]["content"] == "PRIVATE_DATA"
-    assert frames[-1]["body"] == "[DONE]"
+    assert frames[-1]["body"] == last_frame
     assert end["headers_ms"] <= end["first_event_ms"] <= end["first_output_ms"] == frames[1]["elapsed_ms"]
     assert frames[1]["elapsed_ms"] <= frames[-1]["elapsed_ms"] <= end["elapsed_ms"]
 

@@ -704,6 +704,8 @@ class Handler(BaseHTTPRequestHandler):
                     break
                 event = json.loads(payload)
                 if not isinstance(event, dict) or "error" in event:
+                    # Re-encode error events so JSON escapes cannot hide an echoed credential from capture().
+                    gateway.capture(call, "event", json.dumps(event).encode(), elapsed)
                     raise StreamError("upstream_event_error")
                 gateway.capture(call, "event", payload, elapsed)
                 model = event.get("model", gateway.model)
