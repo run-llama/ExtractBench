@@ -19,7 +19,7 @@ from extract_bench.schemas.parse_output import (
 )
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.test_cases.schema import ExtractFieldBbox, ExtractFieldTestRule
+from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
 
 requires_grounded_adapter = pytest.mark.skipif(
     importlib.util.find_spec("llama_cloud") is None,
@@ -199,8 +199,7 @@ def _make_string_rule(
 ) -> ExtractFieldTestRule:
     return ExtractFieldTestRule(
         field_path=field_path,
-        expected_value=value,
-        bboxes=[ExtractFieldBbox(page=page, bbox=bbox)],
+        evidence=[FieldEvidence(value=value, page=page, bbox=bbox)],
     )
 
 
@@ -213,8 +212,7 @@ def _make_bool_rule(
 ) -> ExtractFieldTestRule:
     return ExtractFieldTestRule(
         field_path=field_path,
-        expected_value=value,
-        bboxes=[ExtractFieldBbox(page=page, bbox=bbox)],
+        evidence=[FieldEvidence(value=value, page=page, bbox=bbox)],
     )
 
 
@@ -227,8 +225,7 @@ def _make_number_rule(
 ) -> ExtractFieldTestRule:
     return ExtractFieldTestRule(
         field_path=field_path,
-        expected_value=value,
-        bboxes=[ExtractFieldBbox(page=page, bbox=bbox)],
+        evidence=[FieldEvidence(value=value, page=page, bbox=bbox)],
     )
 
 
@@ -242,8 +239,7 @@ def _make_date_rule(
     """Date values are carried as strings; compare_field_value parses both sides."""
     return ExtractFieldTestRule(
         field_path=field_path,
-        expected_value=value,
-        bboxes=[ExtractFieldBbox(page=page, bbox=bbox)],
+        evidence=[FieldEvidence(value=value, page=page, bbox=bbox)],
     )
 
 
@@ -287,8 +283,7 @@ def _make_parse_inference_result(
 def test_parse_content_and_bbox_metrics_from_line_subset() -> None:
     rule = ExtractFieldTestRule(
         field_path="employee.name",
-        expected_value="Jane Doe",
-        bboxes=[ExtractFieldBbox(page=1, bbox=[0.1, 0.1, 0.2, 0.1])],
+        evidence=[FieldEvidence(value="Jane Doe", page=1, bbox=[0.1, 0.1, 0.2, 0.1])],
     )
     page = ParseLayoutPageIR(
         page_number=1,
@@ -319,8 +314,7 @@ def test_parse_content_and_bbox_metrics_from_line_subset() -> None:
 def test_parse_metrics_decode_llamaparse_utf8_byte_spans() -> None:
     rule = ExtractFieldTestRule(
         field_path="tax.box_23",
-        expected_value=3243244443,
-        bboxes=[ExtractFieldBbox(page=1, bbox=[0.19, 0.11, 0.06, 0.02])],
+        evidence=[FieldEvidence(value=3243244443, page=1, bbox=[0.19, 0.11, 0.06, 0.02])],
     )
     grounded = _make_grounded_page_with_byte_spans(
         page_number=1,
@@ -345,8 +339,7 @@ def test_parse_metrics_decode_llamaparse_utf8_byte_spans() -> None:
 def test_parse_metrics_are_page_scoped() -> None:
     rule = ExtractFieldTestRule(
         field_path="employee.name",
-        expected_value="Jane Doe",
-        bboxes=[ExtractFieldBbox(page=2, bbox=[0.1, 0.1, 0.2, 0.1])],
+        evidence=[FieldEvidence(value="Jane Doe", page=2, bbox=[0.1, 0.1, 0.2, 0.1])],
     )
     page = ParseLayoutPageIR(
         page_number=1,
@@ -364,6 +357,29 @@ def test_parse_metrics_are_page_scoped() -> None:
     assert by_name["extract_field_attribution_pass_rate"].value == 0.0
     assert by_name["extract_field_localization_pass_rate"].value == 0.0
     assert by_name["extract_field_element_pass_rate"].value == 0.0
+
+
+@pytest.mark.parametrize(("text", "credit"), [("London", 1.0), ("Paris", 0.0)])
+def test_parse_matches_each_reading_only_at_its_location(text: str, credit: float) -> None:
+    box = [0.1, 0.1, 0.2, 0.1]
+    rule = ExtractFieldTestRule(
+        field_path="city",
+        evidence=[
+            FieldEvidence(value="Paris", page=1, bbox=box),
+            FieldEvidence(value="London", page=2, bbox=box),
+        ],
+    )
+    page = _make_layout_page(
+        page_number=2,
+        items=[_make_text_item(text=text, x=0.1, y=0.1, w=0.2, h=0.1)],
+    )
+    metrics = compute_parse_field_grounding_metrics(
+        inference_result=_make_parse_inference_result(layout_pages=[page]),
+        field_rules=[rule],
+    )
+    result = next(metric for metric in metrics if metric.metric_name == "extract_field_element_pass_rate")
+    assert result.metadata["gt_count"] == 1
+    assert result.value == credit
 
 
 def test_parse_metrics_marks_table_text_present_but_ungrounded() -> None:
@@ -503,12 +519,13 @@ def test_string_field_multi_word_combination_text_line_wins() -> None:
 def test_string_field_multi_line_gt_matches_multiple_line_boxes() -> None:
     rule = ExtractFieldTestRule(
         field_path="electronic_deposits_bank_credits[3].transaction_detail",
-        expected_value=(
-            "IN Trucks Insura ACH Pmt 231002 11110032239 Down Payment - Brazos - Intercontinental Trucking"
-        ),
-        bboxes=[
-            ExtractFieldBbox(page=1, bbox=[0.10, 0.10, 0.58, 0.02]),
-            ExtractFieldBbox(page=1, bbox=[0.10, 0.13, 0.22, 0.02]),
+        evidence=[
+            FieldEvidence(
+                page=1,
+                value="IN Trucks Insura ACH Pmt 231002 11110032239 Down Payment - Brazos - Intercontinental Trucking",
+                bbox=box,
+            )
+            for box in ([0.10, 0.10, 0.58, 0.02], [0.10, 0.13, 0.22, 0.02])
         ],
     )
     grounded = _make_grounded_page_with_lines(
@@ -541,10 +558,9 @@ def test_string_field_multi_line_gt_matches_multiple_line_boxes() -> None:
 def test_string_field_multi_line_gt_can_match_one_union_line_box() -> None:
     rule = ExtractFieldTestRule(
         field_path="personnel[25].personnel_name",
-        expected_value="EWILLIAMS SARAH",
-        bboxes=[
-            ExtractFieldBbox(page=1, bbox=[0.10, 0.10, 0.10, 0.02]),
-            ExtractFieldBbox(page=1, bbox=[0.10, 0.13, 0.08, 0.02]),
+        evidence=[
+            FieldEvidence(page=1, value="EWILLIAMS SARAH", bbox=box)
+            for box in ([0.10, 0.10, 0.10, 0.02], [0.10, 0.13, 0.08, 0.02])
         ],
     )
     grounded = _make_grounded_page_with_lines(
@@ -1168,7 +1184,7 @@ def test_extract_field_null_empty_localization_accepts_any_overlap() -> None:
 
 
 def test_stray_rule_excluded_from_denominator() -> None:
-    """Stray rules (expected_value=None or tagged stray) are excluded from denominator."""
+    """Stray rules (no reading or tagged stray) are excluded from denominator."""
     value_rule = _make_string_rule(
         field_path="vendor",
         value="Acme",
@@ -1177,14 +1193,12 @@ def test_stray_rule_excluded_from_denominator() -> None:
     )
     stray_rule = ExtractFieldTestRule(
         field_path="noise",
-        expected_value=None,  # stray: None value
-        bboxes=[ExtractFieldBbox(page=1, bbox=[0.40, 0.40, 0.10, 0.02])],
+        evidence=[FieldEvidence(value=None, page=1, bbox=[0.40, 0.40, 0.10, 0.02])],
     )
     tagged_stray = ExtractFieldTestRule(
         field_path="noise2",
-        expected_value="whatever",
         tags=["stray"],
-        bboxes=[ExtractFieldBbox(page=1, bbox=[0.60, 0.60, 0.10, 0.02])],
+        evidence=[FieldEvidence(value="whatever", page=1, bbox=[0.60, 0.60, 0.10, 0.02])],
     )
     layout = _make_layout_page(
         page_number=1,

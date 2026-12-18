@@ -10,9 +10,6 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from extract_bench.test_cases.extract_field_paths import (
-    validate_rules_match_expected_output,
-)
 from extract_bench.test_cases.parse_rule_schemas import coerce_parse_rule_list
 from extract_bench.test_cases.schema import (
     ExtractTestCase,
@@ -365,38 +362,17 @@ def load_test_case(
     # expected markdown take precedence while Extract annotations stay on the
     # mixed ParseTestCase for grounding and provenance.
     if data_schema and not prefer_parse_annotations:
-        expected_output = test_config.get("expected_output")
-        extract_case = ExtractTestCase(
+        return ExtractTestCase(
             test_id=test_id,
             group=group,
             file_path=file_path,
             tags=all_tags,
             schema=data_schema,
             config=test_config.get("config"),
-            expected_output=expected_output,
+            expected_output=test_config.get("expected_output"),
             test_rules=test_rules,
             **({"_schema_version": test_config["_schema_version"]} if "_schema_version" in test_config else {}),
         )
-
-        # Only explicitly supplied legacy values can be checked for drift. Structural
-        # and computed v0.2 rules may omit both evidence and expected_value; treating
-        # their default None as a label can overwrite a parent array during inflation.
-        extract_field_rules = [
-            rule
-            for rule in extract_case.get_extract_field_rules()
-            if rule.evidence is None and "expected_value" in rule.model_fields_set
-        ]
-        if extract_field_rules and expected_output is not None:
-            drifts = validate_rules_match_expected_output(extract_field_rules, expected_output)
-            if drifts:
-                logger.warning(
-                    "extract_field rules disagree with expected_output in %s (%d drifts, first 3: %s).",
-                    test_json_path,
-                    len(drifts),
-                    drifts[:3],
-                )
-
-        return extract_case
 
     # If layout rules present, create LayoutDetectionTestCase — unless the
     # caller is explicitly loading this corpus for PARSE, in which case the

@@ -38,9 +38,8 @@ def test_parse_hint_loads_mixed_layout_and_extract_field_as_parse_case(tmp_path:
             {
                 "type": "extract_field",
                 "field_path": "po_number",
-                "expected_value": "PO-1234",
                 "id": "field-1",
-                "bboxes": [{"page": 1, "bbox": [0.1, 0.1, 0.2, 0.2]}],
+                "evidence": [{"value": "PO-1234", "page": 1, "bbox": [0.1, 0.1, 0.2, 0.2]}],
             },
         ],
     )
@@ -61,9 +60,8 @@ def test_parse_hint_keeps_extract_only_corpus_on_extract_case(tmp_path: Path) ->
             {
                 "type": "extract_field",
                 "field_path": "po_number",
-                "expected_value": "PO-1234",
                 "id": "field-1",
-                "bboxes": [{"page": 1, "bbox": [0.1, 0.1, 0.2, 0.2]}],
+                "evidence": [{"value": "PO-1234", "page": 1, "bbox": [0.1, 0.1, 0.2, 0.2]}],
             },
         ],
     )
@@ -102,7 +100,7 @@ def test_parse_hint_loads_table_rules_from_extract_annotated_corpus(tmp_path: Pa
             {
                 "type": "extract_field",
                 "field_path": "po_number",
-                "expected_value": "PO-1234",
+                "evidence": [{"value": "PO-1234"}],
                 "id": "field-1",
             },
             {
@@ -139,7 +137,7 @@ def test_extract_hint_keeps_mixed_table_corpus_on_extract_case(tmp_path: Path) -
             {
                 "type": "extract_field",
                 "field_path": "po_number",
-                "expected_value": "PO-1234",
+                "evidence": [{"value": "PO-1234"}],
                 "id": "field-1",
             },
             {

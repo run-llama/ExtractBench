@@ -13,6 +13,11 @@ Notable changes to `llama-extract-bench`. This project follows
 ### Changed
 
 - Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
+- Parse grounding now scores located readings in `evidence` once per field. Each reading must match text at its own location.
+
+### Removed
+
+- Extract field rules reject `expected_value` and `bboxes`. Keep the canonical answer in `expected_output` and use `evidence` entries with `value`, `page` and `bbox` for each location. Use `FieldEvidence` in place of `ExtractFieldBbox`. The loader no longer reconstructs answers from field rules for drift checks.
 
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 

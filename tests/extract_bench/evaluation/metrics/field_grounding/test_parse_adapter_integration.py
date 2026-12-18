@@ -24,7 +24,7 @@ from extract_bench.schemas.parse_output import (
 )
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.test_cases.schema import ExtractFieldBbox, ExtractFieldTestRule
+from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
 
 
 def _make_text_item(*, text: str, x: float, y: float, w: float, h: float) -> LayoutItemIR:
@@ -89,16 +89,14 @@ def _make_grounded_page_with_words(
 def _make_string_rule(*, field_path: str, value: str, page: int, bbox: list[float]) -> ExtractFieldTestRule:
     return ExtractFieldTestRule(
         field_path=field_path,
-        expected_value=value,
-        bboxes=[ExtractFieldBbox(page=page, bbox=bbox)],
+        evidence=[FieldEvidence(value=value, page=page, bbox=bbox)],
     )
 
 
 def _make_number_rule(*, field_path: str, value: float | int, page: int, bbox: list[float]) -> ExtractFieldTestRule:
     return ExtractFieldTestRule(
         field_path=field_path,
-        expected_value=value,
-        bboxes=[ExtractFieldBbox(page=page, bbox=bbox)],
+        evidence=[FieldEvidence(value=value, page=page, bbox=bbox)],
     )
 
 

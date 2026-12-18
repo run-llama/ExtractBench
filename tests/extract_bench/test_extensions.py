@@ -22,7 +22,7 @@ from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType, coerce_product_type
-from extract_bench.test_cases.schema import ExtractFieldBbox, ExtractFieldTestRule
+from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
 
 
 def test_extensions_exports_registration_hooks() -> None:
@@ -138,8 +138,7 @@ def test_graded_cells_collects_verdicts_without_changing_scores() -> None:
     rules = [
         ExtractFieldTestRule(
             field_path="invoice_number",
-            expected_value="A-1",
-            bboxes=[ExtractFieldBbox(page=1, bbox=[0.1, 0.1, 0.2, 0.2])],
+            evidence=[FieldEvidence(value="A-1", page=1, bbox=[0.1, 0.1, 0.2, 0.2])],
         )
     ]
     citations = [FieldCitation(field_path="invoice_number", page=1, bbox=[0.1, 0.1, 0.2, 0.2])]

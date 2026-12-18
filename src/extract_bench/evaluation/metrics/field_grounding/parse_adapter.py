@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from extract_bench.evaluation.layout_adapters import create_layout_adapter_for_result
+from extract_bench.evaluation.metrics.extract.array_record_match_metric import same_json_value
 from extract_bench.evaluation.metrics.field_grounding.core import (
     FIELD_GROUNDING_CANONICAL_EXACT_SCORE_THRESHOLD,
     FIELD_GROUNDING_RELAXED_IOU_THRESHOLD,
@@ -23,6 +25,7 @@ from extract_bench.evaluation.metrics.field_grounding.core import (
     field_grounding_max_ioa,
     normalize_text,
 )
+from extract_bench.evaluation.metrics.field_grounding.extract_adapter import _has_stray_tag
 from extract_bench.evaluation.metrics.field_grounding.value_compare import (
     COMPARATOR_VERSION,
     ExpectedType,
@@ -32,7 +35,7 @@ from extract_bench.evaluation.metrics.field_grounding.value_compare import (
 from extract_bench.schemas.evaluation import MetricValue
 from extract_bench.schemas.parse_output import LayoutSegmentIR, ParseLayoutPageIR, ParseOutput
 from extract_bench.schemas.pipeline_io import InferenceResult
-from extract_bench.test_cases.schema import ExtractFieldTestRule
+from extract_bench.test_cases.schema import ExtractFieldTestRule, iter_rule_evidence
 
 EXTRACT_FIELD_LOCALIZATION_IOU_THRESHOLD = FIELD_GROUNDING_STRICT_IOU_THRESHOLD
 
@@ -47,7 +50,15 @@ class _SupportUnit:
 
 
 @dataclass(frozen=True)
+class _Reading:
+    value: object
+    page: int
+    boxes: list[BBox]
+
+
+@dataclass(frozen=True)
 class _SupportMatch:
+    rank: tuple[float, ...]
     comparison: ValueComparison
     boxes: tuple[BBox, ...]
     iou: float  # compute_standard_iou_metrics(rule_gts, boxes).iou
@@ -56,22 +67,26 @@ class _SupportMatch:
     units: tuple[_SupportUnit, ...]  # winning candidate group (source of matched_pred_text)
 
 
+def has_parse_field_grounding(rules: Sequence[ExtractFieldTestRule]) -> bool:
+    return any(len(_located_readings(rule)) > 0 for rule in rules)
+
+
 def compute_parse_field_grounding_metrics(
     *,
     inference_result: InferenceResult,
-    field_rules: list[ExtractFieldTestRule],
+    field_rules: Sequence[ExtractFieldTestRule],
     data_schema: dict[str, Any] | None = None,
 ) -> list[MetricValue]:
     """Compute the 9-metric extract_field_* attribution taxonomy for parse outputs."""
-    if not field_rules or not isinstance(inference_result.output, ParseOutput):
+    if len(field_rules) == 0 or not isinstance(inference_result.output, ParseOutput):
         return []
 
-    support_sets = _build_support_sets(inference_result)
+    support_by_page = _build_support_sets(inference_result)
     ungrounded_sources = _build_ungrounded_text_sources(inference_result)
-    value_rules = [rule for rule in field_rules if not _is_stray_rule(rule)]
+    gt_boxes_all: list[BBox] = []
 
     loc_passes = 0
-    cls_passes = 0  # trivial: equals len(value_rules)
+    cls_passes = 0
     attr_passes = 0
     element_passes = 0
     verified_total = 0
@@ -88,10 +103,26 @@ def compute_parse_field_grounding_metrics(
     pred_boxes: list[BBox] = []
     rule_results: list[dict[str, Any]] = []
 
-    for rule in value_rules:
-        expected_type = expected_type_for_field_path(data_schema, rule.field_path, rule.expected_value)
-        match = _select_best_match(rule, support_sets, expected_type=expected_type)
-        ungrounded_source = _find_ungrounded_text_source(rule.expected_value, ungrounded_sources)
+    for rule in field_rules:
+        readings = _located_readings(rule)
+        if len(readings) == 0:
+            continue
+
+        selected = readings[0]
+        match: _SupportMatch | None = None
+        for reading in readings:
+            candidate = _select_best_match(
+                rule.field_path,
+                reading,
+                support_by_page.get(reading.page, ()),
+                expected_type=expected_type_for_field_path(data_schema, rule.field_path, reading.value),
+            )
+            if candidate is not None and (match is None or candidate.rank > match.rank):
+                selected, match = reading, candidate
+
+        gt_boxes_all.extend(selected.boxes)
+        expected_type = expected_type_for_field_path(data_schema, rule.field_path, selected.value)
+        ungrounded_source = _find_ungrounded_text_source(selected.value, ungrounded_sources)
 
         if match is not None:
             pred_boxes.extend(match.boxes)
@@ -173,8 +204,7 @@ def compute_parse_field_grounding_metrics(
             }
         )
 
-    total = len(value_rules)
-    gt_boxes_all = _rule_gt_boxes(value_rules)
+    total = len(rule_results)
     metrics: list[MetricValue] = []
 
     if total == 0:
@@ -326,12 +356,19 @@ def _is_string_expected(value: Any) -> bool:
     return isinstance(value, str) and not isinstance(value, bool)
 
 
-def _build_support_sets(inference_result: InferenceResult) -> list[list[_SupportUnit]]:
+def _build_support_sets(inference_result: InferenceResult) -> Mapping[int, Sequence[Sequence[_SupportUnit]]]:
     word_units, line_units = _adapter_units(inference_result)
     layout_text_units = _layout_text_units(
         inference_result.output.layout_pages if isinstance(inference_result.output, ParseOutput) else []
     )
-    return [units for units in (word_units, line_units, layout_text_units) if units]
+    by_page: dict[int, list[list[_SupportUnit]]] = {}
+    for units in (word_units, line_units, layout_text_units):
+        pages: dict[int, list[_SupportUnit]] = {}
+        for unit in units:
+            pages.setdefault(unit.page, []).append(unit)
+        for page, group in pages.items():
+            by_page.setdefault(page, []).append(group)
+    return by_page
 
 
 def _adapter_units(inference_result: InferenceResult) -> tuple[list[_SupportUnit], list[_SupportUnit]]:
@@ -505,29 +542,24 @@ def _token_coverage(expected_tokens: set[str], source_tokens: set[str]) -> float
 
 
 def _select_best_match(
-    rule: ExtractFieldTestRule,
-    support_sets: list[list[_SupportUnit]],
+    field_path: str,
+    reading: _Reading,
+    support_sets: Sequence[Sequence[_SupportUnit]],
     *,
     expected_type: ExpectedType,
 ) -> _SupportMatch | None:
-    gt_boxes = _rule_gt_boxes([rule])
-    if not gt_boxes:
-        return None
-    rule_pages = {box.page for box in gt_boxes}
+    gt_boxes = reading.boxes
     best: _SupportMatch | None = None
-    best_key: tuple[float, float, float, float, float, float, float, float, float] | None = None
 
     for support_units in support_sets:
-        candidates = [
-            unit for unit in support_units if unit.page in rule_pages and _unit_near_any_gt_box(unit, gt_boxes)
-        ]
-        for group in _candidate_groups(candidates, rule.expected_value):
+        candidates = [unit for unit in support_units if _unit_near_any_gt_box(unit, gt_boxes)]
+        for group in _candidate_groups(candidates, reading.value):
             comparison = _compare_support_text(
-                rule.expected_value,
+                reading.value,
                 " ".join(unit.text for unit in group),
                 expected_type=expected_type,
             )
-            boxes = tuple(BBox(page=unit.page, bbox=unit.bbox, group=rule.field_path) for unit in group)
+            boxes = tuple(BBox(page=unit.page, bbox=unit.bbox, group=field_path) for unit in group)
             bbox_summary = compute_standard_iou_metrics(gt_boxes, list(boxes))
             max_ioa = field_grounding_max_ioa(bbox_summary)
             loc_candidate = field_grounding_localization_passes(
@@ -546,12 +578,9 @@ def _select_best_match(
                 max_ioa,
                 -abs(bbox_summary.pred_area - bbox_summary.gt_area),
             )
-            if best_key is None or key > best_key:
-                best_key = key
-                # All units in one candidate group are sourced from a single
-                # support pool, so the granularity label is consistent across
-                # the group — read it off the first unit.
+            if best is None or key > best.rank:
                 best = _SupportMatch(
+                    rank=key,
                     comparison=comparison,
                     boxes=boxes,
                     iou=bbox_summary.iou,
@@ -560,10 +589,6 @@ def _select_best_match(
                     units=tuple(group),
                 )
 
-    # Return even on failure (was: `return best if best is not None and
-    # best.comparison.passed else None`). Downstream rung computation needs
-    # to distinguish "no localization" from "localized but attribution
-    # failed" — those cases have different metadata shape.
     return best
 
 
@@ -607,24 +632,26 @@ def _rule_reason(match: _SupportMatch | None, loc_pass: bool, *, ungrounded_sour
     return match.comparison.reason
 
 
-def _rule_gt_boxes(field_rules: list[ExtractFieldTestRule]) -> list[BBox]:
-    boxes: list[BBox] = []
-    for rule in field_rules:
-        for bbox in rule.bboxes:
-            normalized = _as_xywh(bbox.bbox)
-            if normalized is not None:
-                boxes.append(BBox(page=bbox.page, bbox=normalized, group=rule.field_path))
-    return boxes
-
-
-def _is_stray_rule(rule: ExtractFieldTestRule) -> bool:
-    tags = {tag.casefold() for tag in rule.tags}
-    return (
-        rule.expected_value is None
-        or "stray" in tags
-        or "no_value" in tags
-        or any(tag.endswith(":stray") for tag in tags)
-    )
+def _located_readings(rule: ExtractFieldTestRule) -> Sequence[_Reading]:
+    """Keep multiline boxes together without pairing an alternative with another reading's location."""
+    if _has_stray_tag(rule):
+        return ()
+    readings: list[_Reading] = []
+    for entry in iter_rule_evidence(rule):
+        value = entry.scoring_value
+        if value is None or entry.page is None:
+            continue
+        normalized = _as_xywh(entry.bbox)
+        if normalized is None:
+            continue
+        box = BBox(page=entry.page, bbox=normalized, group=rule.field_path)
+        for reading in readings:
+            if reading.page == entry.page and same_json_value(reading.value, value):
+                reading.boxes.append(box)
+                break
+        else:
+            readings.append(_Reading(value=value, page=entry.page, boxes=[box]))
+    return readings
 
 
 def _unit_near_any_gt_box(unit: _SupportUnit, gt_boxes: list[BBox], *, margin: float = 0.01) -> bool:

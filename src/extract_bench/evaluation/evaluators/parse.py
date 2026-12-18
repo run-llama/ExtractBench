@@ -7,9 +7,7 @@ from typing import Any
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
 from extract_bench.evaluation.metrics.field_grounding.parse_adapter import (
     compute_parse_field_grounding_metrics,
-)
-from extract_bench.evaluation.metrics.field_grounding.rule_filters import (
-    filter_extract_field_rules,
+    has_parse_field_grounding,
 )
 from extract_bench.evaluation.metrics.parse.grits_metric import (
     GriTSMetric,
@@ -62,10 +60,6 @@ def _has_html_tables(content: str) -> bool:
 
 
 logger = logging.getLogger(__name__)
-
-
-def _has_extract_field_bboxes(test_case: ExtractTestCase) -> bool:
-    return any(rule.bboxes for rule in test_case.get_extract_field_rules())
 
 
 # ---------------------------------------------------------------------------
@@ -181,7 +175,7 @@ class ParseEvaluator(BaseEvaluator):
             return False
 
         if isinstance(test_case, ExtractTestCase):
-            return _has_extract_field_bboxes(test_case)
+            return has_parse_field_grounding(test_case.get_extract_field_rules())
 
         if not isinstance(test_case, ParseTestCase):
             return False
@@ -744,14 +738,9 @@ class ParseEvaluator(BaseEvaluator):
         if not isinstance(inference_result.output, ParseOutput):
             raise ValueError("Inference result output is not ParseOutput")
 
-        all_extract_field_rules = test_case.get_extract_field_rules()
-        extract_field_rules = filter_extract_field_rules(
-            all_extract_field_rules,
-            require_bboxes=True,
-        )
         metrics = compute_parse_field_grounding_metrics(
             inference_result=inference_result,
-            field_rules=extract_field_rules,
+            field_rules=test_case.get_extract_field_rules(),
             data_schema=test_case.data_schema,
         )
         stats = build_operational_stats(inference_result)
