@@ -10,6 +10,7 @@ import pytest
 
 pytest.importorskip("pypdf", reason="dev and runners extras required")
 
+from extract_bench.inference.agents.pricing import Meter, chat_plan
 from extract_bench.inference.cost_contract import COST_USD, RAW_COST_COMPLETE
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import (
@@ -28,7 +29,6 @@ from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
 
-PIPELINE = "codebuddy_extract_hy4_flash_evidence"
 _BASE_CONFIG = {
     "model": "hy4-flash",
     "url": "https://example.invalid/v1/chat/completions",
@@ -72,21 +72,32 @@ def _stage_event(stage_id: str, *, input_tokens: int, output_tokens: int, cache_
     )
 
 
-def test_hy4_flash_pipeline_uses_tokenhub_list_prices() -> None:
-    spec = get_pipeline(PIPELINE)
-    assert spec.provider_name == "codebuddy_extract"
+@pytest.mark.parametrize(
+    ("pipeline", "model", "expected_usd"),
+    [
+        ("codebuddy_extract_hy4_evidence", "hy4", 0.015041),
+        ("codebuddy_extract_hy4_flash_evidence", "hy4-flash", 0.001281),
+    ],
+)
+def test_codebuddy_uses_the_requested_model_and_its_tokenhub_list_prices(
+    pipeline: str,
+    model: str,
+    expected_usd: float,
+) -> None:
+    spec = get_pipeline(pipeline)
+    provider = create_provider(spec)
+    assert isinstance(provider, CodeBuddyExtractProvider)
     assert spec.product_type == ProductType.EXTRACT
-    assert spec.config["model"] == "hy4-flash"
     assert spec.config["url"] == "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions"
     assert spec.config["api_key_env"] == "TENCENT_TOKENHUB_API_KEY"
-    assert (
-        spec.config["input_price_per_1m"],
-        spec.config["output_price_per_1m"],
-        spec.config["cache_read_price_per_1m"],
-    ) == (0.07, 0.281, 0.003)
-    assert spec.config["enable_vision"] is True
     assert spec.config["evidence_mode"] is True
-    assert isinstance(create_provider(spec), CodeBuddyExtractProvider)
+    (entry,) = provider._build_models_json()["models"]
+    assert entry["id"] == model
+    assert entry["supportsImages"] is True
+
+    meter = Meter(chat_plan(spec.config))
+    bill = meter.charge({"input": 10_000, "cached": 100_000, "output": 1_000})
+    assert bill["cost_usd"] == expected_usd
 
 
 @pytest.mark.parametrize("missing", ["model", "url", "input_price_per_1m"])

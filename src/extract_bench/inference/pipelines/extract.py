@@ -436,9 +436,20 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             )
         )
 
-    # Tencent Hy4 in the pi coding agent, on TokenHub's OpenAI-compatible
-    # endpoint. Reasoning is pinned to "high" (Hy4's default). Prices are
-    # TokenHub's list rates in USD per million tokens; Pi takes the total context window including output.
+    # TokenHub list prices in USD per million tokens.
+    # https://www.tencentcloud.com/document/product/1300/78937
+    hy4_prices = {
+        "input_price_per_1m": 0.834,
+        "output_price_per_1m": 2.501,
+        "cache_read_price_per_1m": 0.042,
+    }
+    hy4_flash_prices = {
+        "input_price_per_1m": 0.07,
+        "output_price_per_1m": 0.281,
+        "cache_read_price_per_1m": 0.003,
+    }
+
+    # Pi takes the total context window including output. Hy4 defaults to high reasoning.
     register_fn(
         _pipeline_spec(
             pipeline_name="pi_extract_hy4_vision_evidence",
@@ -451,9 +462,7 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
                 "context_window": 1_048_576,
                 "max_tokens": 65_536,
-                "input_price_per_1m": 0.834,
-                "output_price_per_1m": 2.501,
-                "cache_read_price_per_1m": 0.042,
+                **hy4_prices,
                 "reasoning_effort": "high",
                 "enable_vision": True,
                 "evidence_mode": True,
@@ -469,25 +478,21 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
-    # Tencent Hy4 Flash in the CodeBuddy Code CLI, on TokenHub's OpenAI-compatible
-    # chat-completions endpoint, with vision and page/box citations. Prices are
-    # TokenHub's list rates in USD per million tokens.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="codebuddy_extract_hy4_flash_evidence",
-            provider_name="codebuddy_extract",
-            config={
-                "model": "hy4-flash",
-                "url": "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions",
-                "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                "input_price_per_1m": 0.07,
-                "output_price_per_1m": 0.281,
-                "cache_read_price_per_1m": 0.003,
-                "enable_vision": True,
-                "evidence_mode": True,
-            },
+    for model, prices in (("hy4", hy4_prices), ("hy4-flash", hy4_flash_prices)):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"codebuddy_extract_{model.replace('-', '_')}_evidence",
+                provider_name="codebuddy_extract",
+                config={
+                    "model": model,
+                    "url": "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions",
+                    "api_key_env": "TENCENT_TOKENHUB_API_KEY",
+                    **prices,
+                    "enable_vision": True,
+                    "evidence_mode": True,
+                },
+            )
         )
-    )
 
     # Muse Code, Meta's coding agent, running Muse Ember headless with page and
     # box citations. Prices are Meta's list rates in USD per million tokens.
