@@ -302,7 +302,9 @@ class FieldEvidence(BaseModel):
 
 
 def reject_legacy_field_keys(rule: Mapping[str, object]) -> None:
-    """Prevent obsolete readings and locations from being silently discarded."""
+    """Reject removed field options before loading or filtering release rows."""
+    if "max_evidence" in rule:
+        raise ValueError("Remove max_evidence from the field rule. The scorer uses all evidence entries.")
     if "expected_value" in rule or "bboxes" in rule:
         raise ValueError(
             "Extract field rules no longer accept expected_value or bboxes. "
@@ -406,11 +408,6 @@ class ExtractFieldTestRule(BaseModel):
             "target answer. Open-ended fields are generative tasks, such as free-text summaries. "
             "This metadata does not change scoring."
         ),
-    )
-    max_evidence: int | None = Field(
-        default=None,
-        ge=1,
-        description="v0.2: cap on evidence list length (None = unlimited).",
     )
     iou_threshold: float | None = Field(
         default=None,

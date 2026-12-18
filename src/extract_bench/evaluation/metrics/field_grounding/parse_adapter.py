@@ -352,10 +352,6 @@ def compute_parse_field_grounding_metrics(
     return metrics
 
 
-def _is_string_expected(value: Any) -> bool:
-    return isinstance(value, str) and not isinstance(value, bool)
-
-
 def _build_support_sets(inference_result: InferenceResult) -> Mapping[int, Sequence[Sequence[_SupportUnit]]]:
     word_units, line_units = _adapter_units(inference_result)
     layout_text_units = _layout_text_units(

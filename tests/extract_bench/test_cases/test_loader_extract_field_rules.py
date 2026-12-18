@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -42,19 +41,23 @@ def test_structural_and_computed_rules_keep_reference_rows(tmp_path: Path) -> No
     assert [rule.field_path for rule in result.get_extract_field_rules()] == list(rules)
 
 
-@pytest.mark.parametrize("legacy", [{"expected_value": None}, {"bboxes": [{"page": 1, "bbox": [0, 0, 1, 1]}]}])
-def test_loader_rejects_obsolete_labels(
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("expected_value", None), ("bboxes", [{"page": 1, "bbox": [0, 0, 1, 1]}]), ("max_evidence", 1)],
+)
+def test_loader_rejects_obsolete_field_options(
     tmp_path: Path,
-    legacy: Mapping[str, object],
+    key: str,
+    value: object,
 ) -> None:
     pdf = _write_doc(tmp_path)
     payload = {
         "data_schema": {"type": "object", "properties": {"total": {"type": "number"}}},
         "expected_output": {"total": 10},
-        "_field_rules": {"total": legacy},
+        "_field_rules": {"total": {key: value}},
     }
     pdf.with_suffix(".test.json").write_text(json.dumps(payload), encoding="utf-8")
-    with pytest.raises(ValueError, match="evidence"):
+    with pytest.raises(ValueError, match=key):
         load_test_case(pdf)
 
 
