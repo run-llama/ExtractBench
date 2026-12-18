@@ -77,14 +77,40 @@ def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | Non
     https://ai.google.dev/gemini-api/docs/latest-model
     The CLI's Flash and Pro helpers use the shared standard Gemini pricing maps.
     """
+    tokens = request_tokens(model, usage)
+    if tokens is None:
+        return None
+    prompt = tokens["input"] + tokens["cached"]
+    cached = tokens["cached"]
+    rates = cli_rates(model, prompt)
+    if rates is None:
+        return None
+    input_rate, output_rate, cache_rate = rates
+    return float(((prompt - cached) * input_rate + cached * cache_rate + tokens["output"] * output_rate) / 1e6)
+
+
+def request_tokens(model: str, usage: Mapping[str, Any]) -> dict[str, int] | None:
+    """Normalize one complete Gemini usage snapshot, including thinking."""
     if any(type(usage.get(key)) is not int or usage[key] < 0 for key in ("promptTokenCount", "totalTokenCount")):
         return None
     prompt, total = usage["promptTokenCount"], usage["totalTokenCount"]
     cached = usage.get("cachedContentTokenCount", 0)
     if type(cached) is not int or not 0 <= cached <= prompt or total < prompt:
         return None
+    # Total includes both visible output and thinking. Some models omit one
+    # or both breakdowns, but supplied components must fit in that total.
+    components = [usage.get(key, 0) for key in ("candidatesTokenCount", "thoughtsTokenCount")]
+    if any(type(count) is not int or count < 0 for count in components) or sum(components) > total - prompt:
+        return None
     if usage.get("toolUsePromptTokenCount", 0) != 0:
         return None
+    if cli_rates(model, prompt) is None:
+        return None
+    return {"input": prompt - cached, "cached": cached, "output": total - prompt}
+
+
+def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
+    """Per-million input, output and cache rates for a native Gemini CLI call."""
     if model.startswith("gemini-4-argon"):
         input_rate, output_rate, cache_rate = (4.0, 20.0, 0.2)
     elif model.startswith("gemini-4-hydrogen"):
@@ -96,4 +122,4 @@ def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | Non
             input_rate, output_rate, cache_rate = (4.0, 18.0, 0.4)
     else:
         return None
-    return float(((prompt - cached) * input_rate + cached * cache_rate + (total - prompt) * output_rate) / 1e6)
+    return input_rate, output_rate, cache_rate

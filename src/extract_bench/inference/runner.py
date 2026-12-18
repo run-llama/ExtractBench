@@ -31,6 +31,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from extract_bench.inference.agents.ledger import PROXY_JOURNAL, journal_bill
 from extract_bench.inference.cost_accounting import AttemptCost, summarize_attempts
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
@@ -62,6 +63,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.cli_harness import AGENTS
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
     EXECUTION_TIMEOUT_S,
@@ -276,6 +278,8 @@ class InferenceRunner:
                 EXTRACT_HARD_TIMEOUT_S if pipeline.product_type == ProductType.EXTRACT else DEFAULT_PER_FILE_TIMEOUT_S
             )
         if pipeline.product_type == ProductType.EXTRACT:
+            if pipeline.provider_name in AGENTS and self.per_file_timeout != EXTRACT_HARD_TIMEOUT_S:
+                raise ValueError(f"Coding agents require the {EXTRACT_HARD_TIMEOUT_S}s document deadline")
             if not 0 < self.per_file_timeout <= EXTRACT_HARD_TIMEOUT_S:
                 raise ValueError("Extract per_file_timeout must be positive and at most three hours")
             if timeout_retries != 0:
@@ -425,6 +429,22 @@ class InferenceRunner:
                         )
                         if prior.outcome in {"running", "cancelling"}:
                             prior.outcome = "interrupted"
+                            usage = prior.billing.usage
+                            if isinstance(usage, dict) and PROXY_JOURNAL in usage:
+                                name = usage[PROXY_JOURNAL]
+                                if Path(name).name != name or not name.endswith(".requests.jsonl"):
+                                    raise _BillingError("Invalid interrupted proxy journal name")
+                                journal = self.output_dir / "traces" / name
+                                audit = journal_bill(journal, None, complete=False)
+                                # A crash can leave paid calls beyond the last durable row.
+                                prior.observe(
+                                    COST_ATTEMPT_EVENT,
+                                    {
+                                        KNOWN_COST_USD: audit["observed_usd"],
+                                        COMPLETE: False,
+                                        USAGE: {**usage, "proxy": audit},
+                                    },
+                                )
                             prior.billing.complete = False
                         restored.append(prior)
                 self._cost_attempts[request.example_id] = restored
@@ -1153,8 +1173,9 @@ class InferenceRunner:
 
         # Create progress bar if using interactive Rich UI
         total_items = len(pdf_files)
+        progress: Progress | None
         if self._sync_rich_enabled():
-            progress: Progress | None = self._create_sync_progress()
+            progress = self._create_sync_progress()
             task_id: TaskID | None = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=total_items)
         else:
             progress = None
@@ -1319,8 +1340,9 @@ class InferenceRunner:
 
         # Create progress bar if using interactive Rich UI
         total_items = len(test_cases)
+        progress: Progress | None
         if self._sync_rich_enabled():
-            progress: Progress | None = self._create_sync_progress()
+            progress = self._create_sync_progress()
             task_id: TaskID | None = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=total_items)
         else:
             progress = None

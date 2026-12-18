@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import sys
 from pathlib import Path
 from typing import Any
 
@@ -88,7 +86,6 @@ def test_hy4_flash_pipeline_uses_tokenhub_list_prices() -> None:
     ) == (0.07, 0.281, 0.003)
     assert spec.config["enable_vision"] is True
     assert spec.config["evidence_mode"] is True
-    assert spec.config["max_cost_usd"] is None
     assert isinstance(create_provider(spec), CodeBuddyExtractProvider)
 
 
@@ -103,7 +100,7 @@ def test_models_json_references_the_key_env_var_and_never_holds_the_key() -> Non
     config = _provider(api_key_env="TENCENT_TOKENHUB_API_KEY")._build_models_json()
     (entry,) = config["models"]
     assert entry["id"] == "hy4-flash"
-    assert entry["url"] == "https://example.invalid/v1/chat/completions"
+    assert entry["url"] == "http://model-gateway:8080/v1/chat/completions"
     assert entry["apiKey"] == "${TENCENT_TOKENHUB_API_KEY}"
     assert entry["supportsToolCall"] is True
     assert entry["supportsImages"] is True
@@ -117,6 +114,9 @@ def test_cmd_blocks_web_tools_and_host_settings() -> None:
     assert cmd[cmd.index("--model") + 1] == "hy4-flash"
     assert cmd[cmd.index("--output-format") + 1] == "stream-json"
     assert cmd[cmd.index("--disallowedTools") + 1] == "WebSearch,WebFetch"
+    tools = set(cmd[cmd.index("--tools") + 1].split(","))
+    assert {"Bash", "Read", "ViewImage", "Write", "Edit", "Grep"} <= tools
+    assert tools.isdisjoint({"WebSearch", "WebFetch", "default"})
     assert cmd[cmd.index("--setting-sources") + 1] == "user"
     assert "--strict-mcp-config" in cmd and "--no-session-persistence" in cmd
 
@@ -135,6 +135,18 @@ def test_prompt_adds_evidence_rule_and_moves_a_large_schema_to_a_file(tmp_path: 
     assert delivery == "file"
     assert "./schema.json" in prompt and "field_00001" not in prompt
     assert json.loads((tmp_path / "schema.json").read_text()) == big
+
+
+def test_turn_usage_includes_subagent_cache_reads_missing_from_result_usage() -> None:
+    total = {"input_tokens": 1000, "output_tokens": 50, "cache_read_input_tokens": 900}
+    snapshot = {"kind": "snapshot", "total": {"usage": total}}
+    event = json.loads(_result_event(cache_read=400, _meta={"codebuddy.ai/turnUsage": snapshot}))
+
+    usage, observed, complete = usage_from_events([event])
+
+    assert observed and complete
+    assert usage["uncached_input_tokens"] == 100
+    assert _provider()._estimate_cost(usage) == pytest.approx((100 * 1.0 + 900 * 0.1 + 50 * 2.0) / 1_000_000)
 
 
 def test_usage_bills_cached_reads_once_and_dedupes_stages() -> None:
@@ -175,34 +187,6 @@ def test_error_results_are_classified(message: str, expected: type[Exception]) -
         CodeBuddyExtractProvider._raise_for_status(1, events, "")
 
 
-def _fake_codebuddy(tmp_path: Path, events: list[str], *, write_output: bool = True) -> Path:
-    """A stand-in CodeBuddy CLI: prints its version, or records its inputs and writes outputs."""
-    script = tmp_path / "codebuddy"
-    script.write_text(
-        f"#!{sys.executable}\n"
-        "import json, os, sys\nfrom pathlib import Path\n"
-        "if sys.argv[1:] == ['--version']:\n"
-        "    print('2.185.0')\n"
-        "    sys.exit(0)\n"
-        "home = Path(os.environ['HOME'])\n"
-        "models = home / '.codebuddy' / 'models.json'\n"
-        "seen = {'argv': sys.argv[1:], 'prompt': sys.stdin.read(), 'cwd': os.getcwd(), 'home': str(home),\n"
-        "        'models': json.loads(models.read_text()), 'mode': models.stat().st_mode & 0o777,\n"
-        "        'key': os.environ.get('TENCENT_TOKENHUB_API_KEY'), 'pwd': os.environ.get('PWD'),\n"
-        "        'cwd_entries': sorted(os.listdir('.'))}\n"
-        "Path(__file__).with_suffix('.seen.json').write_text(json.dumps(seen))\n"
-        f"if {write_output!r}:\n"
-        "    Path('output.json').write_text(json.dumps({'invoice_number': 'A1'}))\n"
-        "    Path('citations.json').write_text(json.dumps([{'field_path': 'invoice_number', 'page': 1,\n"
-        "        'bbox': [0.1, 0.1, 0.2, 0.05]}]))\n"
-        f"for line in {events!r}:\n"
-        "    print(line)\n",
-        encoding="utf-8",
-    )
-    script.chmod(0o755)
-    return script
-
-
 def _request(tmp_path: Path) -> InferenceRequest:
     source = tmp_path / "invoice.pdf"
     source.write_bytes(b"%PDF-1.4 fake")
@@ -223,49 +207,61 @@ def _spec(config: dict[str, Any]) -> PipelineSpec:
     )
 
 
-def test_run_inference_reads_output_cost_citations_and_harness(tmp_path: Path) -> None:
-    script = _fake_codebuddy(tmp_path, [json.dumps({"type": "system", "subtype": "init"}), _result_event()])
+@pytest.mark.parametrize("write_output", [True, False])
+def test_proxy_charge_survives_missing_output_and_disagreeing_cli(
+    tmp_path: Path, agent_cli: Any, vendor_url: Any, write_output: bool
+) -> None:
+    from urllib.request import urlopen
+
+    def vendor(handler: Any) -> None:
+        handler.rfile.read(int(handler.headers["Content-Length"]))
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.end_headers()
+        handler.wfile.write(b'data: {"usage":{"prompt_tokens":1000,"completion_tokens":100}}\n\ndata: [DONE]\n\n')
+
+    def cli(
+        url: str, *, workdir: Path, env: dict[str, str], home_files: dict[str, str], lines: list[str], **job: Any
+    ) -> tuple[int, str]:
+        assert "test-key" not in json.dumps([env, home_files])
+        with urlopen(url + "/v1/chat/completions", data=b'{"model":"hy4-flash","stream":true}', timeout=5) as reply:
+            reply.read()
+        lines.append(_result_event())
+        if write_output:
+            (workdir / "output.json").write_text('{"invoice_number":"A1"}', encoding="utf-8")
+            (workdir / "citations.json").write_text(
+                '[{"field_path":"invoice_number","page":1,"bbox":[0.1,0.1,0.2,0.05]}]', encoding="utf-8"
+            )
+        return 0, ""
+
     config = {
         **_BASE_CONFIG,
-        "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-        "codebuddy_bin": str(script),
-        "harness_version": "2.185.0",
+        **agent_cli(cli),
+        "url": vendor_url(vendor) + "/v1/chat/completions",
         "evidence_mode": True,
     }
-    raw = CodeBuddyExtractProvider("codebuddy_extract", config).run_inference(_spec(config), _request(tmp_path))
-
-    assert raw.raw_output["data"] == {"invoice_number": "A1"}
-    assert raw.raw_output[COST_USD] == pytest.approx((600 * 1.0 + 400 * 0.1 + 50 * 2.0) / 1_000_000)
-    assert raw.raw_output[RAW_COST_COMPLETE] is True
-    assert raw.raw_output["harness"]["version"] == "2.185.0"
-    assert raw.raw_output["schema_delivery"] == "inline"
-    assert raw.raw_output["field_citations"][0]["field_path"] == "invoice_number"
-    assert "test-key" not in json.dumps(raw.raw_output)
-
-    seen = json.loads(script.with_suffix(".seen.json").read_text())
-    assert "output.json" in seen["prompt"]
-    assert seen["mode"] == 0o600
-    assert seen["key"] == "test-key"
-    assert seen["pwd"] == seen["cwd"]
-    # The private HOME with the models file sits outside the agent's working directory.
-    assert not Path(seen["home"]).is_relative_to(seen["cwd"])
-    assert seen["cwd_entries"] == ["input.pdf", "schema.json"]
-    assert seen["models"]["models"][0]["apiKey"] == "${TENCENT_TOKENHUB_API_KEY}"
-    assert os.environ.get("HOME") != seen["home"]
+    provider = CodeBuddyExtractProvider("codebuddy_extract", config)
+    request = _request(tmp_path).model_copy(update={"artifact_dir": str(tmp_path)})
+    if write_output:
+        raw = provider.run_inference(_spec(config), request).raw_output
+        assert raw["data"] == {"invoice_number": "A1"}
+        assert raw["field_citations"][0]["field_path"] == "invoice_number"
+        assert raw["proxy"]["agreement"] is False and raw[RAW_COST_COMPLETE]
+        assert raw[COST_USD] == pytest.approx(0.0012)
+    else:
+        with pytest.raises(ProviderPermanentError, match="output.json") as info:
+            provider.run_inference(_spec(config), request)
+        assert info.value.debug_payload is not None
+        assert info.value.debug_payload["cost_accounting"]["known_cost_usd"] == pytest.approx(0.0012)
 
 
-def test_missing_output_json_fails_permanently_with_cost_attached(tmp_path: Path) -> None:
-    script = _fake_codebuddy(tmp_path, [_result_event()], write_output=False)
-    config = {**_BASE_CONFIG, "codebuddy_bin": str(script)}
-    with pytest.raises(ProviderPermanentError, match="output.json was not written") as info:
-        CodeBuddyExtractProvider("codebuddy_extract", config).run_inference(_spec(config), _request(tmp_path))
-    assert info.value.debug_payload["cost_accounting"]["known_cost_usd"] == pytest.approx(
-        (600 * 1.0 + 400 * 0.1 + 50 * 2.0) / 1_000_000
+@pytest.mark.parametrize("bad", [None, 2.5, False])
+def test_invalid_terminal_counter_keeps_known_stage_usage(bad: object) -> None:
+    usage, observed, complete = usage_from_events(
+        [
+            json.loads(_stage_event("model:m1", input_tokens=1000, output_tokens=100)),
+            {"type": "result", "usage": {"input_tokens": 1000, "output_tokens": bad}},
+        ]
     )
-
-
-def test_cost_limit_stops_the_cli_mid_run(tmp_path: Path) -> None:
-    script = _fake_codebuddy(tmp_path, [_stage_event("model:m1", input_tokens=10_000_000, output_tokens=0)])
-    config = {**_BASE_CONFIG, "codebuddy_bin": str(script), "max_cost_usd": 1.0}
-    with pytest.raises(ProviderPermanentError, match="max_cost_usd"):
-        CodeBuddyExtractProvider("codebuddy_extract", config).run_inference(_spec(config), _request(tmp_path))
+    assert observed and not complete
+    assert usage["output_tokens"] == 100

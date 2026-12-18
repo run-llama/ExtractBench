@@ -1,21 +1,4 @@
-"""Agentic extraction through Google Antigravity CLI (`agy`) in Gemini API-key mode.
-
-Same harness shape, prompt and loopback recorder as ``gemini_cli_extract``: the
-document is staged in a temp workdir, the agent reads it with its own tools and
-writes ``./output.json``. Only the CLI differs:
-
-- ``modelProvider: "gemini"`` (passed with ``--settings``) selects API-key auth,
-  so no Google sign-in is needed. ``HOME`` points at a private directory because
-  agy keeps its state under ``~/.gemini``.
-- The prompt goes over stdin as one ``--input-format stream-json`` message; text
-  print mode only accepts the prompt on argv, where a large schema would not fit.
-- agy's model IDs carry the thinking level (``gemini-4-hydrogen-high``); its
-  requests reach the recorder as the base model, which prices them.
-- Web search is off, as in Gemini CLI. agy has no setting that removes a tool
-  (and ``permissions.deny`` does not apply under
-  ``--dangerously-skip-permissions``), so a global ``PreToolUse`` hook in the
-  private home denies ``search_web`` and browser tools before they run.
-"""
+"""Run Antigravity with a private home, API-key mode and web tools disabled."""
 
 from __future__ import annotations
 
@@ -24,7 +7,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CliHarness
 from extract_bench.inference.providers.extract.gemini_cli_extract import (
     _MAX_SHELL_CMD_CHARS,
     GeminiCliExtractProvider,
@@ -32,7 +14,7 @@ from extract_bench.inference.providers.extract.gemini_cli_extract import (
 from extract_bench.inference.providers.registry import register_provider
 
 _AGY_SETTINGS = {"modelProvider": "gemini"}
-_WEB_TOOLS_MATCHER = "search_web|browser_.*"
+_WEB_TOOLS_MATCHER = "search_web|read_url_content|browser_.*"
 _DENY_DECISION = {"decision": "deny", "reason": "Web access is disabled for this benchmark."}
 _NO_WEB_HOOKS = {
     "no-web": {
@@ -56,18 +38,13 @@ class AgyExtractProvider(GeminiCliExtractProvider):
     # agy's stream parser rejects the recorder's newline heartbeat ("invalid stream chunk").
     EARLY_STREAM_HEADERS = False
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
-        super().__init__(provider_name, base_config)
-        self._gemini_bin = self.base_config.get("agy_bin", "agy")
-        self._harness = CliHarness("agy_extract", self._gemini_bin, self.base_config.get(HARNESS_VERSION))
-
     def _build_settings(self) -> dict[str, Any]:
         return dict(_AGY_SETTINGS)
 
     def _build_cmd(self) -> list[str]:
         # `--print=` (empty) with stream-json input: the prompt arrives on stdin.
         return [
-            self._gemini_bin,
+            self._harness.executable,
             "--model",
             self._model,
             "--settings",

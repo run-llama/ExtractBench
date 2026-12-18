@@ -375,7 +375,7 @@ def test_extend_invalid_nested_page_does_not_hide_explicit_page(
     assert citations[0].page == expected_page
 
 
-@pytest.mark.parametrize("pipeline_name", ["extend_extract", "extend_extract_max"])
+@pytest.mark.parametrize("pipeline_name", ["extend_extract", "extend_extract_max", "extend_extract_operator"])
 def test_extend_review_scores_survive_provider_normalization_without_changing_values(
     pipeline_name: str,
 ) -> None:
@@ -386,10 +386,15 @@ def test_extend_review_scores_survive_provider_normalization_without_changing_va
 
     from extract_bench.inference.pipelines import get_pipeline
     from extract_bench.inference.providers.extract.extend import ExtendProvider
+    from extract_bench.inference.providers.extract.extend_operator import ExtendOperatorProvider
     from extract_bench.schemas.pipeline_io import RawInferenceResult
 
     pipeline = get_pipeline(pipeline_name)
-    provider = ExtendProvider("extend", {"api_key": "test"})
+    provider = (
+        ExtendOperatorProvider("extend_operator", {"api_key": "test"})
+        if pipeline_name == "extend_extract_operator"
+        else ExtendProvider("extend", {"api_key": "test"})
+    )
     values = {"items": [{"amount": 10, "name": "A", "note": "uncertain"}]}
     metadata = {
         "items[0].amount": {

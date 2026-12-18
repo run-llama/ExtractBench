@@ -6,6 +6,7 @@ import os
 import random
 import sys
 from collections import defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 
 import fire  # type: ignore[import-untyped, unused-ignore]
@@ -13,7 +14,7 @@ from rich.console import Console
 from rich.table import Table
 
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
-from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION
+from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.registry import create_provider
 from extract_bench.inference.renormalize import renormalize_results
 from extract_bench.inference.runner import DEFAULT_TIMEOUT_RETRIES, InferenceRunner
@@ -248,29 +249,23 @@ class InferenceCLI:
                 print(f"Error: {e}", file=sys.stderr)
                 return 1
 
-            if harness_version is not None:
-                if pipeline_spec.provider_name not in {
-                    "claude_code_extract",
-                    "codebuddy_extract",
-                    "codex_code_extract",
-                    "codex_deepseek_extract",
-                    "codex_glm_extract",
-                    "gemini_cli_extract",
-                    "pi_extract",
-                }:
-                    raise ValueError(
-                        "--harness_version requires a Claude Code, CodeBuddy, Codex, Gemini CLI, or pi pipeline"
-                    )
+            if pipeline_spec.provider_name in AGENTS:
+                if harness_version is None:
+                    raise ValueError("Coding agents require --harness_version")
+                if pipeline_name_override is not None and pipeline_name_override != pipeline:
+                    raise ValueError("Register a new coding-agent pipeline to change the name")
                 pipeline_spec = pipeline_spec.model_copy(
                     update={"config": {**pipeline_spec.config, HARNESS_VERSION: harness_version}},
                 )
+                output_dir = output_dir / "isolated"
+            elif harness_version is not None:
+                raise ValueError("--harness_version requires a coding-agent pipeline")
 
-            # Allow pipeline_name override
+            actual_output_dir = output_dir / (pipeline_name_override or pipeline_spec.pipeline_name)
+            if harness_version is None and (actual_output_dir / "_agent.json").exists():
+                raise ValueError("Cannot mix direct and isolated results. Use a fresh output directory.")
             if pipeline_name_override:
                 pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
-
-            # Append pipeline_name to output_dir
-            actual_output_dir = output_dir / pipeline_spec.pipeline_name
 
             product_type_enum = pipeline_spec.product_type
             if not isinstance(product_type_enum, ProductType):
@@ -407,29 +402,33 @@ class InferenceCLI:
                 timeout_retries=timeout_retries,
             )
 
-            (actual_output_dir / "_submission_order.json").write_text(
-                json.dumps(
-                    {
-                        "shuffle_seed": shuffle_seed,
-                        "example_ids": [case.test_id for case in test_cases],
-                    },
-                    indent=2,
+            with ExitStack() as resources:
+                if isinstance(provider_instance, CodingAgentProvider):
+                    resources.enter_context(provider_instance.install(pipeline_spec, actual_output_dir))
+
+                (actual_output_dir / "_submission_order.json").write_text(
+                    json.dumps(
+                        {
+                            "shuffle_seed": shuffle_seed,
+                            "example_ids": [case.test_id for case in test_cases],
+                        },
+                        indent=2,
+                    )
+                    + "\n"
                 )
-                + "\n"
-            )
 
-            # Run inference on test cases
-            # When max_concurrent is 1, use sync method directly to avoid async overhead
-            if max_concurrent == 1 and max_concurrent_pages is None:
-                summary = runner._run_test_cases_sync(test_cases, product_type_enum, test_cases_dir)
-            else:
-                summary = asyncio.run(runner.run_test_cases(test_cases, product_type_enum, test_cases_dir))
+                # Run inference on test cases
+                # When max_concurrent is 1, use sync method directly to avoid async overhead
+                if max_concurrent == 1 and max_concurrent_pages is None:
+                    summary = runner._run_test_cases_sync(test_cases, product_type_enum, test_cases_dir)
+                else:
+                    summary = asyncio.run(runner.run_test_cases(test_cases, product_type_enum, test_cases_dir))
 
-            # Shutdown the thread pool to prevent zombie threads from blocking exit.
-            # When per-file timeouts fire, the underlying threads keep running
-            # (Python threads can't be interrupted). Without this, the atexit handler
-            # waits forever for those zombie threads to finish.
-            runner.shutdown()
+                # Shutdown the thread pool to prevent zombie threads from blocking exit.
+                # When per-file timeouts fire, the underlying threads keep running
+                # (Python threads can't be interrupted). Without this, the atexit handler
+                # waits forever for those zombie threads to finish.
+                runner.shutdown()
 
             # Print summary
             print("\n" + "=" * 60)

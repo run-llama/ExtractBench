@@ -22,7 +22,7 @@ def register_pipeline(pipeline: PipelineSpec) -> None:
     if pipeline_name in _PIPELINE_REGISTRY:
         raise ValueError(f"Pipeline already registered: '{pipeline_name}'")
 
-    _PIPELINE_REGISTRY[pipeline_name] = pipeline
+    _PIPELINE_REGISTRY[pipeline_name] = pipeline.model_copy(deep=True)
 
 
 def get_pipeline(pipeline_name: str) -> PipelineSpec:
@@ -36,7 +36,7 @@ def get_pipeline(pipeline_name: str) -> PipelineSpec:
     if pipeline_name not in _PIPELINE_REGISTRY:
         available = ", ".join(sorted(_PIPELINE_REGISTRY.keys()))
         raise ValueError(f"Pipeline '{pipeline_name}' not found. Available pipelines: {available}")
-    return _PIPELINE_REGISTRY[pipeline_name]
+    return _PIPELINE_REGISTRY[pipeline_name].model_copy(deep=True)
 
 
 def list_pipelines() -> list[str]:

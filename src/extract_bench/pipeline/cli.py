@@ -161,7 +161,7 @@ class PipelineCLI:
                 input_dir = default_data_dir(test=test, dataset=dataset)
 
             input_path = Path(input_dir)
-            pipeline_output_dir = output_base / pipeline
+            pipeline_output_dir = (output_base if harness_version is None else output_base / "isolated") / pipeline
             # Auto-download dataset only when using the default location.
             if not input_dir_explicit and not is_dataset_ready(input_path, dataset=dataset, test=test):
                 label = "test dataset" if test else "dataset"
@@ -526,7 +526,7 @@ class PipelineCLI:
                     shutil.copy2(test_json_path, temp_test_json)
 
             # Now run the normal pipeline with this temp directory
-            pipeline_output_dir = output_dir / pipeline
+            pipeline_output_dir = (output_dir if harness_version is None else output_dir / "isolated") / pipeline
 
             # Step 1: Inference
             if not skip_inference:

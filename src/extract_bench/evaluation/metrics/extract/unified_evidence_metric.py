@@ -15,7 +15,8 @@ candidate builders use the same ordered edges and assignment for all metrics.
 1. **OR-acceptable values.** A ground-truth cell passes if the prediction
    matches its ``expected_output`` value *or any* alternate value declared in
    that leaf's ``evidence[]``. (When a leaf has a single evidence value equal to
-   the expected value, this is just ``array_record``.)
+   the expected value, this is just ``array_record``.) A numeric evidence entry
+   can specify an inclusive interval with or without a nominal value.
 2. **Object and object-array recursion.** A list-of-objects subfield (e.g. OFAC
    ``entities[].aliases``) is recursed into and aligned with another Hungarian
    pass, scoring each of its fields, instead of being compared as one opaque
@@ -94,7 +95,7 @@ from collections.abc import Iterable, Iterator, Mapping, MutableSequence, Sequen
 from copy import copy
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import chain
+from itertools import accumulate, chain
 from typing import Any, SupportsFloat
 
 import numpy as np
@@ -132,7 +133,7 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
 )
 from extract_bench.schemas.evaluation import GroundingDiagnostic, MetricValue, ReportLocation
 from extract_bench.test_cases.extract_field_paths import parse_field_path
-from extract_bench.test_cases.schema import ExtractFieldTestRule, iter_rule_evidence
+from extract_bench.test_cases.schema import ExtractFieldTestRule, is_finite_number, iter_rule_evidence
 
 # Opt-in per-field normalizers (``_field_rules[path].normalizers``). Each is a
 # fail->pass-only fallback applied after the exact cell match misses, so setting
@@ -183,6 +184,7 @@ _TRAILING_2DIGIT_YEAR_RE = re.compile(r"^(.*[ ,/-])(\d{2})\s*$")
 _ISO_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 # Validated COCO xywh after ingest. JSON / Pydantic still carry list[float].
+type NumericInterval = tuple[float, float]
 type BBox = tuple[float, float, float, float]
 type PageBBox = tuple[int, BBox]
 type BoxIndex = dict[str, list[PageBBox]]
@@ -214,6 +216,7 @@ class ValueEvidence:
     pages: frozenset[int]
     targets: Sequence[EvidenceTarget]
     boxes: tuple[LocatedBox, ...] = ()
+    bounds: NumericInterval | None = None
 
 
 def matching_value_evidence(
@@ -225,12 +228,20 @@ def matching_value_evidence(
     normalizers: tuple[str, ...] | None,
 ) -> tuple[ValueEvidence, ...]:
     """Select shared locations and every located answer accepted by the field matcher."""
-    return tuple(
-        group
-        for group in groups
-        if group.value is None
-        or configured_cell_match(group.value, actual, field, fuzzy=fuzzy, normalizers=normalizers)
-    )
+    matches = []
+    for group in groups:
+        if group.bounds is not None:
+            if is_finite_number(actual) and group.bounds[0] <= actual <= group.bounds[1]:
+                matches.append(group)
+        elif group.value is None or configured_cell_match(
+            group.value,
+            actual,
+            field,
+            fuzzy=fuzzy,
+            normalizers=normalizers,
+        ):
+            matches.append(group)
+    return tuple(matches)
 
 
 @dataclass(frozen=True)
@@ -733,6 +744,48 @@ def union_xywh(boxes: Sequence[BBox]) -> BBox | None:
     return (x0, y0, x1 - x0, y1 - y0)
 
 
+def _numeric_ranges(rules: Sequence[ExtractFieldTestRule]) -> dict[str, list[NumericInterval]]:
+    ranges: dict[str, list[NumericInterval]] = {}
+    for rule in rules:
+        if rule.evidence is None:
+            continue
+        for entry in rule.evidence:
+            if (bounds := entry.numeric_bounds) is not None:
+                ranges.setdefault(rule.field_path, []).append(bounds)
+    for path, intervals in ranges.items():
+        if len(intervals) > 1:
+            ranges[path] = _merge_intervals(intervals)
+    return ranges
+
+
+def _numeric_options(
+    ranges: Sequence[NumericInterval],
+    canonical: Any,
+    alternatives: Sequence[Any],
+) -> list[NumericInterval] | None:
+    """Disjoint intervals for one cell, including exact answers as singletons.
+
+    Each candidate pair can earn this cell at most once. Mixed types use the
+    general matcher. Keep original locations separate for grounding.
+    """
+    options = list(ranges)
+    for value in (canonical, *alternatives):
+        if not is_finite_number(value):
+            return None
+        options.append((value, value))
+    return _merge_intervals(options)
+
+
+def _merge_intervals(intervals: Sequence[NumericInterval]) -> list[NumericInterval]:
+    merged: list[NumericInterval] = []
+    for lo, hi in sorted(intervals):
+        if len(merged) == 0 or lo > merged[-1][1]:
+            merged.append((lo, hi))
+        elif hi > merged[-1][1]:
+            merged[-1] = (merged[-1][0], hi)
+    return merged
+
+
 def _ordered_record_paths(rules: Sequence[ExtractFieldTestRule], schema: Mapping[str, Any]) -> frozenset[str]:
     paths = set()
     for rule in rules:
@@ -806,6 +859,7 @@ class Scorer:
         iou_threshold: float,
         evidence_targets: Mapping[str, Sequence[ValueEvidence]],
         ordered_arrays: frozenset[str],
+        numeric_ranges: Mapping[str, Sequence[NumericInterval]] | None = None,
         graded_cells: list[GradedCell] | None = None,
         diagnostics: list[GroundingDiagnostic] | None = None,
         annotated: frozenset[str] = frozenset(),
@@ -820,6 +874,10 @@ class Scorer:
         self._ev_pages = evidence_pages
         self._ev_targets = evidence_targets
         self._normalizers = normalizers
+        self._ranges = {} if numeric_ranges is None else numeric_ranges
+        # Only the innermost table owns a bounded leaf. Its parents receive
+        # the adjusted cost from the child assignment.
+        self._range_arrays = {path.rsplit("[", 1)[0] for path in self._ranges if "[" in path}
         self._pred_boxes = pred_boxes
         self._pred_pages = pred_pages
         self._fuzzy = fuzzy
@@ -895,7 +953,12 @@ class Scorer:
         # comparisons and tables that would exceed the dense matrix budget.
         na, ne = sum(map(len, predicted)), sum(map(len, expected))
         pooled = None
-        if len(children) == 0 and not any(configured) and 0 < na * ne <= _GROUNDED_MAX_CELLS:
+        if (
+            len(children) == 0
+            and not any(configured)
+            and (len(self._range_arrays) == 0 or self._range_arrays.isdisjoint(gt_paths))
+            and 0 < na * ne <= _GROUNDED_MAX_CELLS
+        ):
             # A wide, sparse schema can have many more projected values than
             # matrix cells. Keep only one field per child row in memory.
             pooled = np.zeros((na, ne), dtype=np.int16)
@@ -948,7 +1011,7 @@ class Scorer:
         paths, path_schemas, array_fields = _item_pairing_fields(item_sch=item_sch, subfield_names=subfield_names)
         na, ne = len(act_rows), len(exp_rows)
         path_fuzzy = _fuzzy_for_paths(paths, fuzzy=self._fuzzy)
-        if use_alts:
+        if use_alts and gt_field not in self._range_arrays:
             cost = np.zeros((na, ne), dtype=np.int32)
             exp_cands: list[list[list[Any]]] = []
             for i, erow in enumerate(exp_rows):
@@ -977,13 +1040,19 @@ class Scorer:
                         for si in range(len(paths))
                     )
         elif paths:
+            actual = _flatten_pairing_rows(act_rows, paths=paths, item_sch=item_sch)
+            expected_rows = _flatten_pairing_rows(exp_rows, paths=paths, item_sch=item_sch)
             cost = mismatch_cost_matrix(
-                _flatten_pairing_rows(act_rows, paths=paths, item_sch=item_sch),
-                _flatten_pairing_rows(exp_rows, paths=paths, item_sch=item_sch),
+                actual,
+                expected_rows,
                 subfields=paths,
                 fuzzy_field_thresholds=path_fuzzy,
                 field_schemas=path_schemas,
             ).astype(np.int32, copy=False)
+            if gt_field in self._range_arrays:
+                for i, hits in enumerate(self._flat_alternate_hits(actual, expected_rows, paths, gt_field)):
+                    for j, count in hits.items():
+                        cost[i, j] -= count
         else:
             cost = np.zeros((na, ne), dtype=np.int32)
         # Gold rows can have different alternate answers and normalizers at the
@@ -1002,7 +1071,10 @@ class Scorer:
         return cost
 
     def _value_match(self, gt_path: str, canonical: Any, actual: Any, field: str) -> bool:
-        """OR-acceptable: the prediction matches the expected value or any evidence value."""
+        """Accept the reference, an exact alternative, or any bounded reading."""
+        if (ranges := self._ranges.get(gt_path)) is not None and is_finite_number(actual):
+            if any(lo <= actual <= hi for lo, hi in ranges):
+                return True
         for candidate in (canonical, *self._alt.get(gt_path, ())):
             if self._configured_cell_match(gt_path, candidate, actual, field):
                 return True
@@ -1033,7 +1105,7 @@ class Scorer:
 
     def _locations_for_value(self, gt_path: str, actual: Any, field: str) -> tuple[ValueEvidence, ...]:
         groups = self._ev_targets.get(gt_path, ())
-        if len(groups) <= 1:
+        if len(groups) <= 1 and gt_path not in self._ranges:
             return tuple(groups)
         return matching_value_evidence(
             groups, actual, field, fuzzy=self._fuzzy, normalizers=self._normalizers.get(gt_path)
@@ -1051,7 +1123,7 @@ class Scorer:
         eligible_evidence = None
         if (
             matched
-            and len(locations) > 1
+            and (len(locations) > 1 or (len(locations) == 1 and gt_path in self._ranges))
             and (ground or self._value_cells is not None or self._diagnostics is not None)
         ):
             eligible_evidence = self._locations_for_value(gt_path, actual, field)
@@ -1212,6 +1284,7 @@ class Scorer:
     ) -> Iterator[np.ndarray]:
         """Yield one vector of matched-field counts per expected row."""
         columns = []
+        numeric_columns: dict[str, tuple[list[float], np.ndarray]] = {}
         for key in properties:
             exp = [_read_segments(row, segments=(key,), item_sch=properties) for row in expected]
             act = [_read_segments(row, segments=(key,), item_sch=properties) for row in predicted]
@@ -1228,8 +1301,20 @@ class Scorer:
                 if value is ABSENT:
                     continue
                 path = f"{gt_field}[{start + i}].{key}"
-                if (
-                    ids is not None
+                ranges = self._ranges.get(path)
+                options = None if ranges is None else _numeric_options(ranges, value, self._alt.get(path, ()))
+                if options is not None:
+                    # Sort once per bounded column. Select positions in the
+                    # original prediction order without rounding large integers.
+                    if key not in numeric_columns:
+                        pairs = sorted((v, j) for j, v in enumerate(act) if is_finite_number(v))
+                        numeric_columns[key] = ([v for v, _ in pairs], np.array([j for _, j in pairs], dtype=np.intp))
+                    values, positions = numeric_columns[key]
+                    for lo, hi in options:
+                        weights[positions[bisect_left(values, lo) : bisect_right(values, hi)]] += 1
+                elif (
+                    ranges is None
+                    and ids is not None
                     and path not in self._normalizers
                     and all(same_json_value(alt, value) for alt in self._alt.get(path, ()))
                 ):
@@ -1318,6 +1403,25 @@ class Scorer:
         expected_indices, predicted_indices = linear_sum_assignment(weights, maximize=True)
         return {int(i): int(j) for i, j in zip(expected_indices, predicted_indices, strict=True)}
 
+    def _constant_range(
+        self,
+        gt_field: str,
+        path: PairingPath,
+        count: int,
+        actual: Sequence[Mapping[PairingPath, Any]],
+    ) -> bool:
+        """A full column of hits contributes the same credit to every assignment."""
+        lower, upper = -math.inf, math.inf
+        name = _gt_rel_path(path)
+        for i in range(count):
+            ranges = self._ranges.get(f"{gt_field}[{i}].{name}")
+            if ranges is None or len(ranges) != 1:
+                return False
+            lower, upper = max(lower, ranges[0][0]), min(upper, ranges[0][1])
+            if lower > upper:
+                return False
+        return all(is_finite_number(row[path]) and lower <= row[path] <= upper for row in actual)
+
     def _flat_alternate_hits(
         self,
         actual: Sequence[Mapping[PairingPath, Any]],
@@ -1327,9 +1431,11 @@ class Scorer:
     ) -> Iterator[Mapping[int, int]]:
         """Yield only value hits that the ordinary column comparison did not award."""
         indexed = []
+        bounded = []
         pairwise = []
         for path in paths:
             field = path[-1]
+            intervals: list[tuple[float, float, int]] = []
             owners = []
             values = []
             for j, row in enumerate(expected):
@@ -1338,6 +1444,13 @@ class Scorer:
                     continue
                 gt = f"{gt_field}[{j}].{_gt_rel_path(path)}"
                 alternatives = self._alt.get(gt, ())
+                if (ranges := self._ranges.get(gt)) is not None:
+                    options = _numeric_options(ranges, canonical, alternatives)
+                    if options is None:
+                        pairwise.append((j, path, gt, canonical, field))
+                    else:
+                        intervals.extend((lo, hi, j) for lo, hi in options)
+                    continue
                 if len(self._normalizers.get(gt, ())) > 0 or (
                     field in self._fuzzy and any(not same_json_value(v, canonical) for v in alternatives)
                 ):
@@ -1347,6 +1460,13 @@ class Scorer:
                     if not cell_match(canonical, value, field, fuzzy_field_thresholds=self._fuzzy):
                         owners.append(j)
                         values.append(value)
+            if len(intervals) > 0:
+                # Sort by lower endpoint. The running maximum upper endpoint
+                # lets us skip expired prefixes even for overlapping intervals.
+                intervals.sort()
+                starts = [lo for lo, _, _ in intervals]
+                ends = list(accumulate((hi for _, hi, _ in intervals), max))
+                bounded.append((path, intervals, starts, ends))
             if len(values) > 0:
                 # Exact JSON cells have transitive equivalence classes. Index
                 # only noncanonical classes and count each gold cell once.
@@ -1367,6 +1487,14 @@ class Scorer:
             for left, by_value in indexed:
                 for j in by_value.get(left[i], ()):
                     hits[j] += 1
+            for path, intervals, starts, ends in bounded:
+                value = row[path]
+                if is_finite_number(value):
+                    for k in range(bisect_left(ends, value), bisect_right(starts, value)):
+                        _, upper, j = intervals[k]
+                        # Exact equality already earned this cell in assign_flat_rows.
+                        if value <= upper and value != expected[j][path]:
+                            hits[j] += 1
             for j, path, gt, canonical, field in pairwise:
                 value = row[path]
                 if value is not ABSENT and not cell_match(canonical, value, field, fuzzy_field_thresholds=self._fuzzy):
@@ -1473,7 +1601,7 @@ class Scorer:
             # their nested Hungarian cost. Scalar arrays stay one opaque cell.
             pairing_paths, path_schemas, _ = _item_pairing_fields(item_sch=item_sch, subfield_names=subfield_names)
             path_fuzzy = _fuzzy_for_paths(pairing_paths, fuzzy=self._fuzzy)
-            # Distinct alts / normalizers on *this* level's opaque cells expand the
+            # Per-cell predicates on this level can expand the
             # zero-cost graph, so skip the exact-row peel. Nested object-arrays
             # detect configured match for themselves when they add their cost.
             use_alts = self._gold_needs_configured_match(
@@ -1515,9 +1643,16 @@ class Scorer:
                     if has_boxes
                     else None
                 )
-                alternates = (
-                    self._flat_alternate_hits(flat_act, flat_exp, pairing_paths, gt_field) if use_alts else None
-                )
+                constant_fields: frozenset[PairingPath] = frozenset()
+                if gt_field in self._range_arrays:
+                    use_alts = True
+                    constant_fields = frozenset(
+                        path for path in pairing_paths if self._constant_range(gt_field, path, len(flat_exp), flat_act)
+                    )
+                alternates = None
+                if use_alts:
+                    varying = [path for path in pairing_paths if path not in constant_fields]
+                    alternates = self._flat_alternate_hits(flat_act, flat_exp, varying, gt_field)
                 if has_boxes or prefer_literal or use_alts:
                     # Alternatives can change the primary optimum. Grounding and literal
                     # row identity can distinguish otherwise tied assignments.
@@ -1545,6 +1680,7 @@ class Scorer:
                         field_path=gt_field,
                         absent=ABSENT,
                         alternate_hits=alternates,
+                        constant_fields=constant_fields,
                         grounded_hits=hits,
                         indexed=len(act_indices) * len(exp_indices) > _GROUNDED_MAX_CELLS,
                     )
@@ -1722,7 +1858,7 @@ def build_rule_indexes(
         if rule.normalizers:
             normalizers[path] = tuple(rule.normalizers)
         entries = iter_rule_evidence(rule)
-        vals = [e.value for e in entries if e.value is not None]
+        vals = [value for e in entries if (value := e.scoring_value) is not None]
         if vals:
             alt.setdefault(path, []).extend(vals)
         for e in entries:
@@ -1762,48 +1898,58 @@ def build_value_evidence(
     *,
     normalize_dates: bool,
 ) -> dict[str, Sequence[ValueEvidence]]:
-    """Use explicit value locations when the field locates at least two different answers.
+    """Group locations by reading, including each reading's numeric interval.
 
-    Older rules give some alternatives no page or box. Keep field-wide grounding
-    when there is only one located answer. Untagged locations can provide shared
-    evidence or lines for the tagged envelopes that contain them.
+    Keep field-wide grounding for a single located answer on fields without
+    bounds. On bounded fields, even a single location belongs to its reading.
+    Untagged locations can provide shared evidence or lines inside envelopes.
     """
     result: dict[str, Sequence[ValueEvidence]] = {}
     for rule in field_rules:
         entries = iter_rule_evidence(rule)
-        if len(entries) < 2:
+        if len(entries) == 0 or (len(entries) == 1 and (entries[0].page is None or entries[0].numeric_bounds is None)):
             continue
-        entries_by_value: list[tuple[Any, set[int], list[LocatedBox]]] = []
+        entries_by_value: list[tuple[Any, NumericInterval | None, set[int], list[LocatedBox]]] = []
+        bounded = False
         for entry in entries:
+            bounds = entry.numeric_bounds
+            bounded = bounded or bounds is not None
             page = entry.page
             if page is None:
                 continue
-            value = normalize_dates_deep(entry.value) if normalize_dates else entry.value
-            for group_value, group_pages, group_boxes in entries_by_value:
-                if same_json_value(group_value, value):
+            value = entry.scoring_value
+            if normalize_dates:
+                value = normalize_dates_deep(value)
+            for group_value, group_bounds, group_pages, group_boxes in entries_by_value:
+                if group_bounds == bounds and same_json_value(group_value, value):
                     pages, boxes = group_pages, group_boxes
                     break
             else:
                 pages, boxes = set(), []
-                entries_by_value.append((value, pages, boxes))
+                entries_by_value.append((value, bounds, pages, boxes))
             box = validated_bbox(entry.bbox) if entry.bbox is not None else None
             if box is None:
                 pages.add(page)
             else:
                 boxes.append(LocatedBox(page, box, entry.coarse, entry.layer))
-        if sum(value is not None for value, _, _ in entries_by_value) < 2:
+        if len(entries_by_value) == 0 or (
+            not bounded and sum(value is not None for value, _, _, _ in entries_by_value) < 2
+        ):
             continue
 
-        shared_boxes = next((boxes for value, _, boxes in entries_by_value if value is None), [])
+        shared_boxes = next(
+            (boxes for value, bounds, _, boxes in entries_by_value if value is None and bounds is None),
+            [],
+        )
         shared_geometry = [box.geometry for box in shared_boxes]
         value_targets: list[ValueEvidence] = []
-        for value, pages, boxes in entries_by_value:
+        for value, bounds, pages, boxes in entries_by_value:
             geometry = [box.geometry for box in boxes]
-            if value is None:
+            if value is None and bounds is None:
                 # Group both sets to detect shared lines inside tagged envelopes
                 # and shared envelopes that would absorb tagged lines. Keep only
                 # the shared targets whose geometry is independent.
-                all_boxes = [box.geometry for _, _, group_boxes in entries_by_value for box in group_boxes]
+                all_boxes = [box.geometry for _, _, _, group_boxes in entries_by_value for box in group_boxes]
                 all_targets = {(page, box, frozenset(parts)) for page, box, parts in group_evidence_targets(all_boxes)}
                 targets = tuple(
                     (page, box, parts)
@@ -1829,7 +1975,7 @@ def build_value_evidence(
                 )
             )
             target_pages = pages | {page for page, _, _ in targets}
-            value_targets.append(ValueEvidence(value, frozenset(target_pages), targets, tuple(owned)))
+            value_targets.append(ValueEvidence(value, frozenset(target_pages), targets, tuple(owned), bounds))
         result[rule.field_path] = tuple(value_targets)
     return result
 
@@ -2029,6 +2175,7 @@ def compute_unified_evidence_metrics(
         evidence_boxes=ev_boxes,
         evidence_pages=ev_pages,
         normalizers=normalizers,
+        numeric_ranges=_numeric_ranges(field_rules),
         pred_boxes=pred_boxes,
         pred_pages=pred_pages,
         fuzzy=fuzzy,

@@ -30,6 +30,12 @@ def test_extract_cannot_extend_its_budget_with_overrides_or_timeout_retries(tmp_
         InferenceRunner(provider=Mock(), pipeline=pipeline, output_dir=tmp_path, use_rich=False, **options)
 
 
+def test_coding_agent_rejects_a_shorter_document_deadline(tmp_path: Path) -> None:
+    pipeline = PipelineSpec(pipeline_name="agent", provider_name="codex_glm_extract", product_type=ProductType.EXTRACT)
+    with pytest.raises(ValueError, match="document deadline"):
+        InferenceRunner(provider=Mock(), pipeline=pipeline, output_dir=tmp_path, per_file_timeout=1800)
+
+
 def test_cancelled_document_cannot_submit_another_billed_request(tmp_path: Path) -> None:
     provider = Mock()
     pipeline = PipelineSpec(pipeline_name="test", provider_name="test", product_type=ProductType.EXTRACT)

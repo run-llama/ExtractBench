@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, Tag, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    FiniteFloat,
+    StrictInt,
+    Tag,
+    field_validator,
+    model_validator,
+)
 
 from extract_bench.schemas.pipeline_io import InputFile
 from extract_bench.test_cases.parse_rule_schemas import (
@@ -212,6 +223,14 @@ EVIDENCE_LAYERS: frozenset[str] = frozenset(
 )
 
 
+NumericBound = StrictInt | Annotated[FiniteFloat, Field(strict=True)]
+
+
+def is_finite_number(value: Any) -> bool:
+    # Keep integers exact, including values too large for a float.
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
 class FieldEvidence(BaseModel):
     """One accepted location for a field's value (v0.2 evidence list entry).
 
@@ -231,8 +250,10 @@ class FieldEvidence(BaseModel):
     )
     value: Any = Field(
         default=None,
-        description="Canonical schema-shaped value at this location.",
+        description="Optional schema-shaped reading. Bounds alone can specify a numeric answer.",
     )
+    min: NumericBound | None = Field(default=None, description="Inclusive lower bound for this numeric reading.")
+    max: NumericBound | None = Field(default=None, description="Inclusive upper bound for this numeric reading.")
     coarse: bool = Field(
         default=False,
         description=(
@@ -251,6 +272,35 @@ class FieldEvidence(BaseModel):
             "at load time (see EVIDENCE_LAYERS)."
         ),
     )
+
+    @property
+    def scoring_value(self) -> Any:
+        """Equal endpoints use exact matching, including exact-answer grounding and row alignment."""
+        if self.min is not None and self.min == self.max:
+            return self.min
+        return self.value
+
+    @property
+    def numeric_bounds(self) -> tuple[float, float] | None:
+        if self.min == self.max:
+            return None
+        lower = -math.inf if self.min is None else self.min
+        upper = math.inf if self.max is None else self.max
+        return lower, upper
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> Self:
+        if self.min is None and self.max is None:
+            return self
+        if self.min is not None and self.max is not None and self.min > self.max:
+            raise ValueError("min must be less than or equal to max")
+        if self.value is not None and (
+            not is_finite_number(self.value)
+            or (self.min is not None and self.value < self.min)
+            or (self.max is not None and self.value > self.max)
+        ):
+            raise ValueError("An explicit value must be a finite number inside the interval")
+        return self
 
     @field_validator("layer")
     @classmethod
