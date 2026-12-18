@@ -214,7 +214,23 @@ Both benchmarks use the same deterministic evaluator. Within a document, a field
 <summary><strong>How the unified value F1 is computed</strong></summary>
 
 - **Array alignment.** Record arrays use Hungarian matching by default. An array-parent rule with `structural: "ordered"` uses sequence alignment to maximize matching values while preserving relative row order. Unmatched expected records lower recall, and surplus predictions lower precision.
-- **Normalization.** Matching is deterministic and mostly exact. Dates in eight written formats canonicalize to ISO form. String matching collapses whitespace and treats straight and curly quotes as equivalent. Other values use plain equality without numeric tolerance or an LLM judge.
+- **Normalization.** Matching is deterministic and mostly exact. Dates in eight written formats canonicalize to ISO form. String matching collapses whitespace and treats straight and curly quotes as equivalent. Numbers use exact equality by default.
+- **Numeric ranges.** Each evidence entry can specify an inclusive `min`, `max`, or both. The `value` is optional for a range. If supplied, it must be a finite number within the bounds. Equal endpoints have the same value and grounding behavior as an exact reading. Value F1 accepts the reference in `expected_output` or any matching evidence entry. If any range is one-sided or has distinct endpoints, dataset lint requires at least one range or exact reading to cover the reference. Overlapping ranges earn one cell of credit. Only matching readings and shared evidence qualify for grounding on fields with ranges.
+  ```json
+  {
+    "_field_rules": {
+      "rows[0].amount": {
+        "evidence": [
+          {"page": 1, "value": 100, "min": 95, "max": 105},
+          {"page": 3, "min": 190, "max": 210},
+          {"page": 4, "value": 300}
+        ]
+      }
+    }
+  }
+  ```
+  In this example, 102 earns value credit and can be grounded on page 1. Page 3 supports any number from 190 through 210. A location without a value or bounds is shared. The number 300 must match exactly. Numeric strings and booleans cannot satisfy a range.
+- **Range performance.** One range can change the best pairing across an unordered table, so the scorer keeps exact rows available for reassignment. Narrow ranges usually add few candidate pairs. Broad, partially overlapping ranges can create a quadratic number of pairs and reach the sparse assignment memory limit. A flat column that accepts every prediction for every reference adds constant credit and can be skipped during value assignment.
 - **Missing values.** An omitted key scores as an explicit `null`, every scalar field enters both denominators, and a correct `null` on a blank field is credited. Only repeated records move precision and recall apart, so a gap between them means records were dropped or invented.
 
 </details>

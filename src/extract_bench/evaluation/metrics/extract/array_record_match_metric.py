@@ -493,6 +493,7 @@ def assign_flat_rows[K: CellKey](
     absent: object,
     alternate_hits: Iterator[Mapping[int, int]] | None = None,
     grounded_hits: Iterator[Mapping[int, int]] | None = None,
+    constant_fields: frozenset[K] = frozenset(),
 ) -> tuple[np.ndarray, np.ndarray]:
     """Use one canonical assignment for dense and indexed candidate generation.
 
@@ -508,6 +509,10 @@ def assign_flat_rows[K: CellKey](
     # literal-row tie-break and give predicted omissions a separate column ID.
     predicted_absent = object()
     for field in subfields:
+        # A universally accepted range still participates in literal and
+        # grounding tie-breaks, including the bound on grounding credit.
+        if field in constant_fields:
+            continue
         column = (
             None
             if field in fuzzy_field_thresholds
