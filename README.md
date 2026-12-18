@@ -101,18 +101,18 @@ The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cos
 
 | Rank | Provider | Category | % Perfect | Value F1 | Grounding F1 | AUGRC | ¢ / Page |
 |---:|---|---|---:|---:|---:|---:|---:|
-| 1 | Datalab Accurate | Specialized APIs | **66** | 92.63 | 52.14 | 0.04844 | 1.50¢ |
-| 2 | Extend Operator | Specialized APIs | <u>65</u> | 89.02 | 56.24 | 0.008547 | 25.38¢ |
-| 3 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 63 | <u>93.16</u> | 63.85 | 0.001349 | 35.59¢ |
-| 4 | Codex GPT-6 Astra | Coding Agents | 58 | **94.53** | **70.97** | — | 95.20¢ |
-| 5 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |
-| 6 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
-| 7 | LlamaExtract Agentic | LlamaExtract | 50 | 83.34 | 61.24 | 0.005612 | 3.12¢ |
-| 8 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
-| 9 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
-| 10 | Claude Code Sonnet 5.5 | Coding Agents | 32 | 73.62 | 40.47 | — | 19.98¢ |
+| 1 | PageIndex Page Extract 2 Pro | Specialized APIs | **74** | **95.52** | 63.50 | 0.0004418 | 10.00¢ |
+| 2 | Datalab Accurate | Specialized APIs | <u>66</u> | 92.63 | 52.14 | 0.04844 | 1.50¢ |
+| 3 | Extend Operator | Specialized APIs | 65 | 89.02 | 56.24 | 0.008547 | 25.38¢ |
+| 4 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 63 | 93.16 | 63.85 | 0.001349 | 35.59¢ |
+| 5 | Codex GPT-6 Astra | Coding Agents | 58 | <u>94.53</u> | **70.97** | — | 95.20¢ |
+| 6 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |
+| 7 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
+| 8 | LlamaExtract Agentic | LlamaExtract | 50 | 83.34 | 61.24 | 0.005612 | 3.12¢ |
+| 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
+| 10 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
 
-Top 10 of 20 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
+Top 10 of 21 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
 <!-- PRO_LEADERBOARD:END -->
 
 ### Submitting results
