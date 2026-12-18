@@ -17,9 +17,8 @@ from extract_bench.data.pdf_preflight import (
 from extract_bench.inference.providers.extract.input_fitting import fit_input
 
 
-def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
+@pytest.fixture
+def pdf_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path, PdfPreflightRecord]:
     source = tmp_path / "original.pdf"
     source.write_bytes(b"original document")
     candidate_bytes = b"smaller"
@@ -43,6 +42,13 @@ def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
     )
     (entry / "manifest.json").write_text(record.model_dump_json(), encoding="utf-8")
     monkeypatch.setenv(PDF_PREFLIGHT_DIR_ENV, str(cache_dir))
+    return source, candidate, record
+
+
+def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
+    pdf_cache: tuple[Path, Path, PdfPreflightRecord],
+) -> None:
+    source, candidate, record = pdf_cache
     sent = []
 
     def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
@@ -53,14 +59,45 @@ def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
     assert sent == [source]
     assert PDF_PREFLIGHT_METADATA not in ordinary
 
-    oversized = fit_input({}, source, send, pdf_max_bytes=len(candidate_bytes), fit_rejected_input=False)
+    oversized = fit_input({}, source, send, pdf_max_bytes=record.prepared_bytes, fit_rejected_input=False)
     assert sent == [source, candidate]
     assert oversized[PDF_PREFLIGHT_METADATA]["prepared_sha256"] == record.prepared_sha256
 
     candidate.write_bytes(b"altered")
     with pytest.raises(ValueError, match="hash or size check"):
-        fit_input({}, source, send, pdf_max_bytes=len(candidate_bytes))
+        fit_input({}, source, send, pdf_max_bytes=record.prepared_bytes)
     assert sent == [source, candidate]
+
+
+@pytest.mark.parametrize(
+    ("message", "retry"),
+    [("File size exceeds the allowed limit", True), ("Request too large for the context window", False)],
+)
+def test_pdf_retries_once_for_byte_rejection_on_full_document_routes(
+    pdf_cache: tuple[Path, Path, PdfPreflightRecord],
+    message: str,
+    retry: bool,
+) -> None:
+    source, candidate, record = pdf_cache
+    sent = []
+
+    class Rejection(Exception):
+        status_code = 400
+
+    def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
+        sent.append(path)
+        raise Rejection(message)
+
+    with pytest.raises(Rejection, match=message):
+        fit_input(
+            {},
+            source,
+            send,
+            pdf_max_bytes=record.source_bytes,
+            retry_prepared_pdf=True,
+            fit_rejected_input=False,
+        )
+    assert sent == ([source, candidate] if retry else [source])
 
 
 def test_prepare_pdf_caches_verified_copy_and_preserves_the_source(tmp_path: Path) -> None:

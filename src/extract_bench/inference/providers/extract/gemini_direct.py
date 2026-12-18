@@ -289,6 +289,7 @@ class GeminiDirectExtractProvider(Provider):
                     lambda fields, path, _: self._call_api(fields, source_path=path),
                     # The Gemini Developer API caps inline PDFs at 50 MB.
                     pdf_max_bytes=FIFTY_MB,
+                    retry_prepared_pdf=True,
                 )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:

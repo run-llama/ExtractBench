@@ -148,8 +148,14 @@ uv run extract-bench data prepare_pdf /path/to/oversized.pdf "$EXTRACT_BENCH_PDF
 
 Use 49,999,999 bytes to cover all three routes. Mistral and Gemini allow 50,000,000 bytes,
 and OpenAI requires each file to be under 50 MB on api.openai.com. OpenAI-compatible gateways receive the
-original PDF on the first attempt and keep their existing size-retry behavior. Claude applies its limit to the entire
+original PDF on the first attempt. Claude applies its limit to the entire
 request payload, so the PDF preflight does not apply to that adapter. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing) · [Claude PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
+
+If the original PDF gets an explicit file or request byte-size rejection, these native PDF paths
+can send a verified smaller copy once before applying the provider's usual error handling.
+The retry keeps the full PDF and schema. Page-count and context-window errors follow the usual
+provider policy. To cache a PDF that exceeds an observed limit below the published one, prepare it
+with a `--max_bytes` target below its original size.
 
 Preflight tries structural recompression followed by lossless JPEG entropy optimization.
 It validates page count, page geometry, extracted text, and rendered pixels before publishing

@@ -460,6 +460,7 @@ class OpenAIResponsesExtractProvider(Provider):
                     file_path,
                     lambda fields, path, _: self._call_api(fields, source_path=path),
                     pdf_max_bytes=self._pdf_max_bytes,
+                    retry_prepared_pdf=True,
                 )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:

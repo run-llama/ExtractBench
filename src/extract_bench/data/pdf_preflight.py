@@ -49,12 +49,12 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def find_prepared_pdf(source: Path, cache_dir: Path, max_bytes: int) -> PreparedPdf | None:
-    """Resolve only oversized PDFs. Verify the bytes at both ends of the cache entry."""
+def find_prepared_pdf(source: Path, cache_dir: Path, max_bytes: int | None = None) -> PreparedPdf | None:
+    """Verify a cached smaller copy, optionally for a known limit exceeded by the source."""
     if source.suffix.lower() != ".pdf":
         return None
     source_bytes = source.stat().st_size
-    if source_bytes <= max_bytes:
+    if max_bytes is not None and source_bytes <= max_bytes:
         return None
     source_hash = _sha256(source)
     entry = cache_dir / source_hash
@@ -65,11 +65,12 @@ def find_prepared_pdf(source: Path, cache_dir: Path, max_bytes: int) -> Prepared
     if (
         record.source_sha256 != source_hash
         or record.source_bytes != source_bytes
+        or record.prepared_bytes >= source_bytes
         or record.prepared_bytes != candidate.stat().st_size
         or record.prepared_sha256 != _sha256(candidate)
     ):
         raise ValueError(f"PDF preflight cache entry failed its hash or size check: {entry}")
-    if record.prepared_bytes > max_bytes:
+    if max_bytes is not None and record.prepared_bytes > max_bytes:
         raise ValueError(f"Prepared PDF exceeds {max_bytes} bytes. Use a separate preflight directory for this limit.")
     return PreparedPdf(candidate, record)
 

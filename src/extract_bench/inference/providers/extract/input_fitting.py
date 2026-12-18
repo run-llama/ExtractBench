@@ -40,6 +40,13 @@ _SIZE_ERROR = re.compile(
     r"|(?:document|pdf) (?:has|contains) (?:too many|more than) [0-9]* ?pages",
     re.I,
 )
+_PDF_BYTE_SIZE_ERROR = re.compile(
+    r"\b(?:file|payload|request(?: body| entity)?) (?:is )?too large\b"
+    r"|\b(?:file|payload|request|pdf|document) size\b.{0,80}\bexceed(?:s|ed)?\b"
+    r"|\bfile urls? cannot be larger than\b|\brequest body: length limit exceeded\b",
+    re.I,
+)
+_CONTENT_LIMIT = re.compile(r"\b(?:tokens?|context[_ ](?:length|window|limit)|pages?|images?)\b", re.I)
 
 
 def _status(exc: Exception) -> int | None:
@@ -92,6 +99,20 @@ def is_size_error(exc: Exception) -> bool:
         return True
     message = str(exc)
     return _SIZE_ERROR.search(message) is not None or _PAGE_LIMIT.search(message) is not None
+
+
+def _is_pdf_byte_size_rejection(exc: Exception) -> bool:
+    if isinstance(exc, ProviderError):
+        return False
+    status = _status(exc)
+    if status == 413:
+        return True
+    if status not in (400, 422) or getattr(exc, "code", None) == "context_length_exceeded":
+        return False
+    if getattr(exc, "code", None) in ("file_above_max_size", "file_too_large", "payload_too_large"):
+        return True
+    message = str(exc)
+    return _PDF_BYTE_SIZE_ERROR.search(message) is not None and _CONTENT_LIMIT.search(message) is None
 
 
 def _collect_refs(node: Any, out: set[str]) -> None:
@@ -188,15 +209,17 @@ def fit_input[Source: (Path, str, list[str])](
     *,
     inline_schema: bool = False,
     pdf_max_bytes: int | None = None,
+    retry_prepared_pdf: bool = False,
     fit_rejected_input: bool = True,
 ) -> dict[str, Any]:
     """Use a verified PDF copy when available, then apply the provider's size retry policy."""
     budget = execution_budget()
     current: Path | str | list[str] = source
     preflight = None
-    cache_dir = os.environ.get(PDF_PREFLIGHT_DIR_ENV)
-    if pdf_max_bytes is not None and cache_dir is not None and cache_dir != "" and isinstance(source, Path):
-        prepared = find_prepared_pdf(source, Path(cache_dir), pdf_max_bytes)
+    cache_dir_env = os.environ.get(PDF_PREFLIGHT_DIR_ENV)
+    cache_dir = Path(cache_dir_env) if cache_dir_env is not None and cache_dir_env != "" else None
+    if pdf_max_bytes is not None and cache_dir is not None and isinstance(source, Path):
+        prepared = find_prepared_pdf(source, cache_dir, pdf_max_bytes)
         if prepared is not None:
             current = prepared.path
             preflight = prepared.record.model_dump()
@@ -212,6 +235,21 @@ def fit_input[Source: (Path, str, list[str])](
                 result = send(schema, cast(Source, current), compact)
                 break
             except Exception as exc:
+                if (
+                    retry_prepared_pdf
+                    and preflight is None
+                    and first_error is None
+                    and cache_dir is not None
+                    and isinstance(source, Path)
+                    and _is_pdf_byte_size_rejection(exc)
+                ):
+                    budget.remaining()
+                    prepared = find_prepared_pdf(source, cache_dir)
+                    if prepared is not None:
+                        current = prepared.path
+                        preflight = prepared.record.model_dump()
+                        first_error = str(exc)
+                        continue
                 if not fit_rejected_input or not is_size_error(exc):
                     if preflight is not None and isinstance(exc, ProviderError):
                         exc.debug_payload = {**(exc.debug_payload or {}), PDF_PREFLIGHT_METADATA: preflight}

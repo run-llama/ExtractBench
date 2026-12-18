@@ -341,6 +341,7 @@ class GLMZaiExtractProvider(Provider):
                     self._call_api,
                     inline_schema=True,
                     pdf_max_bytes=self._pdf_max_bytes,
+                    retry_prepared_pdf=self._pdf_max_bytes is not None,
                     fit_rejected_input=self._fit_document,
                 )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
