@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -187,10 +187,19 @@ def test_verified_only_filter_removes_unverified_rules_generically(tmp_path: Pat
     assert filtered.test_rules[0].get("text") == "keep me"
 
 
-def test_parse_evaluator_scores_extract_field_grounding_rules(tmp_path: Path) -> None:
-    """Parse pipelines are cross-evaluated on extract_field rules (extract_field_* namespace)."""
-    case = _two_rule_case(tmp_path)
-    now = datetime.now()
+def test_mixed_annotations_count_only_parse_rules_in_parse_pass_rate(tmp_path: Path) -> None:
+    case = ParseTestCase.model_validate(
+        {
+            "test_id": "docs/invoice",
+            "group": "docs",
+            "file_path": tmp_path / "invoice.pdf",
+            "test_rules": [
+                {"type": "present", "text": "Invoice"},
+                {"type": "extract_field", "field_path": "invoice.number", "evidence": [{"value": "INV-001"}]},
+            ],
+        },
+    )
+    now = datetime.now(tz=UTC)
     result = InferenceResult(
         request=InferenceRequest(
             example_id=case.test_id,
@@ -210,14 +219,10 @@ def test_parse_evaluator_scores_extract_field_grounding_rules(tmp_path: Path) ->
         latency_in_ms=0,
     )
 
-    evaluator = ParseEvaluator()
-    assert evaluator.can_evaluate(result, case)
-    evaluated = evaluator.evaluate(result, case)
-    by_name = {metric.metric_name: metric for metric in evaluated.metrics}
-
-    assert "extract_field_element_pass_rate" in by_name
-    assert "extract_field_localization_pass_rate" in by_name
-    assert by_name["extract_field_gt_count"].value == 2.0
+    evaluated = ParseEvaluator().evaluate(result, case)
+    pass_rate = next(metric for metric in evaluated.metrics if metric.metric_name == "rule_pass_rate")
+    assert pass_rate.metadata["total"] == 1
+    assert pass_rate.value == 1.0
 
 
 def test_public_extract_pipelines_registered() -> None:

@@ -538,13 +538,7 @@ def _coerce_mixed_rule_list(
 
 
 class ParseTestCase(BaseTestCase):
-    """Test case for PARSE product type.
-
-    Accepts parse rules (``present``, ``order``, ``table``, ...), layout rules,
-    and ``extract_field`` grounding rules on the same ``test_rules`` list, so
-    parse pipelines with granular bboxes can be cross-evaluated against
-    extract-field grounding ground truth.
-    """
+    """A Parse case can retain layout and Extract annotations from a mixed sidecar."""
 
     test_rules: list[LayoutTestRule | ParseRule | ExtractFieldTestRule] | None = Field(
         default=None,

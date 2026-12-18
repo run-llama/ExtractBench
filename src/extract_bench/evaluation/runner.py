@@ -122,7 +122,6 @@ _NON_SCORE_METRICS = frozenset(
         "tables_unmatched_expected",
         "tables_unmatched_pred",
         "tables_unparseable_pred",
-        "parse_field_gt_count",
         "unmatched_gt_elements",
         "unmatched_pred_elements",
     }
@@ -1930,7 +1929,6 @@ class EvaluationRunner:
         metric_verified_counts: dict[str, list[tuple[int, int]]] = {}  # (verified_passed, verified_total) pairs
         metric_prf_counts: dict[str, list[tuple[int, int, int]]] = {}  # (tp, fp, fn) triples
         metric_score_sums: dict[str, list[tuple[float, float]]] = {}  # (score_sum, score_count)
-        weighted_metric_values: dict[str, list[tuple[float, float]]] = {}  # (weighted_value, weight)
         # Track scores where tables were predicted (for _predicted aggregates)
         # Applies to any metric with "tables_predicted" metadata (TEDS, GriTS, etc.)
         predicted_values: dict[str, list[float]] = {}
@@ -2022,17 +2020,6 @@ class EvaluationRunner:
                             (float(score_sum), float(score_count))
                         )
 
-                if metric.metadata and metric.metric_name == "parse_field_text_similarity":
-                    string_rule_count = metric.metadata.get("string_rule_count")
-                    if (
-                        isinstance(string_rule_count, (int, float))
-                        and not isinstance(string_rule_count, bool)
-                        and string_rule_count > 0
-                    ):
-                        weighted_metric_values.setdefault(metric.metric_name, []).append(
-                            (metric.value * float(string_rule_count), float(string_rule_count))
-                        )
-
         # Pad score metrics with a 0 per genuine failure of the same product
         # type, so the average is taken over all attempted examples, not just
         # the survivors. Padding is restricted to metrics that look like
@@ -2113,12 +2100,6 @@ class EvaluationRunner:
             score_count = sum(item[1] for item in score_pairs)
             if score_count > 0:
                 aggregate[f"micro_{metric_name}"] = score_sum / score_count
-
-        for metric_name, weighted_values in weighted_metric_values.items():
-            weighted_sum = sum(item[0] for item in weighted_values)
-            weight_sum = sum(item[1] for item in weighted_values)
-            if weight_sum > 0:
-                aggregate[f"micro_{metric_name}"] = weighted_sum / weight_sum
 
         # Add _predicted aggregates (only docs where tables were predicted)
         for key, values in predicted_values.items():

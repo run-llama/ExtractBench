@@ -19,6 +19,7 @@ from extract_bench.evaluation.metrics.parse.llm_normalization.postprocess import
 )
 from extract_bench.evaluation.metrics.parse.rule_based_metric import RuleBasedMetric
 from extract_bench.schemas.evaluation import MetricValue
+from extract_bench.test_cases.parse_rule_schemas import ParseRuleInput
 
 _CHART_TYPES = {"chart_data_point", "chart_data_array_labels"}
 
@@ -28,12 +29,12 @@ class RuleBasedJudgeMetric(RuleBasedMetric):
 
     def compute(
         self,
-        expected: list[dict[str, Any]] | None,  # type: ignore[override]
+        expected: list[ParseRuleInput] | None,
         actual: str,
         page: int | None = None,
         **kwargs: Any,
     ) -> MetricValue:
-        result = super().compute(expected, actual, page, **kwargs)  # type: ignore[arg-type]
+        result = super().compute(expected, actual, page, **kwargs)
 
         rule_results = result.metadata.get("rule_results")
         total = result.metadata.get("total", 0)

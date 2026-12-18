@@ -13,10 +13,10 @@ Notable changes to `llama-extract-bench`. This project follows
 ### Changed
 
 - Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
-- Parse grounding now scores located readings in `evidence` once per field. Each reading must match text at its own location.
 
 ### Removed
 
+- Parse outputs are no longer scored against Extract annotations. Two-stage pipelines still score their final Extract output.
 - Removed `field_iou`. Use `compute_standard_iou_metrics(gt, pred).iou` for intersection over union. The previous best-box coverage score remains available as `compute_bbox_metrics(gt, pred).iou`.
 - Import `set_path` directly from `parse_bench.test_cases.extract_field_paths`. ExtractBench no longer re-exports it.
 - Extract field rules reject `expected_value`, `bboxes` and `max_evidence`. Remove `max_evidence` from custom annotations. It never limited scoring. Keep the canonical answer in `expected_output` and use `evidence` entries with `value`, `page` and `bbox` for each location. Use `FieldEvidence` in place of `ExtractFieldBbox`. The loader no longer reconstructs answers from field rules for drift checks.

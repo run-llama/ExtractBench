@@ -424,59 +424,6 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "JSON subset match comparing expected vs actual extracted data. Supports date "
         "normalization and weighted scoring by leaf node count.",
     ),
-    "parse_field_element_pass_rate": MetricInfo(
-        "Parse Field Element Pass Rate",
-        "Parse-side field grounding pass rate where localization, trivial classification, "
-        "and typed attribution all pass against extract_field rules.",
-    ),
-    "parse_field_rule_pass_rate": MetricInfo(
-        "Parse Field Rule Pass Rate",
-        "Parse-side average pass rate across localization, classification, and attribution "
-        "checks for extract_field rules.",
-    ),
-    "parse_field_localization_pass_rate": MetricInfo(
-        "Parse Field Localization Pass Rate",
-        "Parse-side pass rate where granular parse support bboxes meet strict or relaxed "
-        "localization criteria for extract_field rules.",
-    ),
-    "parse_field_classification_pass_rate": MetricInfo(
-        "Parse Field Classification Pass Rate",
-        "Parse-side classification pass rate for extract_field rules. This is currently "
-        "trivial because field rules do not carry class labels.",
-    ),
-    "parse_field_attribution_pass_rate": MetricInfo(
-        "Parse Field Attribution Pass Rate",
-        "Parse-side pass rate where localized support text matches the expected field value under typed comparison.",
-    ),
-    "parse_field_avg_iou": MetricInfo(
-        "Parse Field Avg IoU",
-        "Average per-rule IoU for parse-side field grounding candidates.",
-    ),
-    "parse_field_avg_iou_matched": MetricInfo(
-        "Parse Field Avg IoU Matched",
-        "Average per-rule IoU across parse-side field rules that passed localization.",
-    ),
-    "parse_field_avg_iou_unmatched": MetricInfo(
-        "Parse Field Avg IoU Unmatched",
-        "Average per-rule IoU across parse-side field rules that failed localization.",
-    ),
-    "parse_field_iou": MetricInfo(
-        "Parse Field IoU",
-        "Per-document metric: mean of per-field-rule intersection-over-union between ground-truth "
-        "extract-field bboxes and selected parse support bboxes.",
-    ),
-    "parse_field_bbox_recall": MetricInfo(
-        "Parse Field BBox Recall",
-        "Per-document metric: mean of per-field-rule ground-truth bbox area covered by selected parse support bboxes.",
-    ),
-    "parse_field_text_similarity": MetricInfo(
-        "Parse Field Text Similarity",
-        "Average typed text similarity for string extract_field rules matched to parse support text.",
-    ),
-    "parse_field_gt_count": MetricInfo(
-        "Parse Field GT Count",
-        "Number of non-stray extract_field rules evaluated against parse output support.",
-    ),
     # ── Layout detection: attribution ──
     "af1": MetricInfo(
         "Attribution F1",

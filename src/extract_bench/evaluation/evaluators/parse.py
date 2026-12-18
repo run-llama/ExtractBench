@@ -5,10 +5,6 @@ from concurrent.futures import ProcessPoolExecutor
 from typing import Any
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
-from extract_bench.evaluation.metrics.field_grounding.parse_adapter import (
-    compute_parse_field_grounding_metrics,
-    has_parse_field_grounding,
-)
 from extract_bench.evaluation.metrics.parse.grits_metric import (
     GriTSMetric,
 )
@@ -51,7 +47,15 @@ from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
 from extract_bench.schemas.parse_output import ParseOutput
 from extract_bench.schemas.pipeline_io import InferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.test_cases.schema import ExtractTestCase, ParseTestCase, TestCase
+from extract_bench.test_cases.parse_rule_schemas import ParseRuleBase, ParseRuleInput
+from extract_bench.test_cases.schema import ParseTestCase, TestCase
+
+
+def _parse_rules(test_case: ParseTestCase) -> list[ParseRuleInput]:
+    """Select markdown rules from sidecars that can also contain layout and Extract annotations."""
+    if test_case.test_rules is None:
+        return []
+    return [rule for rule in test_case.test_rules if isinstance(rule, ParseRuleBase)]
 
 
 def _has_html_tables(content: str) -> bool:
@@ -159,23 +163,12 @@ class ParseEvaluator(BaseEvaluator):
         self._ref_grits_metric = None  # ReferenceGriTSMetric()
 
     def can_evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> bool:
-        """
-        Check if this evaluator can evaluate the given inference result and test case.
-
-        Requires:
-        - ProductType.PARSE
-        - inference_result.output is a ParseOutput instance
-        - test_case is a ParseTestCase with either test_rules or expected_markdown,
-          or an ExtractTestCase with extract_field bbox rules.
-        """
+        """Score Parse rules and reference markdown on non-QA Parse cases."""
         if inference_result.product_type != ProductType.PARSE:
             return False
 
         if not isinstance(inference_result.output, ParseOutput):
             return False
-
-        if isinstance(test_case, ExtractTestCase):
-            return has_parse_field_grounding(test_case.get_extract_field_rules())
 
         if not isinstance(test_case, ParseTestCase):
             return False
@@ -184,11 +177,7 @@ class ParseEvaluator(BaseEvaluator):
         if test_case.qa_config is not None:
             return False
 
-        # Need either test rules or expected markdown
-        has_test_rules = test_case.test_rules is not None and len(test_case.test_rules) > 0
-        has_expected_markdown = test_case.expected_markdown is not None
-
-        return has_test_rules or has_expected_markdown
+        return test_case.expected_markdown is not None or len(_parse_rules(test_case)) > 0
 
     def evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> EvaluationResult:
         """
@@ -205,19 +194,17 @@ class ParseEvaluator(BaseEvaluator):
         if not isinstance(inference_result.output, ParseOutput):
             raise ValueError("Inference result output is not ParseOutput")
 
-        if isinstance(test_case, ExtractTestCase):
-            return self._evaluate_extract_field_grounding(inference_result, test_case)
-
         if not isinstance(test_case, ParseTestCase):
-            raise ValueError("Test case must be ParseTestCase or ExtractTestCase for PARSE evaluation")
+            raise ValueError("Test case must be ParseTestCase for PARSE evaluation")
 
         metrics: list[MetricValue] = []
 
         # Rule-based evaluation
         if self._enable_rule_based:
-            if not test_case.test_rules:
+            parse_rules = _parse_rules(test_case)
+            if len(parse_rules) == 0:
                 logger.debug(
-                    f"Skipping rule-based metric: test_rules not provided "
+                    f"Skipping rule-based metric: no Parse rules "
                     f"(test_id: {test_case.test_id}, "
                     f"example_id: {inference_result.request.example_id})"
                 )
@@ -229,7 +216,7 @@ class ParseEvaluator(BaseEvaluator):
 
                 # Execute rules
                 rule_result = self._rule_metric.compute(
-                    expected=test_case.test_rules,  # type: ignore[arg-type]
+                    expected=parse_rules,
                     actual=markdown_content,
                     page=None,  # Document-level for now
                     raw_output=inference_result.raw_output,
@@ -719,31 +706,6 @@ class ParseEvaluator(BaseEvaluator):
 
         stats = build_operational_stats(inference_result)
 
-        return EvaluationResult(
-            test_id=test_case.test_id,
-            example_id=inference_result.request.example_id,
-            pipeline_name=inference_result.pipeline_name,
-            product_type=inference_result.product_type.value,
-            success=True,
-            metrics=metrics,
-            stats=stats,
-        )
-
-    def _evaluate_extract_field_grounding(
-        self,
-        inference_result: InferenceResult,
-        test_case: ExtractTestCase,
-    ) -> EvaluationResult:
-        """Evaluate parse output against extract_field rules, emitting parse_field_* metrics."""
-        if not isinstance(inference_result.output, ParseOutput):
-            raise ValueError("Inference result output is not ParseOutput")
-
-        metrics = compute_parse_field_grounding_metrics(
-            inference_result=inference_result,
-            field_rules=test_case.get_extract_field_rules(),
-            data_schema=test_case.data_schema,
-        )
-        stats = build_operational_stats(inference_result)
         return EvaluationResult(
             test_id=test_case.test_id,
             example_id=inference_result.request.example_id,

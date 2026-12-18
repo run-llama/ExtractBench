@@ -360,7 +360,7 @@ def load_test_case(
     # A schema-bearing sidecar remains an Extract case by default. When a Parse
     # pipeline explicitly loads a dual-use corpus, Parse-native rules or
     # expected markdown take precedence while Extract annotations stay on the
-    # mixed ParseTestCase for grounding and provenance.
+    # mixed ParseTestCase for provenance.
     if data_schema and not prefer_parse_annotations:
         return ExtractTestCase(
             test_id=test_id,
@@ -374,11 +374,7 @@ def load_test_case(
             **({"_schema_version": test_config["_schema_version"]} if "_schema_version" in test_config else {}),
         )
 
-    # If layout rules present, create LayoutDetectionTestCase — unless the
-    # caller is explicitly loading this corpus for PARSE, in which case the
-    # mixed rule list (layout + extract_field + parse rules) loads as a
-    # ParseTestCase so parse pipelines can be cross-evaluated on extract
-    # grounding rules.
+    # Keep mixed annotations together when loading a Parse case.
     prefer_parse_case = bool(product_type_hint and product_type_hint.upper() == "PARSE")
     if has_layout_rules and not prefer_parse_case:
         return LayoutDetectionTestCase(
