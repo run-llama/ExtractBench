@@ -125,13 +125,6 @@ LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,condi
 LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,relational_diagrams,20,19,0.00,23.74,60.81,64.44,0.010000,0,0,100.00,0.276877747693,0.00,23.74,60.81,64.44,44.92,22.05,44.92,22.05,151.313,100.00,0.276877747693
 LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,charts_and_maps,25,10,0.00,47.50,78.75,78.75,0.010000,0,0,100.00,0.238104066116,0.00,47.50,78.75,78.75,47.35,47.70,47.35,47.70,168.136,100.00,0.238104066116
 LlamaExtract Cost Effective,LlamaExtract,llamaextract_cost_effective,,true,long_single_pages,7,7,0.00,5.33,0.00,0.00,0.010000,0,0,100.00,0.468656072514,0.00,5.33,0.00,0.00,5.33,5.33,5.33,5.33,131.702,100.00,0.468656072514
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,all,100,81,23.00,27.56,23.05,23.74,0.097720,0,,,,42.00,68.05,54.71,61.63,27.50,27.62,67.83,68.72,,,
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,interpretation_rules,22,22,4.55,17.15,16.10,16.87,0.040491,0,,,,18.18,68.27,60.21,63.97,16.88,17.44,67.26,71.32,,,
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,custom_terminology,14,14,0.00,0.00,0.00,0.00,0.036496,0,,,,35.71,62.38,38.73,53.32,0.00,0.00,62.38,62.38,,,
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,conditional_aggregation,12,9,8.33,16.22,6.67,8.89,0.033334,0,,,,25.00,57.29,35.19,42.96,16.22,16.22,57.29,57.29,,,
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,relational_diagrams,20,19,50.00,50.00,45.70,46.39,0.054345,0,,,,75.00,81.17,79.78,82.23,50.00,50.00,81.17,81.17,,,
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,charts_and_maps,25,10,40.00,43.37,48.50,49.00,0.055435,0,,,,52.00,72.78,58.50,59.00,43.37,43.37,72.78,72.78,,,
-Pi (Tencent Hy4),Coding Agents,pi_extract_hy4_vision_evidence,high,true,long_single_pages,7,7,14.29,14.29,14.29,14.29,1.328915,0,,,,28.57,42.75,21.04,42.75,14.29,14.29,42.75,42.75,,,
 Pulse Effort,Specialized APIs,pulse_schema_effort,,true,all,100,81,18.00,70.53,18.74,74.77,0.105000,0,,,,18.00,70.53,18.74,74.77,70.29,71.27,70.29,71.27,,,
 Pulse Effort,Specialized APIs,pulse_schema_effort,,true,interpretation_rules,22,22,9.09,93.83,26.79,79.91,0.105000,0,,,,9.09,93.83,26.79,79.91,92.68,97.22,92.68,97.22,660.465,,
 Pulse Effort,Specialized APIs,pulse_schema_effort,,true,custom_terminology,14,14,50.00,82.13,23.30,77.34,0.105000,0,,,,50.00,82.13,23.30,77.34,82.13,82.13,82.13,82.13,,,
