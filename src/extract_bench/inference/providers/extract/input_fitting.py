@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import os
 import re
 from collections.abc import Callable
 from contextlib import ExitStack
@@ -10,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_DIR_ENV, PDF_PREFLIGHT_METADATA, find_prepared_pdf
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
@@ -185,10 +187,19 @@ def fit_input[Source: (Path, str, list[str])](
     send: Callable[[_Schema, Source, bool], dict[str, Any]],
     *,
     inline_schema: bool = False,
+    pdf_max_bytes: int | None = None,
+    fit_rejected_input: bool = True,
 ) -> dict[str, Any]:
-    """Retry size rejections only. Keep Parse, original files and scoring references intact."""
+    """Use a verified PDF copy when available, then apply the provider's size retry policy."""
     budget = execution_budget()
     current: Path | str | list[str] = source
+    preflight = None
+    cache_dir = os.environ.get(PDF_PREFLIGHT_DIR_ENV)
+    if pdf_max_bytes is not None and cache_dir is not None and cache_dir != "" and isinstance(source, Path):
+        prepared = find_prepared_pdf(source, Path(cache_dir), pdf_max_bytes)
+        if prepared is not None:
+            current = prepared.path
+            preflight = prepared.record.model_dump()
     compact = False
     prune_rounds = scale_rounds = dropped = 0
     first_error = None
@@ -201,7 +212,9 @@ def fit_input[Source: (Path, str, list[str])](
                 result = send(schema, cast(Source, current), compact)
                 break
             except Exception as exc:
-                if not is_size_error(exc):
+                if not fit_rejected_input or not is_size_error(exc):
+                    if preflight is not None and isinstance(exc, ProviderError):
+                        exc.debug_payload = {**(exc.debug_payload or {}), PDF_PREFLIGHT_METADATA: preflight}
                     raise
                 budget.remaining()
                 if first_error is None:
@@ -281,6 +294,8 @@ def fit_input[Source: (Path, str, list[str])](
                     else:
                         raise
 
+    if preflight is not None:
+        result[PDF_PREFLIGHT_METADATA] = preflight
     if first_error is not None:
         result.update(
             full_input_error=first_error,

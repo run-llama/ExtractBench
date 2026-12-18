@@ -125,9 +125,42 @@ cp .env.example .env
 Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`. Both pipelines
 send the original PDF bytes as an inline `document_url` in one streamed Chat Completions request.
 Mistral runs OCR server-side and passes the extracted text and images to the model. Mistral 5 controls
-sampling temperature through its reasoning setting. A size rejection fails the document. [Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
+sampling temperature through its reasoning setting. The provider submits the entire PDF. Requests that
+exceed Mistral's limit can use a verified copy from [oversized PDF preflight](#oversized-pdf-preflight).
+[Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
 
 The cost estimate uses reported chat usage at the [preview token rates](https://mistral.ai/fr/news/mistral-5/).
+
+### Oversized PDF preflight
+
+The native PDF paths for Mistral Document QnA, OpenAI Responses, and Gemini can share
+verified, losslessly repacked copies of PDFs above their file limits. Matching PDFs
+within the provider limit go through as-is. Preserve the original files and sidecars
+in the dataset directory.
+
+```bash
+# Install jpegtran from libjpeg-turbo for optimizing embedded JPEG streams.
+uv sync --locked --extra openai --extra pdf-preflight
+export EXTRACT_BENCH_PDF_PREFLIGHT_DIR="$PWD/output/pdf-preflight"
+uv run extract-bench data prepare_pdf /path/to/oversized.pdf "$EXTRACT_BENCH_PDF_PREFLIGHT_DIR" \
+  --max_bytes 49999999
+```
+
+Use 49,999,999 bytes to cover all three routes. Mistral and Gemini allow 50,000,000 bytes,
+and OpenAI requires each file to be under 50 MB. Claude applies its limit to the entire
+request payload, so the PDF preflight does not apply to that adapter. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing) · [Claude PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
+
+Preflight tries structural recompression followed by lossless JPEG entropy optimization.
+It validates page count, page geometry, extracted text, and rendered pixels before publishing
+a content-addressed copy with its original and prepared hashes. Reuse the cache for both
+models in comparisons and keep the manifest with the run artifacts. The scorer uses the
+original case and annotations. A result records the manifest under `pdf_preflight` when
+the provider used a prepared copy. Use a fresh output directory when changing the cache for an existing run.
+
+Use a dedicated cache for copies prepared with `--allow_arithmetic`. Verify the target
+provider can read them before using that cache in a full run. Check extracted values from
+late pages in the canary, since an HTTP success can still hide a document-reading failure.
+If no verified copy is available, earlier provider-specific size handling applies.
 
 ### Coding-agent setup
 

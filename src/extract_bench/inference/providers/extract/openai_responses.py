@@ -41,6 +41,7 @@ from typing import Any
 from openai import OpenAI
 from pypdf import PdfReader
 
+from extract_bench.data.pdf_preflight import FIFTY_MB
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
@@ -445,6 +446,8 @@ class OpenAIResponsesExtractProvider(Provider):
                     schema,
                     file_path,
                     lambda fields, path, _: self._call_api(fields, source_path=path),
+                    # Responses requires file inputs to be strictly under 50 MB.
+                    pdf_max_bytes=FIFTY_MB - 1,
                 )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:

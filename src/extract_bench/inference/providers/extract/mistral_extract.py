@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from extract_bench.data.pdf_preflight import FIFTY_MB
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
@@ -30,6 +31,8 @@ class MistralExtractProvider(GLMZaiExtractProvider):
     DEFAULT_TEMPERATURE = None
     _provider_label = "mistral"
     _fit_document = False
+    # Document QnA shares Mistral OCR's raw PDF size limit.
+    _pdf_max_bytes = FIFTY_MB
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         config = {} if base_config is None else dict(base_config)

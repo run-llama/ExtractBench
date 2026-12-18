@@ -92,6 +92,7 @@ class GLMZaiExtractProvider(Provider):
     DEFAULT_TEMPERATURE: float | None = 0
     _provider_label = "glm_zai"
     _fit_document = True
+    _pdf_max_bytes: int | None = None
     _dpi: int | None = None
     _max_pages: int | None = None
 
@@ -330,13 +331,18 @@ class GLMZaiExtractProvider(Provider):
         schema = self._prepare_schema(effective_schema)
 
         try:
-            if not self._fit_document:
-                raw_output = self._call_api(schema, file_path)
-            elif self._dpi is not None and file_path.suffix.lower() == ".pdf":
+            if self._dpi is not None and file_path.suffix.lower() == ".pdf":
                 pages = render_pages(file_path, self._dpi, self._max_pages)
                 raw_output = fit_input(schema, pages, self._call_api, inline_schema=True)
             else:
-                raw_output = fit_input(schema, file_path, self._call_api, inline_schema=True)
+                raw_output = fit_input(
+                    schema,
+                    file_path,
+                    self._call_api,
+                    inline_schema=True,
+                    pdf_max_bytes=self._pdf_max_bytes,
+                    fit_rejected_input=self._fit_document,
+                )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
