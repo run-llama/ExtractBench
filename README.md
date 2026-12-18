@@ -264,7 +264,7 @@ uv run extract-bench run <pipeline_name> --test
 
 For a reproducible submission order (`--shuffle_seed`), a cap on concurrent source pages (`--max_concurrent_pages`), and structural row keys in annotations, see [docs/advanced-usage.md](docs/advanced-usage.md).
 
-Use `--auxiliary-metrics` to compute JSON subset accuracy, array-record metrics, field accuracy, page and box grounding precision and recall, and additional confidence diagnostics. These metrics are off by default. The default evaluation computes the metrics used for public leaderboard scoring, including Value precision, recall, and F1, Page and Grounded F1, and the inputs for confidence coverage and AUGRC.
+Use `--auxiliary-metrics` to compute JSON subset accuracy, array-record metrics, field accuracy, page and box grounding precision and recall, [box area precision and recall](docs/advanced-usage.md#box-area-precision-and-recall), and additional confidence diagnostics. These metrics are off by default. The default evaluation computes the metrics used for public leaderboard scoring, including Value precision, recall, and F1, Page and Grounded F1, and the inputs for confidence coverage and AUGRC.
 
 ```bash
 uv run extract-bench run <pipeline_name> --auxiliary-metrics

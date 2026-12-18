@@ -71,6 +71,7 @@ def score_extract_prediction(case: ExtractTestCase, prediction: Any) -> dict[str
         prediction,
         rules,
         data_schema=case.data_schema,
+        include_grounding_pr=False,
     )
     by_name = {metric.metric_name: metric for metric in metrics}
     return {

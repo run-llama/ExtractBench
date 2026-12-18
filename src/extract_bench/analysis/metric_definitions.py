@@ -402,6 +402,14 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "Recall half of Value F1: correct cells / expected cells. Missing records lower it, "
         "which is why a precision-recall gap is the long-list truncation signature.",
     ),
+    "extract_unified_bbox_precision": MetricInfo(
+        "Box Area Precision",
+        "Mean fraction of cited area inside accepted evidence for correct values. Missing boxes score zero.",
+    ),
+    "extract_unified_bbox_recall": MetricInfo(
+        "Box Area Recall",
+        "Mean fraction of the best-covered accepted source area cited for correct values. Missing boxes score zero.",
+    ),
     "extract_unified_grounded_precision": MetricInfo(
         "Bounding Box Precision",
         "Precision half of Bounding Box F1, over gradeable citation claims only.",

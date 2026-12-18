@@ -156,8 +156,13 @@ def test_report_uses_the_assigned_row_and_only_the_accepted_answers_location() -
         "confidence_scoped_auc",
         "extract_unified_page_precision",
         "extract_unified_grounded_recall",
+        "extract_unified_bbox_precision",
+        "extract_unified_bbox_recall",
     ):
         assert name in all_metrics and name not in default_metrics
+    assert all_metrics["extract_unified_bbox_precision"]["metadata"]["score_count"] == 1
+    assert all_metrics["extract_unified_bbox_precision"]["value"] == 0.0
+    assert all_metrics["extract_unified_bbox_recall"]["value"] == 0.0
     summary = EvaluationSummary.model_validate(
         {
             "total_examples": 1,
