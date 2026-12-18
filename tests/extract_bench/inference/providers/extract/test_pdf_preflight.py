@@ -8,6 +8,8 @@ import pytest
 
 pytest.importorskip("pypdf", reason="runners extra required")
 
+from pypdf import PdfWriter
+
 from extract_bench.data.pdf_preflight import (
     PDF_PREFLIGHT_DIR_ENV,
     PDF_PREFLIGHT_METADATA,
@@ -20,20 +22,25 @@ from extract_bench.inference.providers.extract.input_fitting import fit_input
 @pytest.fixture
 def pdf_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path, PdfPreflightRecord]:
     source = tmp_path / "original.pdf"
-    source.write_bytes(b"original document")
-    candidate_bytes = b"smaller"
+    writer = PdfWriter()
+    writer.add_blank_page(width=72, height=72)
+    writer.add_blank_page(width=72, height=72)
+    writer.add_metadata({"/FixturePadding": "size difference " * 16})
+    writer.write(source)
     original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
     cache_dir = tmp_path / "cache"
     entry = cache_dir / original_hash
     entry.mkdir(parents=True)
     candidate = entry / "document.pdf"
-    candidate.write_bytes(candidate_bytes)
+    writer.metadata = None
+    writer.write(candidate)
+    candidate_bytes = candidate.read_bytes()
     record = PdfPreflightRecord(
         source_sha256=original_hash,
         source_bytes=source.stat().st_size,
         prepared_sha256=hashlib.sha256(candidate_bytes).hexdigest(),
         prepared_bytes=len(candidate_bytes),
-        pages=1,
+        pages=2,
         render_dpi=150,
         arithmetic_jpeg=False,
         qpdf_version="test",
@@ -70,15 +77,20 @@ def test_pdf_preflight_passes_through_small_files_and_rejects_tampered_copies(
 
 
 @pytest.mark.parametrize(
-    ("message", "retry"),
-    [("File size exceeds the allowed limit", True), ("Request too large for the context window", False)],
+    ("message", "preflight_first", "attempts"),
+    [
+        ("File size exceeds the allowed limit", False, ("original.pdf", "document.pdf")),
+        ("Request too large for the context window", False, ("original.pdf",)),
+        ("File size exceeds the allowed limit", True, ("document.pdf",)),
+    ],
 )
 def test_pdf_retries_once_for_byte_rejection_on_full_document_routes(
     pdf_cache: tuple[Path, Path, PdfPreflightRecord],
     message: str,
-    retry: bool,
+    preflight_first: bool,
+    attempts: tuple[str, ...],
 ) -> None:
-    source, candidate, record = pdf_cache
+    source, _, record = pdf_cache
     sent = []
 
     class Rejection(Exception):
@@ -93,11 +105,31 @@ def test_pdf_retries_once_for_byte_rejection_on_full_document_routes(
             {},
             source,
             send,
-            pdf_max_bytes=record.source_bytes,
+            pdf_max_bytes=record.prepared_bytes if preflight_first else record.source_bytes,
             retry_prepared_pdf=True,
             fit_rejected_input=False,
         )
-    assert sent == ([source, candidate] if retry else [source])
+    assert tuple(path.name for path in sent) == attempts
+
+
+def test_pdf_byte_rejection_after_page_reduction_keeps_the_reduced_input(
+    pdf_cache: tuple[Path, Path, PdfPreflightRecord],
+) -> None:
+    source, _, _ = pdf_cache
+    sent = []
+
+    class Rejection(Exception):
+        status_code = 400
+
+    def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
+        sent.append(path.name)
+        if path == source:
+            raise Rejection("Document contains too many pages")
+        raise Rejection("File size exceeds the allowed limit")
+
+    with pytest.raises(Rejection, match="File size exceeds"):
+        fit_input({}, source, send, retry_prepared_pdf=True)
+    assert sent == ["original.pdf", "first-1.pdf"]
 
 
 def test_prepare_pdf_caches_verified_copy_and_preserves_the_source(tmp_path: Path) -> None:

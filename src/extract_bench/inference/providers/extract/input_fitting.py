@@ -235,6 +235,8 @@ def fit_input[Source: (Path, str, list[str])](
                 result = send(schema, cast(Source, current), compact)
                 break
             except Exception as exc:
+                # Only the original request can switch to a prepared copy. Any fitting
+                # already underway keeps its current document and schema.
                 if (
                     retry_prepared_pdf
                     and preflight is None

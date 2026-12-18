@@ -153,7 +153,8 @@ request payload, so the PDF preflight does not apply to that adapter. [Mistral l
 
 If the original PDF gets an explicit file or request byte-size rejection, these native PDF paths
 can send a verified smaller copy once before applying the provider's usual error handling.
-The retry keeps the full PDF and schema. Page-count and context-window errors follow the usual
+The retry is available only while the original PDF and full schema are still in use.
+Page-count and context-window errors follow the usual
 provider policy. To cache a PDF that exceeds an observed limit below the published one, prepare it
 with a `--max_bytes` target below its original size.
 
