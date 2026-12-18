@@ -110,53 +110,48 @@ def _sum_stage_usage(stages: Mapping[str, Mapping[str, Any]]) -> dict[str, int]:
     return _normalize_usage(totals)
 
 
-def _stage_update(event: Mapping[str, Any]) -> tuple[str, Mapping[str, Any]] | None:
-    """Return ``(stage id, usage)`` for a per-stage ``usage_update`` event."""
-    if event.get("type") != "system" or event.get("subtype") != "usage_update":
-        return None
+def _turn_usage(event: Mapping[str, Any]) -> Mapping[str, Any]:
     meta = event.get("_meta")
-    turn_usage = meta.get(_TURN_USAGE_KEY) if isinstance(meta, dict) else None
-    if not isinstance(turn_usage, dict) or turn_usage.get("kind") != "stage":
-        return None
-    stage = turn_usage.get("stage")
-    if isinstance(stage, dict) and isinstance(stage.get("id"), str) and isinstance(stage.get("usage"), dict):
-        return stage["id"], stage["usage"]
-    return None
+    turn = meta.get(_TURN_USAGE_KEY) if isinstance(meta, dict) else None
+    return turn if isinstance(turn, dict) else {}
+
+
+def _snapshot_usage(turn: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    total = turn.get("total") if turn.get("kind") == "snapshot" else None
+    usage = total.get(USAGE) if isinstance(total, dict) else None
+    return usage if isinstance(usage, dict) else None
 
 
 def _usage_from_events(events: Sequence[Mapping[str, Any]]) -> tuple[dict[str, int], bool, bool]:
-    """Return ``(usage, observed, complete)`` from a CodeBuddy stream-json trace.
+    """Return CLI usage, whether it was observed, and whether it covers the completed turn."""
+    result = next((e for e in reversed(events) if e.get("type") == "result"), None)
+    if result is not None:
+        # With subagents, result.usage can include their input but omit their cache reads.
+        # The terminal turn snapshot accounts for both across the whole turn.
+        turn = _turn_usage(result)
+        total = _snapshot_usage(turn) if len(turn) > 0 else result.get(USAGE)
+        if isinstance(total, dict):
+            try:
+                return _normalize_usage(total), True, not bool(result.get("is_error"))
+            except ValueError:
+                pass
 
-    The terminal ``result`` event carries the run total. Without it (a killed or
-    failed run), per-stage ``usage_update`` events are deduplicated by stage id
-    and summed, falling back to the last running ``snapshot`` total; that usage
-    is observed but not complete.
-    """
-    result_event = next((e for e in reversed(events) if e.get("type") == "result"), None)
-    if result_event is not None and isinstance(result_event.get(USAGE), dict):
-        try:
-            return _normalize_usage(result_event[USAGE]), True, not bool(result_event.get("is_error"))
-        except ValueError:
-            # A malformed terminal total leaves only partial stage telemetry.
-            pass
-
+    # Interrupted runs may repeat stage updates. Count each stage only once.
     stages: dict[str, Mapping[str, Any]] = {}
     snapshot: Mapping[str, Any] | None = None
     for event in events:
-        update = _stage_update(event)
-        if update is not None:
-            try:
-                stages[update[0]] = _normalize_usage(update[1])
-            except ValueError:
-                continue
-        elif event.get("type") == "system" and event.get("subtype") == "usage_update":
-            meta = event.get("_meta")
-            turn_usage = meta.get(_TURN_USAGE_KEY) if isinstance(meta, dict) else None
-            if isinstance(turn_usage, dict) and turn_usage.get("kind") == "snapshot":
-                snapshot_total = turn_usage.get("total")
-                total = snapshot_total.get(USAGE) if isinstance(snapshot_total, dict) else None
-                if isinstance(total, dict):
-                    snapshot = total
+        if event.get("type") != "system" or event.get("subtype") != "usage_update":
+            continue
+        turn = _turn_usage(event)
+        if turn.get("kind") == "stage":
+            stage = turn.get("stage")
+            if isinstance(stage, dict) and isinstance(stage.get("id"), str) and isinstance(stage.get(USAGE), dict):
+                try:
+                    stages[stage["id"]] = _normalize_usage(stage[USAGE])
+                except ValueError:
+                    continue
+        elif (usage := _snapshot_usage(turn)) is not None:
+            snapshot = usage
     if stages:
         return _sum_stage_usage(stages), True, False
     if snapshot is not None:

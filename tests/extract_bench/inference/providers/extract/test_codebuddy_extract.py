@@ -137,6 +137,18 @@ def test_prompt_adds_evidence_rule_and_moves_a_large_schema_to_a_file(tmp_path: 
     assert json.loads((tmp_path / "schema.json").read_text()) == big
 
 
+def test_turn_usage_includes_subagent_cache_reads_missing_from_result_usage() -> None:
+    total = {"input_tokens": 1000, "output_tokens": 50, "cache_read_input_tokens": 900}
+    snapshot = {"kind": "snapshot", "total": {"usage": total}}
+    event = json.loads(_result_event(cache_read=400, _meta={"codebuddy.ai/turnUsage": snapshot}))
+
+    usage, observed, complete = usage_from_events([event])
+
+    assert observed and complete
+    assert usage["uncached_input_tokens"] == 100
+    assert _provider()._estimate_cost(usage) == pytest.approx((100 * 1.0 + 900 * 0.1 + 50 * 2.0) / 1_000_000)
+
+
 def test_usage_bills_cached_reads_once_and_dedupes_stages() -> None:
     events = [
         json.loads(_stage_event("model:m1", input_tokens=600, output_tokens=30)),
@@ -239,6 +251,7 @@ def test_proxy_charge_survives_missing_output_and_disagreeing_cli(
     else:
         with pytest.raises(ProviderPermanentError, match="output.json") as info:
             provider.run_inference(_spec(config), request)
+        assert info.value.debug_payload is not None
         assert info.value.debug_payload["cost_accounting"]["known_cost_usd"] == pytest.approx(0.0012)
 
 
