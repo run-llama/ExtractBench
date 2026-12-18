@@ -29,7 +29,7 @@ a writer (refuse the file), a tree (``extract-bench dataset lint``) and an expor
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -165,6 +165,7 @@ def _lint_rules(
     rules: list[tuple[str, Any]], resolved_schema: dict[str, Any], output: dict[str, Any] | None
 ) -> list[LintFinding]:
     findings: list[LintFinding] = []
+    root = effective_schema(resolved_schema)
     for field_path, body in rules:
         where = f"{FIELD_RULES_KEY}[{field_path!r}]"
         if not isinstance(body, dict):
@@ -201,7 +202,7 @@ def _lint_rules(
             and len(rule.bboxes) == 0
             and rule.expected_value is None
         )
-        node = _schema_node_at(resolved_schema, tokens, match_by=match_by)
+        node = _schema_node_at(root, tokens, match_by=match_by)
         if node is None:
             findings.append(
                 LintFinding("rules.path_not_in_schema", where, "field_path does not resolve in data_schema")
@@ -248,7 +249,7 @@ def _covers_reference(evidence: Sequence[FieldEvidence], reference: Any) -> bool
     return False
 
 
-def _output_has_path(output: Any, tokens: list[str | int], *, match_by: bool) -> bool:
+def _output_has_path(output: object, tokens: Sequence[str | int], *, match_by: bool) -> bool:
     """True when the path exists in the ground truth, or dead-ends at a null
     ancestor (an absent optional object/array whose leaves are vacuously null)."""
     cursor = output
@@ -273,17 +274,19 @@ def _output_has_path(output: Any, tokens: list[str | int], *, match_by: bool) ->
 
 
 def _schema_node_at(
-    resolved_schema: dict[str, Any], tokens: list[str | int], *, match_by: bool
-) -> dict[str, Any] | None:
+    node: Mapping[str, object],
+    tokens: Sequence[str | int],
+    *,
+    match_by: bool,
+) -> Mapping[str, object] | None:
     """The effective schema node a field path lands on, or None when the schema
     declares nothing there. Integer tokens descend into ``items``; string tokens
     into ``properties`` or a schema-valued ``additionalProperties``. A nested
     ``match_by`` path like ``entities.aliases`` implicitly crosses parent arrays."""
-    node = effective_schema(resolved_schema)
     crossed_array = False
     for token in tokens:
-        while match_by and isinstance(node.get("items"), dict):
-            node = effective_schema(node["items"])
+        while match_by and isinstance(items := node.get("items"), dict):
+            node = effective_schema(items)
             crossed_array = True
         if isinstance(token, int):
             items = node.get("items")
@@ -291,11 +294,11 @@ def _schema_node_at(
                 return None
             node = effective_schema(items)
             continue
-        properties = node.get("properties") or {}
-        if token in properties:
+        properties = node.get("properties")
+        if isinstance(properties, Mapping) and token in properties:
             node = effective_schema(properties[token])
-        elif isinstance(node.get("additionalProperties"), dict):
-            node = effective_schema(node["additionalProperties"])
+        elif isinstance(additional := node.get("additionalProperties"), dict):
+            node = effective_schema(additional)
         else:
             return None
     if crossed_array and not isinstance(node.get("items"), dict):
