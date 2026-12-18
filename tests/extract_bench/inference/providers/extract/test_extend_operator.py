@@ -314,8 +314,12 @@ def test_normalize_restores_adapted_citation_paths(monkeypatch: pytest.MonkeyPat
                         "rows": [{"id_field": "OBS-1"}],
                     },
                     "metadata": {
-                        "tags[0].value": {"citations": [{**citation_box, "referenceText": "urgent"}]},
-                        "rows[0].id_field": {"citations": [citation_box]},
+                        "tags[0].value": {
+                            "reviewAgentScore": 3,
+                            "citations": [{**citation_box, "referenceText": "urgent"}],
+                        },
+                        "rows[0].id_field": {"reviewAgentScore": 5, "citations": [citation_box]},
+                        "rows[0].note": {"reviewAgentScore": 2, "citations": None},
                     },
                 },
                 "files": [{"metadata": {"pageCount": 1, "pageWidth": 100, "pageHeight": 100}}],
@@ -332,4 +336,10 @@ def test_normalize_restores_adapted_citation_paths(monkeypatch: pytest.MonkeyPat
 
     result = provider.normalize(raw_result)
     assert result.output.extracted_data == {"tags": ["urgent"], "rows": [{"id": "OBS-1"}]}
-    assert [c.field_path for c in result.output.field_citations] == ["tags[0]", "rows[0].id"]
+    by_path = {c.field_path: c for c in result.output.field_citations}
+    assert list(by_path) == ["tags[0]", "rows[0].id", "rows[0].note"]
+    assert by_path["tags[0]"].confidence == 0.5
+    assert by_path["rows[0].id"].confidence == 1.0
+    assert by_path["rows[0].note"].confidence == 0.25
+    assert by_path["rows[0].note"].page is None
+    assert by_path["rows[0].note"].bbox is None
