@@ -133,7 +133,7 @@ The cost estimate uses reported chat usage at the [preview token rates](https://
 
 ### Oversized PDF preflight
 
-The native PDF paths for Mistral Document QnA, OpenAI Responses, and Gemini can share
+The native PDF paths for Mistral Document QnA, first-party OpenAI Responses, and Gemini can share
 verified, losslessly repacked copies of PDFs above their file limits. Matching PDFs
 within the provider limit go through as-is. Preserve the original files and sidecars
 in the dataset directory.
@@ -147,7 +147,8 @@ uv run extract-bench data prepare_pdf /path/to/oversized.pdf "$EXTRACT_BENCH_PDF
 ```
 
 Use 49,999,999 bytes to cover all three routes. Mistral and Gemini allow 50,000,000 bytes,
-and OpenAI requires each file to be under 50 MB. Claude applies its limit to the entire
+and OpenAI requires each file to be under 50 MB on api.openai.com. OpenAI-compatible gateways receive the
+original PDF on the first attempt and keep their existing size-retry behavior. Claude applies its limit to the entire
 request payload, so the PDF preflight does not apply to that adapter. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing) · [Claude PDF support](https://platform.claude.com/docs/en/build-with-claude/pdf-support)
 
 Preflight tries structural recompression followed by lossless JPEG entropy optimization.

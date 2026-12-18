@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -8,8 +9,9 @@ import pytest
 
 pytest.importorskip("openai", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_DIR_ENV, PDF_PREFLIGHT_METADATA
 from extract_bench.evaluation.stats import build_operational_stats
-from extract_bench.inference.providers.extract import openai_responses
+from extract_bench.inference.providers.extract import input_fitting, openai_responses
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
 from extract_bench.schemas.product import ProductType
@@ -81,6 +83,59 @@ class _FakeFiles:
 
     def delete(self, file_id: str, **kwargs: Any) -> None:
         pass
+
+
+@pytest.mark.parametrize(
+    ("base_url", "use_prepared"),
+    [
+        (None, True),
+        ("https://api.openai.com/v1", True),
+        ("http://gateway.invalid/openai/v1", False),
+    ],
+)
+def test_openai_pdf_preflight_applies_only_to_first_party_file_inputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, base_url: str | None, use_prepared: bool
+) -> None:
+    if base_url is None:
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_BASE_URL", base_url)
+    monkeypatch.setenv(PDF_PREFLIGHT_DIR_ENV, str(tmp_path))
+    source = tmp_path / "original.pdf"
+    source.write_bytes(b"original PDF")
+    prepared = tmp_path / "prepared.pdf"
+    prepared.write_bytes(b"smaller PDF")
+    monkeypatch.setattr(
+        input_fitting,
+        "find_prepared_pdf",
+        lambda *_: SimpleNamespace(path=prepared, record=SimpleNamespace(model_dump=lambda: {})),
+    )
+    files = _FakeFiles()
+    monkeypatch.setattr(
+        openai_responses,
+        "OpenAI",
+        lambda **_: SimpleNamespace(responses=_FakeResponses(), files=files),
+    )
+    pipeline = PipelineSpec(
+        pipeline_name="preflight",
+        provider_name="openai_extract",
+        product_type=ProductType.EXTRACT,
+        config={"api_key": "test"},
+    )
+    provider = openai_responses.OpenAIResponsesExtractProvider(pipeline.provider_name, pipeline.config)
+    raw = provider.run_inference(
+        pipeline,
+        InferenceRequest(
+            example_id="invoice",
+            source_file_path=str(source),
+            product_type=ProductType.EXTRACT,
+            schema_override={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
+        ),
+    )
+
+    (upload,) = files.created
+    assert Path(upload["file"].name) == (prepared if use_prepared else source)
+    assert (PDF_PREFLIGHT_METADATA in raw.raw_output) is use_prepared
 
 
 class _FakeParseSource:
