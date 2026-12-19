@@ -66,7 +66,7 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
 | 10 | Sarvam Extract (Advanced) | Specialized APIs | 96.28 | 96.92 | 95.19 | 93.61 | 0.01689 | 2.50¢ |
 
-Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 67 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -91,7 +91,7 @@ Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 65 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 67 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
@@ -112,7 +112,7 @@ The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cos
 | 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
 | 10 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
 
-Top 10 of 21 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
+Top 10 of 23 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
 <!-- PRO_LEADERBOARD:END -->
 
 ### Submitting results
