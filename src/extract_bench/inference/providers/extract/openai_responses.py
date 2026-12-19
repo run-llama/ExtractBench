@@ -37,10 +37,12 @@ import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from openai import OpenAI
 from pypdf import PdfReader
 
+from extract_bench.data.pdf_preflight import FIFTY_MB
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
@@ -206,7 +208,19 @@ class OpenAIResponsesExtractProvider(Provider):
             self.base_config.get("output_price_per_1m", default_output_price_per_1m)
         )
 
-        self._client = OpenAI(api_key=self._api_key, timeout=EXTRACT_HARD_TIMEOUT_S, max_retries=0)
+        base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
+        endpoint = urlsplit(base_url)
+        # The published Responses file limit applies to OpenAI's endpoint.
+        # Compatible gateways can accept a different maximum input size.
+        self._pdf_max_bytes = (
+            FIFTY_MB - 1 if (endpoint.scheme, endpoint.hostname) == ("https", "api.openai.com") else None
+        )
+        self._client = OpenAI(
+            api_key=self._api_key,
+            base_url=base_url,
+            timeout=EXTRACT_HARD_TIMEOUT_S,
+            max_retries=0,
+        )
 
     # -- internals ----------------------------------------------------------
 
@@ -439,6 +453,8 @@ class OpenAIResponsesExtractProvider(Provider):
                     schema,
                     file_path,
                     lambda fields, path, _: self._call_api(fields, source_path=path),
+                    pdf_max_bytes=self._pdf_max_bytes,
+                    retry_pdf_compression=True,
                 )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
             if parsed_doc is not None:

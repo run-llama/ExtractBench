@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any, cast
 
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA, prepare_pdf
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
@@ -38,6 +39,13 @@ _SIZE_ERROR = re.compile(
     r"|(?:document|pdf) (?:has|contains) (?:too many|more than) [0-9]* ?pages",
     re.I,
 )
+_PDF_BYTE_SIZE_ERROR = re.compile(
+    r"\b(?:file|payload|request(?: body| entity)?) (?:is )?too large\b"
+    r"|\b(?:file|payload|request|pdf|document) size\b.{0,80}\bexceed(?:s|ed)?\b"
+    r"|\bfile urls? cannot be larger than\b|\brequest body: length limit exceeded\b",
+    re.I,
+)
+_CONTENT_LIMIT = re.compile(r"\b(?:tokens?|context[_ ](?:length|window|limit)|pages?|images?)\b", re.I)
 
 
 def _status(exc: Exception) -> int | None:
@@ -90,6 +98,20 @@ def is_size_error(exc: Exception) -> bool:
         return True
     message = str(exc)
     return _SIZE_ERROR.search(message) is not None or _PAGE_LIMIT.search(message) is not None
+
+
+def _is_pdf_byte_size_rejection(exc: Exception) -> bool:
+    if isinstance(exc, ProviderError):
+        return False
+    status = _status(exc)
+    if status == 413:
+        return True
+    if status not in (400, 422) or getattr(exc, "code", None) == "context_length_exceeded":
+        return False
+    if getattr(exc, "code", None) in ("file_above_max_size", "file_too_large", "payload_too_large"):
+        return True
+    message = str(exc)
+    return _PDF_BYTE_SIZE_ERROR.search(message) is not None and _CONTENT_LIMIT.search(message) is None
 
 
 def _collect_refs(node: Any, out: set[str]) -> None:
@@ -185,23 +207,59 @@ def fit_input[Source: (Path, str, list[str])](
     send: Callable[[_Schema, Source, bool], dict[str, Any]],
     *,
     inline_schema: bool = False,
+    pdf_max_bytes: int | None = None,
+    retry_pdf_compression: bool = False,
+    allow_arithmetic_pdf: bool = False,
+    fit_rejected_input: bool = True,
 ) -> dict[str, Any]:
-    """Retry size rejections only. Keep Parse, original files and scoring references intact."""
+    """Compress oversized PDFs within the request budget, then fit rejected input."""
     budget = execution_budget()
     current: Path | str | list[str] = source
+    preflight = None
+    pdf = source if isinstance(source, Path) and source.suffix.lower() == ".pdf" else None
     compact = False
     prune_rounds = scale_rounds = dropped = 0
     first_error = None
     pages_sent = None
     temp = None
     with ExitStack() as stack, budget.activate():
+        if pdf is not None and pdf_max_bytes is not None and pdf.stat().st_size > pdf_max_bytes:
+            temp = Path(stack.enter_context(TemporaryDirectory()))
+            candidate = temp / "document.pdf"
+            record = prepare_pdf(pdf, candidate, pdf_max_bytes, budget, allow_arithmetic=allow_arithmetic_pdf)
+            if record is None:
+                raise ProviderPermanentError(f"Lossless PDF compression could not meet the {pdf_max_bytes}-byte limit.")
+            current = candidate
+            preflight = record.model_dump()
         while True:
             budget.remaining()
             try:
                 result = send(schema, cast(Source, current), compact)
                 break
             except Exception as exc:
-                if not is_size_error(exc):
+                # Only the original request can switch to a prepared copy. Any fitting
+                # already underway keeps its current document and schema.
+                if (
+                    retry_pdf_compression
+                    and preflight is None
+                    and first_error is None
+                    and pdf is not None
+                    and _is_pdf_byte_size_rejection(exc)
+                ):
+                    budget.remaining()
+                    temp = Path(stack.enter_context(TemporaryDirectory()))
+                    candidate = temp / "document.pdf"
+                    record = prepare_pdf(
+                        pdf, candidate, pdf.stat().st_size - 1, budget, allow_arithmetic=allow_arithmetic_pdf
+                    )
+                    if record is not None:
+                        current = candidate
+                        preflight = record.model_dump()
+                        first_error = str(exc)
+                        continue
+                if not fit_rejected_input or not is_size_error(exc):
+                    if preflight is not None and isinstance(exc, ProviderError):
+                        exc.debug_payload = {**(exc.debug_payload or {}), PDF_PREFLIGHT_METADATA: preflight}
                     raise
                 budget.remaining()
                 if first_error is None:
@@ -281,6 +339,8 @@ def fit_input[Source: (Path, str, list[str])](
                     else:
                         raise
 
+    if preflight is not None:
+        result[PDF_PREFLIGHT_METADATA] = preflight
     if first_error is not None:
         result.update(
             full_input_error=first_error,

@@ -28,6 +28,7 @@ uv run extract-bench run <pipeline_name>
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
+| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY` and the `openai` extra. |
 | `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | one-shot vision (rasterized pages), json_object mode, thinking off; uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
@@ -85,6 +86,18 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
+### Direct model API conventions
+
+Use a versioned model ID when the API exposes one. Record the serving endpoint, reasoning settings,
+input representation, and pricing basis so a result can be reproduced. Use the provider's available output
+window. Leave the token cap unset when the server uses the available window, or request its documented
+maximum when the default is lower.
+
+Stream OpenAI-compatible Chat Completions via the shared `read_chat_stream` helper. Request terminal
+usage where the API requires it. Keep answer text and reasoning separate, and preserve the finish reason,
+partial answer, and reported usage on stream interruption. Record the bill before validating the answer.
+Missing usage leaves cost unknown.
+
 Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
 
 After a size rejection, adapters use any reported output headroom before reducing the input. Depending on the input format they can compact or prune very large schemas, downscale images, or drop trailing pages. Two-stage pipelines reuse parsed text and can shorten the final remaining page. NuExtract3 drops trailing pages to fit image or context limits. The raw result records input reductions.
@@ -107,6 +120,16 @@ Copy `.env.example` to `.env` and fill in the API keys / endpoints for the provi
 ```bash
 cp .env.example .env
 ```
+
+### Oversized PDF preflight
+
+Mistral and Gemini losslessly compress PDFs over 50 MB before upload. First-party OpenAI Responses
+does so at 50 MB or above. An explicit byte-size rejection on the original PDF can trigger one
+compression retry, including on OpenAI-compatible gateways. Compression and verification count
+toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
+
+The runner needs libjpeg-turbo's `jpegtran` only when it must shrink embedded JPEGs to meet the byte
+limit. It verifies the repacked PDF and records both hashes and preparation time under `pdf_preflight`.
 
 ### Coding-agent setup
 
