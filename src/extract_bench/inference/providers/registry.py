@@ -1,22 +1,10 @@
-import functools
 from collections.abc import Callable
 
 from extract_bench.inference.providers.base import Provider, ProviderConfigError
+from extract_bench.inference.providers.extract import load_providers
 from extract_bench.schemas.pipeline import PipelineSpec
 
 _PROVIDER_REGISTRY: dict[str, type[Provider]] = {}
-
-
-@functools.cache
-def load_builtin_providers() -> None:
-    """Register built-in providers on first use, keeping helper imports free of SDKs.
-
-    Successful loading is cached so unavailable optional SDKs are not retried on
-    every factory call. Individual provider modules retain import-time registration.
-    """
-    from extract_bench.inference.providers.extract import load_providers
-
-    load_providers()
 
 
 def register_provider(provider_name: str) -> Callable[[type[Provider]], type[Provider]]:
@@ -51,7 +39,7 @@ def create_provider(pipeline: PipelineSpec) -> Provider:
     :return: Concrete Provider instance
     :raises ProviderConfigError: If provider is not registered
     """
-    load_builtin_providers()
+    load_providers()
     provider_name = pipeline.provider_name
     provider_cls = _PROVIDER_REGISTRY.get(provider_name)
     if provider_cls is None:

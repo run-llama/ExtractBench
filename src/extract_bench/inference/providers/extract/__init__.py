@@ -5,6 +5,7 @@ optional provider SDKs such as ``extend-ai``; failures that originate inside
 this package are logged loudly instead of being skipped.
 """
 
+import functools
 import importlib
 import logging
 
@@ -50,8 +51,9 @@ _PROVIDER_MODULES = [
 ]
 
 
+@functools.cache
 def load_providers() -> None:
-    """Register this family's providers, skipping optional SDKs that are unavailable."""
+    """Register providers once so missing optional SDKs are only tried on first use."""
     for module in _PROVIDER_MODULES:
         try:
             importlib.import_module(f"extract_bench.inference.providers.extract.{module}")
