@@ -48,55 +48,6 @@ DEFAULT_MISMATCH_SKIP_SCORE = 0.0
 # =============================================================================
 
 
-def _is_scalar(val: Any) -> bool:
-    """Check if a value is a scalar (unoccupied grid cell), not a bbox list."""
-    try:
-        len(val)
-        return False
-    except TypeError:
-        return True
-
-
-def _bbox_iou(bbox1: Any, bbox2: Any) -> float:
-    """Compute intersection-over-union of two [x1, y1, x2, y2] bounding boxes.
-
-    Uses bounding-box union (area of the smallest enclosing rectangle) to
-    match the reference GriTS implementation, which uses PyMuPDF
-    Rect.include_rect for the union.
-
-    Handles numpy arrays and scalar 0 (unoccupied grid cells).
-    """
-    bbox1_scalar = _is_scalar(bbox1)
-    bbox2_scalar = _is_scalar(bbox2)
-
-    # Both unoccupied → both tables agree "no cell here" → perfect match
-    if bbox1_scalar and bbox2_scalar:
-        return 1.0
-    # One occupied, one not → structural mismatch
-    if bbox1_scalar or bbox2_scalar:
-        return 0.0
-
-    if len(bbox1) != 4 or len(bbox2) != 4:
-        return 0.0
-
-    # Intersection rectangle
-    x1 = max(bbox1[0], bbox2[0])
-    y1 = max(bbox1[1], bbox2[1])
-    x2 = min(bbox1[2], bbox2[2])
-    y2 = min(bbox1[3], bbox2[3])
-
-    intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
-    if intersection == 0.0:
-        return 0.0
-
-    # Bounding-box union (smallest enclosing rectangle)
-    union = (max(bbox1[2], bbox2[2]) - min(bbox1[0], bbox2[0])) * (max(bbox1[3], bbox2[3]) - min(bbox1[1], bbox2[1]))
-
-    if union <= 0:
-        return 0.0
-    return intersection / union  # type: ignore[no-any-return]
-
-
 @lru_cache(maxsize=200_000)
 def _lcs_similarity_cached(s1: str, s2: str) -> float:
     """Ratcliff/Obershelp similarity of two strings, memoized.

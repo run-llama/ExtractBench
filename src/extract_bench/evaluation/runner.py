@@ -56,7 +56,6 @@ from extract_bench.inference.cost_contract import (
     COST_USD,
 )
 from extract_bench.schemas.evaluation import EvaluationResult, EvaluationSummary, MetricValue, RunStat
-from extract_bench.schemas.layout_detection_output import LayoutOutput
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
 from extract_bench.test_cases import load_test_cases
@@ -477,56 +476,6 @@ def _evaluate_single_worker(
             "metrics": [],
             "stats": [],
         }
-
-
-def _scale_layout_output_coordinates(
-    layout_output: LayoutOutput,
-    target_width: int,
-    target_height: int,
-) -> LayoutOutput:
-    """
-    Scale layout output coordinates from source space to target space.
-
-    :param layout_output: Layout output with predictions in source coordinate space
-    :param target_width: Target image width (ground truth dimensions)
-    :param target_height: Target image height (ground truth dimensions)
-    :return: New LayoutOutput with scaled coordinates
-    """
-    if layout_output.image_width == 0 or layout_output.image_height == 0:
-        return layout_output
-
-    # Calculate scale factors
-    x_scale = target_width / layout_output.image_width
-    y_scale = target_height / layout_output.image_height
-
-    # If no scaling needed, return as-is
-    if abs(x_scale - 1.0) < 0.001 and abs(y_scale - 1.0) < 0.001:
-        return layout_output
-
-    def scale_bbox(bbox: list[float]) -> list[float]:
-        """Scale bbox [x1, y1, x2, y2] to target space."""
-        return [
-            bbox[0] * x_scale,
-            bbox[1] * y_scale,
-            bbox[2] * x_scale,
-            bbox[3] * y_scale,
-        ]
-
-    # Scale raw predictions
-    scaled_predictions = []
-    for pred in layout_output.predictions:
-        scaled_pred = pred.model_copy(update={"bbox": scale_bbox(pred.bbox)})
-        scaled_predictions.append(scaled_pred)
-
-    return LayoutOutput(
-        task_type=layout_output.task_type,
-        example_id=layout_output.example_id,
-        pipeline_name=layout_output.pipeline_name,
-        model=layout_output.model,
-        image_width=target_width,
-        image_height=target_height,
-        predictions=scaled_predictions,
-    )
 
 
 class EvaluationRunner:

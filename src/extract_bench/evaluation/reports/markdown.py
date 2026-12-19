@@ -66,8 +66,6 @@ def export_markdown(summary: EvaluationSummary, report_dir: Path) -> Path:
             "teds_struct_bool_predicted": "TEDS-Struct+BoolContent (Among Predicted Tables)",
             "grits_con": "GriTS Con (All)",
             "grits_con_predicted": "GriTS Con (Among Predicted Tables)",
-            "ref_grits_con": "Ref GriTS Con (All)",
-            "ref_grits_con_predicted": "Ref GriTS Con (Among Predicted Tables)",
             "rule_pass_rate": "Rule Pass Rate",
             "text_similarity": "Text Similarity",
             "accuracy": "Accuracy",

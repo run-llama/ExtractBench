@@ -98,23 +98,6 @@ METRIC_DEFINITIONS: dict[str, MetricInfo] = {
         "GriTS Con Upper Bound",
         "Upper bound for GriTS content score based on table matching.",
     ),
-    # ── Parse: reference GriTS ──
-    "ref_grits_top": MetricInfo(
-        "Ref GriTS Top (All)",
-        "Reference GriTS topology score computed against reference tables.",
-    ),
-    "ref_grits_con": MetricInfo(
-        "Ref GriTS Con (All)",
-        "Reference GriTS content score computed against reference tables.",
-    ),
-    "ref_grits_top_predicted": MetricInfo(
-        "Ref GriTS Top (Predicted)",
-        "Reference GriTS topology score, only among examples with predicted tables.",
-    ),
-    "ref_grits_con_predicted": MetricInfo(
-        "Ref GriTS Con (Predicted)",
-        "Reference GriTS content score, only among examples with predicted tables.",
-    ),
     # ── Parse: header accuracy ──
     "header_composite": MetricInfo(
         "Header Composite",

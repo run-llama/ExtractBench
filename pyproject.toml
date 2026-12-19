@@ -205,10 +205,6 @@ module = [
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = "extract_bench.evaluation.metrics.parse._vendor_grits_reference"
-ignore_errors = true
-
-[[tool.mypy.overrides]]
 module = "extract_bench.test_cases.parse_rule_schemas"
 ignore_errors = true
 

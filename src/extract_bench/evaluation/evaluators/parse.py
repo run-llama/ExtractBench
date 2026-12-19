@@ -159,10 +159,6 @@ class ParseEvaluator(BaseEvaluator):
         self._header_accuracy_generous_metric = HeaderAccuracyMetricGenerous()
         self._structural_consistency_metric = StructuralConsistencyMetric()
         self._table_record_match_metric = TableRecordMatchMetric()
-        # Reference implementation for comparison — remove before deploying.
-        # Set to None to disable, or swap GriTSMetric() above with
-        # ReferenceGriTSMetric() to use the reference as the primary.
-        self._ref_grits_metric = None  # ReferenceGriTSMetric()
 
     def can_evaluate(self, inference_result: InferenceResult, test_case: TestCase) -> bool:
         """
@@ -604,23 +600,6 @@ class ParseEvaluator(BaseEvaluator):
                                 metadata=no_table_meta,
                             )
                         )
-                        # Also emit 0.0 for reference metrics so they
-                        # aggregate over the same denominator
-                        if self._ref_grits_metric is not None:
-                            metrics.append(
-                                MetricValue(
-                                    metric_name="ref_grits_top",
-                                    value=0.0,
-                                    metadata=no_table_meta,
-                                )
-                            )
-                            metrics.append(
-                                MetricValue(
-                                    metric_name="ref_grits_con",
-                                    value=0.0,
-                                    metadata=no_table_meta,
-                                )
-                            )
                         logger.debug(
                             f"GriTS=0.0: no tables in actual "
                             f"(test_id: {test_case.test_id}, "
@@ -931,7 +910,7 @@ class ParseEvaluator(BaseEvaluator):
                     return list(r.metadata["pairing"])
             return [(i, None) for i in range(len(expected_tables))]
 
-        if self._enable_teds and self._enable_grits and self._ref_grits_metric is None:
+        if self._enable_teds and self._enable_grits:
             try:
                 teds_results, grits_results = _compute_table_metrics_parallel(
                     expected,
@@ -974,7 +953,6 @@ class ParseEvaluator(BaseEvaluator):
                     exc,
                 )
 
-        # Sequential fallback (or only one metric enabled, or ref_grits active)
         results: list[MetricValue] = []  # type: ignore[no-redef]
         if self._enable_teds:
             results.extend(self._teds_metric.compute(expected=expected, actual=actual))
@@ -985,14 +963,6 @@ class ParseEvaluator(BaseEvaluator):
                     r.metadata = {}
                 r.metadata["tables_predicted"] = True
             results.extend(grits_results)
-            # Reference implementation for comparison
-            if self._ref_grits_metric is not None:
-                ref_results = self._ref_grits_metric.compute(expected=expected, actual=actual)
-                for r in ref_results:
-                    if r.metadata is None:
-                        r.metadata = {}
-                    r.metadata["tables_predicted"] = True
-                results.extend(ref_results)
         results.extend(self._compute_header_and_consistency_metrics(expected, actual, grits_results))
         if self._enable_table_composite:
             results.extend(self._compute_table_composite(results))
