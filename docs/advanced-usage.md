@@ -54,26 +54,64 @@ excluding it from matching and scoring:
 `[]` applies to every record. Excluded fields cannot be used as `match_by` keys. `source_policy: open_ended` alone does not exclude a field.
 Rescore saved outputs after changing exclusions.
 
-## Box area precision and recall
+## Auxiliary metrics
 
-Use `--auxiliary-metrics` to measure how tightly citations cover the source.
-For example, a citation covering half a field and nothing else earns 100%
-area precision and 50% area recall. A citation twice the size of the field
-that contains it entirely earns 50% precision and 100% recall.
+Add `--auxiliary-metrics` to a run or rescore saved predictions without calling the extraction provider again.
 
-Both metrics use the same row alignment and accepted readings as Grounded F1.
-Only correct values with eligible box evidence count. A missing citation or
-a citation on the wrong page earns zero for both metrics.
+```bash
+uv run extract-bench run <pipeline_name> --auxiliary-metrics
+uv run extract-bench evaluation run output/<pipeline_name> --test_cases_dir data --auxiliary-metrics
+```
 
-- `extract_unified_bbox_precision` measures the fraction of all cited area
-  inside any eligible source for the field. Extra cited pages count in the denominator.
-- `extract_unified_bbox_recall` measures the fraction covered at the best-covered
-  eligible occurrence. Citing one complete occurrence is enough.
+By default, evaluation computes Value precision, recall and F1, Page F1, Grounded F1,
+and the inputs for confidence coverage and AUGRC. The flag adds the following
+diagnostics without changing those scores.
 
-Overlapping boxes count once per page. For multiline evidence, use the union
-of the annotated lines, excluding gaps between them. These scores have no IoU
-threshold. Grounded F1 still applies its own threshold and line requirements.
+| Metric keys | What they measure |
+| --- | --- |
+| `accuracy` | JSON similarity against `expected_output`, weighted by leaf count. Extra object keys in the prediction are ignored. |
+| `field_accuracy_<key>` | The same comparison for each top-level reference key, reported in `diagnostic_metrics`. |
+| `array_record_*` | For documents with scorable top-level arrays, match records one to one in any order and score scalar fields and row subfields. Reports precision, recall, F1, accuracy (equal to recall) and the ratio of predicted to expected rows. |
+| `extract_unified_page_precision`, `extract_unified_page_recall` | The components of Page F1. A hit requires a correct value and a citation on an accepted page. |
+| `extract_unified_grounded_precision`, `extract_unified_grounded_recall` | The components of Grounded F1. A hit requires a correct value and a citation that passes the box overlap and line requirements. |
+| `extract_unified_bbox_precision`, `extract_unified_bbox_recall` | [Box area precision and recall](#box-area-precision-and-recall) measure how much of each citation is relevant and how much of the source it covers. |
+| `confidence_scoped_*` | Precision and coverage by threshold, precision at 80% coverage, coverage at 95% precision, precision–coverage AUC and normalized AUC, distinct confidence count, and ROC AUC when defined. |
+| `confidence_scoped_output_keyed_precision`, `confidence_full_gt_recall`, `confidence_full_gt_f1` | When confidence scores are available, precision uses predictions with confidence and recall uses all reference leaves. F1 combines the two. |
+
+JSON and array-record scores compare against `expected_output` directly. A reading
+accepted through `evidence` can earn full Value F1 credit and still lower these scores.
+
+### Counting grounded fields
+
+Page and Grounded precision divide hits by the number of fields with a citation
+that can be checked against the corresponding reference evidence. Recall divides
+hits by all reference fields with that type of evidence. A missing citation
+therefore costs recall. A document with no reference boxes can still receive
+page scores, but has no Grounded scores.
+
+### Box area precision and recall
+
+For a correct value with a single reference box, consider three possible citations.
+
+| Citation | Area precision | Area recall |
+| --- | ---: | ---: |
+| Covers half the reference and nothing else | 100% | 50% |
+| Contains the whole reference in twice the area | 50% | 100% |
+| Missing or on the wrong page | 0% | 0% |
+
+Only correct values with eligible box evidence enter these averages. The scorer
+uses the same row alignment and accepted readings as Grounded F1. A citation
+can earn partial area credit even when it falls below the Grounded F1 overlap
+threshold.
+
+- **Area precision** divides cited area inside any accepted source location by
+  total cited area across all pages.
+- **Area recall** measures the fraction of the best-covered accepted occurrence
+  that the citation covers. One complete occurrence earns full recall.
+
+Overlapping boxes count once per page. For multiline evidence, the reference
+area is the union of the annotated lines, excluding gaps between them.
 
 Each eligible field has equal weight within a document. A document with no
-eligible fields emits neither score. The `avg_` aggregates weight documents
+eligible fields emits neither area score. The `avg_` aggregates weight documents
 equally and the `micro_` aggregates pool fields across documents.
