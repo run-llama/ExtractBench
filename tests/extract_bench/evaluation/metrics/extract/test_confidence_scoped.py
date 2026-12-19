@@ -490,3 +490,18 @@ def test_partial_rank_metadata_cannot_publish_partial_augrc() -> None:
     pooled = pooled_leaderboard_confidence([(current, 1_800_001)])
     assert "Confidence_Coverage" not in pooled
     assert pooled["Confidence_Coverage@3h"] == 100.0
+
+
+@pytest.mark.parametrize("confidence", [0.8500006, 0.1234567, 0.9999996])
+def test_curve_keeps_operating_points_for_confidences_with_more_than_six_decimals(confidence: float) -> None:
+    def rows(correct_confidence: float) -> list[dict[str, Any]]:
+        return [
+            {"confidence": 0.0000001, "correct": False},
+            {"confidence": correct_confidence, "correct": True},
+        ]
+
+    exact = summarize_confidence_rows(rows(confidence), thresholds=())
+    rounded = summarize_confidence_rows(rows(round(confidence, 6)), thresholds=())
+
+    assert exact["confidence_scoped_auc"] == pytest.approx(rounded["confidence_scoped_auc"])
+    assert exact["confidence_scoped_auc"] == pytest.approx(0.75)
