@@ -1,11 +1,10 @@
-"""Loading field rules and normalizing evidence from both annotation formats."""
+"""Loading field rules and their evidence."""
 
 from __future__ import annotations
 
 import pytest
 
 from extract_bench.test_cases.schema import (
-    ExtractFieldBbox,
     ExtractFieldTestRule,
     FieldEvidence,
     iter_rule_evidence,
@@ -13,22 +12,9 @@ from extract_bench.test_cases.schema import (
 
 
 class TestIterRuleEvidence:
-    def test_legacy_bboxes_synthesize_evidence(self):
-        rule = ExtractFieldTestRule(
-            field_path="foo",
-            expected_value="bar",
-            bboxes=[ExtractFieldBbox(page=1, bbox=[0.1, 0.1, 0.2, 0.2])],
-        )
-        evidence = iter_rule_evidence(rule)
-        assert len(evidence) == 1
-        assert evidence[0].page == 1
-        assert evidence[0].value == "bar"
-        assert evidence[0].coarse is False
-
     def test_v02_evidence_list_returned_verbatim(self):
         rule = ExtractFieldTestRule(
             field_path="foo",
-            expected_value="UNII",
             evidence=[
                 FieldEvidence(page=2, bbox=[0.5, 0.5, 0.1, 0.1], value="LABEL"),
                 FieldEvidence(page=3, value="UNII", coarse=True),
@@ -40,8 +26,8 @@ class TestIterRuleEvidence:
         assert evidence[1].bbox is None
 
     def test_empty_rule_returns_empty(self):
-        rule = ExtractFieldTestRule(field_path="foo", expected_value=None)
-        assert iter_rule_evidence(rule) == []
+        rule = ExtractFieldTestRule(field_path="foo")
+        assert len(iter_rule_evidence(rule)) == 0
 
 
 class TestLoaderDictShape:
@@ -58,7 +44,6 @@ class TestLoaderDictShape:
             "expected_output": {"foo": "bar"},
             "_field_rules": {
                 "foo": {
-                    "expected_value": "bar",
                     "evidence": [{"page": 1, "value": "bar", "bbox": [0.1, 0.1, 0.2, 0.2]}],
                     "iou_threshold": 0.4,
                     "comparator": "exact",
@@ -87,8 +72,8 @@ class TestLoaderDictShape:
         config = {
             "data_schema": {"type": "object"},
             "expected_output": {},
-            "_field_rules": {"foo": {"expected_value": "bar"}},
-            "test_rules": [{"type": "extract_field", "field_path": "foo", "expected_value": "bar"}],
+            "_field_rules": {"foo": {"evidence": [{"value": "bar"}]}},
+            "test_rules": [{"type": "extract_field", "field_path": "foo", "evidence": [{"value": "bar"}]}],
         }
         (tmp_path / "doc.test.json").write_text(json.dumps(config))
         with pytest.raises(ValueError, match="cannot specify both"):
@@ -105,7 +90,7 @@ class TestLoaderDictShape:
         config = {
             "data_schema": {"type": "object"},
             "expected_output": {},
-            "_field_rules": {"foo": {"expected_value": "bar"}},
+            "_field_rules": {"foo": {"evidence": [{"value": "bar"}]}},
             "test_rules": [],
         }
         (tmp_path / "doc.test.json").write_text(json.dumps(config))

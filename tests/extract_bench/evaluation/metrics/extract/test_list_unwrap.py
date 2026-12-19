@@ -7,11 +7,11 @@ from extract_bench.evaluation.metrics.extract.list_unwrap import (
     normalize_list_prediction,
     unwrap_list_prediction,
 )
-from extract_bench.test_cases.schema import ExtractFieldTestRule
+from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
 
 
 def _rule(field_path: str, value: str | int | float | bool | None = "x") -> ExtractFieldTestRule:
-    return ExtractFieldTestRule(field_path=field_path, expected_value=value)
+    return ExtractFieldTestRule(field_path=field_path, evidence=[FieldEvidence(value=value)])
 
 
 def test_dict_rooted_prediction_is_passthrough() -> None:

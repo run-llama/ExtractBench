@@ -94,7 +94,6 @@ def _test_case(cls: type[ExtractTestCase] = ExtractTestCase, **extra: Any) -> Ex
             {
                 "type": "extract_field",
                 "field_path": "po_number",
-                "expected_value": "PO-1",
                 "evidence": [{"value": "PO-1"}],
             }
         ],
@@ -357,7 +356,6 @@ def test_structural_guard_accepts_a_foreign_test_case() -> None:
             {
                 "type": "extract_field",
                 "field_path": "po_number",
-                "expected_value": "PO-1",
                 "evidence": [{"value": "PO-1"}],
             }
         ],

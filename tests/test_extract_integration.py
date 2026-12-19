@@ -42,17 +42,13 @@ def _two_rule_case(tmp_path: Path, *, second_rule_verified: bool = True) -> Extr
             {
                 "type": "extract_field",
                 "field_path": "invoice.number",
-                "expected_value": "INV-001",
-                "bboxes": [{"page": 1, "bbox": [0.1, 0.2, 0.3, 0.1]}],
                 "evidence": [{"page": 1, "bbox": [0.1, 0.2, 0.3, 0.1], "value": "INV-001"}],
                 "verified": True,
             },
             {
                 "type": "extract_field",
                 "field_path": "invoice.date",
-                "expected_value": "2026-05-01",
                 "comparator": "date",
-                "bboxes": [{"page": 1, "bbox": [0.5, 0.2, 0.2, 0.1]}],
                 "evidence": [{"page": 1, "bbox": [0.5, 0.2, 0.2, 0.1], "value": "2026-05-01"}],
                 "verified": second_rule_verified,
             },
@@ -100,8 +96,7 @@ def test_extract_sidecar_loader_ignores_companion_jsonl(tmp_path: Path) -> None:
                     {
                         "type": "extract_field",
                         "field_path": "invoice.number",
-                        "expected_value": "INV-001",
-                        "bboxes": [{"page": 1, "bbox": [0.1, 0.2, 0.3, 0.1]}],
+                        "evidence": [{"value": "INV-001", "page": 1, "bbox": [0.1, 0.2, 0.3, 0.1]}],
                     }
                 ],
             }

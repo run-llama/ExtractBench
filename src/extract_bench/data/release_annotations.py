@@ -4,7 +4,7 @@ import json
 from collections.abc import Collection
 from typing import Any
 
-from extract_bench.test_cases.schema import ExtractFieldBbox, ExtractFieldTestRule, FieldEvidence
+from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence, reject_legacy_field_keys
 
 _FIELD_RULES = "field_rules"
 _DATASET_COLUMNS = frozenset(
@@ -18,10 +18,6 @@ _DATASET_COLUMNS = frozenset(
         "tags",
     }
 )
-_RULE_LIST_ITEMS = {
-    "evidence": FieldEvidence.model_fields.keys(),
-    "bboxes": ExtractFieldBbox.model_fields.keys(),
-}
 
 
 def _remove_extra_keys(record: dict[str, Any], supported: Collection[str]) -> bool:
@@ -43,12 +39,12 @@ def sanitize_release_row(row: dict[str, Any]) -> bool:
     entries = rules.values() if isinstance(rules, dict) else rules
     rules_changed = False
     for rule in entries:
+        reject_legacy_field_keys(rule)
         rules_changed |= _remove_extra_keys(rule, ExtractFieldTestRule.model_fields.keys())
-        for field, supported in _RULE_LIST_ITEMS.items():
-            citations = rule.get(field)
-            if citations is not None:
-                for citation in citations:
-                    rules_changed |= _remove_extra_keys(citation, supported)
+        evidence = rule.get("evidence")
+        if evidence is not None:
+            for entry in evidence:
+                rules_changed |= _remove_extra_keys(entry, FieldEvidence.model_fields.keys())
     if rules_changed:
         row[_FIELD_RULES] = json.dumps(rules, ensure_ascii=False)
     return changed or rules_changed

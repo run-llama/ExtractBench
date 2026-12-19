@@ -316,11 +316,6 @@ def field_grounding_localization_reason(
     return "iou_below_threshold"
 
 
-def field_iou(gt_boxes: list[BBox], pred_boxes: list[BBox]) -> float:
-    """Return the customer-spec field grounding IoU score."""
-    return compute_bbox_metrics(gt_boxes, pred_boxes).iou
-
-
 def bbox_recall(gt_boxes: list[BBox], pred_boxes: list[BBox]) -> float:
     """Return the customer-spec field grounding bbox recall score."""
     return compute_bbox_metrics(gt_boxes, pred_boxes).bbox_recall

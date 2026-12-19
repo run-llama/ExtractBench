@@ -7,7 +7,6 @@ from extract_bench.evaluation.metrics.field_grounding.core import (
     bbox_recall,
     compare_field_value,
     compute_bbox_metrics,
-    field_iou,
     normalize_text,
 )
 
@@ -49,13 +48,6 @@ def test_date_comparison_handles_period_suffixed_tokens() -> None:
     assert not compare_field_value("2023-01-02", "Mon. Jan. 03 2023").passed
 
 
-def test_field_iou_differs_from_standard_iou() -> None:
-    gt = [BBox(page=1, group="a", bbox=(0.0, 0.0, 0.2, 0.2))]
-    pred = [BBox(page=1, group="a", bbox=(0.0, 0.0, 1.0, 1.0))]
-    assert field_iou(gt, pred) == pytest.approx(1.0)
-    # Standard IoU would be gt_area / pred_area = 0.04.
-
-
 def test_bbox_recall_deduplicates_overlapping_predictions() -> None:
     gt = [BBox(page=1, group="a", bbox=(0.0, 0.0, 0.2, 0.2))]
     pred = [
@@ -77,7 +69,6 @@ def test_bboxes_are_scoped_by_page_and_group() -> None:
         BBox(page=1, group="a", bbox=(0.0, 0.0, 0.2, 0.2)),
         BBox(page=2, group="b", bbox=(0.0, 0.0, 0.2, 0.2)),
     ]
-    assert field_iou(gt, pred) == pytest.approx(0.5)
     assert bbox_recall(gt, pred) == pytest.approx(0.5)
 
 

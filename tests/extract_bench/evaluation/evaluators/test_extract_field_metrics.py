@@ -83,7 +83,6 @@ def _v02_rule(field_path: str, expected_value: Any, **extra: Any) -> dict[str, A
     return {
         "type": "extract_field",
         "field_path": field_path,
-        "expected_value": expected_value,
         "evidence": [{"value": expected_value}],
         **extra,
     }

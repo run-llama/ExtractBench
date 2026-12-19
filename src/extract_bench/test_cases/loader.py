@@ -1,17 +1,10 @@
 """Load schema-guided extraction cases from document sidecars."""
 
 import json
-import logging
 from pathlib import Path
 from typing import Any
 
-from extract_bench.test_cases.extract_field_paths import (
-    validate_rules_match_expected_output,
-)
 from extract_bench.test_cases.schema import ExtractTestCase, TestCase
-
-logger = logging.getLogger(__name__)
-
 
 # Supported file extensions for input files
 SUPPORTED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".jfif", ".docx"}
@@ -165,38 +158,17 @@ def load_test_case(
 
     if not isinstance(data_schema, dict) or len(data_schema) == 0:
         raise ValueError(f"EXTRACT requires data_schema in {test_json_path}")
-    expected_output = test_config.get("expected_output")
-    extract_case = ExtractTestCase(
+    return ExtractTestCase(
         test_id=test_id,
         group=group,
         file_path=file_path,
         tags=all_tags,
         schema=data_schema,
         config=test_config.get("config"),
-        expected_output=expected_output,
+        expected_output=test_config.get("expected_output"),
         test_rules=test_rules,
         **({"_schema_version": test_config["_schema_version"]} if "_schema_version" in test_config else {}),
     )
-
-    # Only explicitly supplied legacy values can be checked for drift. Structural
-    # and computed v0.2 rules may omit both evidence and expected_value; treating
-    # their default None as a label can overwrite a parent array during inflation.
-    extract_field_rules = [
-        rule
-        for rule in extract_case.get_extract_field_rules()
-        if rule.evidence is None and "expected_value" in rule.model_fields_set
-    ]
-    if extract_field_rules and expected_output is not None:
-        drifts = validate_rules_match_expected_output(extract_field_rules, expected_output)
-        if drifts:
-            logger.warning(
-                "extract_field rules disagree with expected_output in %s (%d drifts, first 3: %s).",
-                test_json_path,
-                len(drifts),
-                drifts[:3],
-            )
-
-    return extract_case
 
 
 def load_test_cases(

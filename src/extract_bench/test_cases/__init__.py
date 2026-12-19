@@ -4,17 +4,17 @@ from extract_bench.test_cases.loader import load_test_case, load_test_cases
 from extract_bench.test_cases.rule_filters import filter_verified_test_rules, is_verified_rule
 from extract_bench.test_cases.schema import (
     BaseTestCase,
-    ExtractFieldBbox,
     ExtractFieldTestRule,
     ExtractTestCase,
+    FieldEvidence,
     TestCase,
 )
 
 __all__ = [
     "BaseTestCase",
-    "ExtractFieldBbox",
     "ExtractFieldTestRule",
     "ExtractTestCase",
+    "FieldEvidence",
     "TestCase",
     "filter_verified_test_rules",
     "is_verified_rule",

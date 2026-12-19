@@ -271,8 +271,7 @@ def test_release_strips_unknown_keys_from_jsonl_and_harbor(tmp_path: Path, snaps
     rule = {
         "verified": True,
         "verified_by": "internal reviewer label",
-        "evidence": [{"value": 7, "_adjudication": "private"}],
-        "bboxes": [box | {"internal_note": "private"}],
+        "evidence": [box | {"value": 7, "_adjudication": "private"}],
     }
     if legacy_rules:
         rule |= {"type": "extract_field", "field_path": "rows[0].value"}
@@ -286,7 +285,7 @@ def test_release_strips_unknown_keys_from_jsonl_and_harbor(tmp_path: Path, snaps
     published_split = output / split.name
     published_row = json.loads(published_split.read_text(encoding="utf-8"))
     rules = json.loads(published_row["field_rules"])
-    expected_rule = {"verified": True, "evidence": [{"value": 7}], "bboxes": [box]}
+    expected_rule = {"verified": True, "evidence": [box | {"value": 7}]}
     if legacy_rules:
         expected_rule |= {"type": "extract_field", "field_path": "rows[0].value"}
     assert published_row == {key: value for key, value in row.items() if key != "internal_note"} | {

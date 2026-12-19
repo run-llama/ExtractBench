@@ -73,11 +73,10 @@ def load_gt_grounding_annotations(
 
     def _append_from_rule(field_path: str, rule: dict[str, Any]) -> None:
         verified = bool(rule.get("verified", False))
-        # Prefer the v0.2 ``evidence`` list. Rules still on the v0.1 shape carry
-        # the same page/normalized-COCO pairs under ``bboxes`` instead; without
-        # the fallback those test cases render no GT overlay at all.
-        entries = rule.get("evidence") or rule.get("bboxes")
-        for evidence in entries or []:
+        entries = rule.get("evidence")
+        if entries is None:
+            return
+        for evidence in entries:
             if not isinstance(evidence, dict):
                 continue
             page = evidence.get("page")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 
@@ -17,23 +18,6 @@ from pydantic import (
 )
 
 from extract_bench.schemas.pipeline_io import InputFile
-
-
-class ExtractFieldBbox(BaseModel):
-    """One evidence bbox attached to an extract_field rule."""
-
-    page: int = Field(ge=1, description="Page number (1-indexed)")
-    bbox: list[float] = Field(description="Normalized bbox [x, y, w, h] in [0,1] range (COCO format)")
-    source_bbox_index: int | None = Field(
-        default=None,
-        ge=0,
-        description=(
-            "Zero-indexed position in the original source bbox list for the "
-            "underlying column. Enables lossless round-trip to the source "
-            "export. Null when no source-export index is available."
-        ),
-    )
-
 
 ComparatorSpec = str | dict[str, str]
 
@@ -159,21 +143,31 @@ class FieldEvidence(BaseModel):
         return value
 
 
+def reject_legacy_field_keys(rule: Mapping[str, object]) -> None:
+    """Reject removed field options before loading or filtering release rows."""
+    if "max_evidence" in rule:
+        raise ValueError("Remove max_evidence from the field rule. The scorer uses all evidence entries.")
+    if "expected_value" in rule or "bboxes" in rule:
+        raise ValueError(
+            "Extract field rules no longer accept expected_value or bboxes. "
+            "Put the reference in expected_output and readings and locations in evidence[]."
+        )
+
+
 class ExtractFieldTestRule(BaseModel):
-    """Self-contained extract field test: value + evidence bboxes + verified flag."""
+    """Scoring settings and evidence for one extract field."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_rule_keys(cls, data: object) -> object:
+        if isinstance(data, Mapping):
+            reject_legacy_field_keys(data)
+        return data
 
     type: Literal["extract_field"] = "extract_field"
     id: str | None = Field(default=None, description="Optional stable identifier")
     field_path: str = Field(
         description=('Dotted + bracketed path into expected_output, e.g. "line_items[0].description".'),
-    )
-    expected_value: str | int | float | bool | None = Field(
-        default=None,
-        description="Expected primitive value for this field path",
-    )
-    bboxes: list[ExtractFieldBbox] = Field(
-        default_factory=list,
-        description="Zero or more evidence bboxes for this field (multi-line cells have multiple)",
     )
     verified: bool = Field(
         default=True,
@@ -186,10 +180,7 @@ class ExtractFieldTestRule(BaseModel):
     tags: list[str] = Field(default_factory=list, description="Optional per-rule tags")
     evidence: list[FieldEvidence] | None = Field(
         default=None,
-        description=(
-            "v0.2 evidence list: per-location (page, bbox, quote, value, coarse) entries. "
-            "When present, supersedes the legacy bboxes+expected_value pair for matching."
-        ),
+        description="Accepted readings and their supporting locations.",
     )
     comparator: ComparatorSpec | None = Field(
         default=None,
@@ -259,11 +250,6 @@ class ExtractFieldTestRule(BaseModel):
             "target answer. Open-ended fields are generative tasks, such as free-text summaries. "
             "This metadata does not change scoring."
         ),
-    )
-    max_evidence: int | None = Field(
-        default=None,
-        ge=1,
-        description="v0.2: cap on evidence list length (None = unlimited).",
     )
     iou_threshold: float | None = Field(
         default=None,
@@ -336,7 +322,10 @@ class ExtractTestCase(BaseTestCase):
             if isinstance(rule, ExtractFieldTestRule):
                 out.append(rule)
                 continue
-            if isinstance(rule, dict) and rule.get("type") == "extract_field":
+            # Validate field rules before the union can accept invalid ones as opaque dicts.
+            if isinstance(rule, dict) and (
+                rule.get("type") == "extract_field" or ("type" not in rule and "field_path" in rule)
+            ):
                 out.append(ExtractFieldTestRule.model_validate(rule))
                 continue
             out.append(rule)
@@ -352,23 +341,5 @@ class ExtractTestCase(BaseTestCase):
 TestCase = ExtractTestCase
 
 
-def iter_rule_evidence(rule: ExtractFieldTestRule) -> list[FieldEvidence]:
-    """Normalize legacy bboxes/expected_value or v0.2 evidence list into FieldEvidence entries.
-
-    Single normalization point — every metric path consumes this. When ``rule.evidence`` is
-    set, returns it verbatim. Otherwise synthesizes one entry per legacy ``ExtractFieldBbox``
-    using ``rule.expected_value``, with ``coarse=False``. Returns an empty list when the rule
-    has neither (in which case M1 falls back to comparing ``rule.expected_value`` directly).
-    """
-    if rule.evidence is not None:
-        return list(rule.evidence)
-    return [
-        FieldEvidence(
-            page=bbox.page,
-            bbox=list(bbox.bbox),
-            quote=None,
-            value=rule.expected_value,
-            coarse=False,
-        )
-        for bbox in rule.bboxes
-    ]
+def iter_rule_evidence(rule: ExtractFieldTestRule) -> Sequence[FieldEvidence]:
+    return list(rule.evidence) if rule.evidence is not None else []
