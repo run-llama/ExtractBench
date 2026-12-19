@@ -2184,6 +2184,73 @@ def _three_line_rules() -> list[ExtractFieldTestRule]:
     )
 
 
+def test_bbox_area_scores_weight_fields_equally_and_count_missing_citations() -> None:
+    expected = {"large": 1, "small": 2, "missing": 3, "wrong": 4, "page_only": 5}
+    rules = [
+        _rule("large", 1, page=1, bbox=[0, 0, 1, 1]),
+        _rule("small", 2, page=1, bbox=[0, 0, 0.1, 0.1]),
+        _rule("missing", 3, page=1, bbox=_L1),
+        _rule("wrong", 4, page=1, bbox=_L1),
+        _rule("page_only", 5, page=1),
+    ]
+    metrics = compute_unified_evidence_metrics(
+        expected,
+        {**expected, "wrong": 99},
+        rules,
+        [
+            {"field_path": "large", "page": 1, "bbox": [0, 0, 0.5, 1]},
+            {"field_path": "small", "page": 1, "bbox": [0, 0, 0.4, 0.1]},
+            {"field_path": "wrong", "page": 1, "bbox": _L1},
+        ],
+    )
+    assert _val(metrics, "extract_unified_bbox_precision") == pytest.approx((1 + 0.25) / 3)
+    assert _val(metrics, "extract_unified_bbox_recall") == pytest.approx((0.5 + 1) / 3)
+
+
+def test_bbox_area_counts_overlaps_once_and_charges_wrong_page_area() -> None:
+    expected = {"as_of": "n"}
+    metrics = compute_unified_evidence_metrics(
+        expected,
+        expected,
+        _three_line_rules(),
+        [
+            {"field_path": "as_of", "page": 1, "bbox": _L1},
+            {"field_path": "as_of", "page": 1, "bbox": _L1},
+            {"field_path": "as_of", "page": 1, "bbox": _L3},
+            {"field_path": "as_of", "page": 2, "bbox": _L3},
+        ],
+    )
+    assert _val(metrics, "extract_unified_bbox_precision") == pytest.approx(2 / 3)
+    assert _val(metrics, "extract_unified_bbox_recall") == pytest.approx(2 / 3)
+
+
+def test_bbox_area_only_uses_eligible_locations_and_accepts_repeated_sources() -> None:
+    rules = _wrapped_rules(
+        FieldEvidence(page=1, bbox=_L1, min=1, max=3),
+        FieldEvidence(page=2, bbox=_L1, min=1, max=3),
+        FieldEvidence(page=3, bbox=_L1, min=4, max=6),
+        FieldEvidence(page=4, bbox=_L1),
+    )
+    metrics = compute_unified_evidence_metrics(
+        {"as_of": 1},
+        {"as_of": 2},
+        rules,
+        [{"field_path": "as_of", "page": page, "bbox": _L1} for page in (1, 3, 4)],
+    )
+    assert _val(metrics, "extract_unified_bbox_precision") == pytest.approx(2 / 3)
+    assert _val(metrics, "extract_unified_bbox_recall") == pytest.approx(1)
+
+
+def test_bbox_area_omitted_when_only_matching_reading_is_page_only() -> None:
+    metrics = compute_unified_evidence_metrics(
+        {"as_of": "A"},
+        {"as_of": "B"},
+        _wrapped_rules(FieldEvidence(page=1, bbox=_L1, value="A"), FieldEvidence(page=2, value="B")),
+    )
+    assert _val(metrics, "extract_unified_bbox_precision") is None
+    assert _val(metrics, "extract_unified_bbox_recall") is None
+
+
 def test_envelope_requires_the_whole_wrapped_value() -> None:
     """Per-line entries plus a coarse envelope are an AND: a citation of one
     line, or of two of three lines, is not grounded; one box around the value

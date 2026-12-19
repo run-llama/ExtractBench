@@ -8,6 +8,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Added
 
+- `--auxiliary-metrics` now reports [box area precision and recall](docs/advanced-usage.md#box-area-precision-and-recall) for correct values with box evidence. Leaderboard scoring is unchanged.
 - Each numeric evidence entry can specify inclusive `min` and `max` bounds with or without an explicit value. Equal endpoints behave like an exact answer. Value F1 and row alignment accept any matching reading once per cell. Grounding uses the locations for those readings and shared evidence.
 
 ### Changed

@@ -125,6 +125,8 @@ from extract_bench.evaluation.metrics.extract.field_exclusions import (
     project_evaluation_fields,
 )
 from extract_bench.evaluation.metrics.extract.json_subset_match import normalize_date_string
+from extract_bench.evaluation.metrics.field_grounding.core import BBox as GroundingBox
+from extract_bench.evaluation.metrics.field_grounding.core import compute_standard_iou_metrics
 from extract_bench.inference.providers.extract.citations import format_field_path
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import (
     resolve_refs,
@@ -404,6 +406,49 @@ def configured_cell_match(
 
 
 @dataclass
+class _BBoxArea:
+    """One contribution per aligned, value-correct field with eligible box evidence."""
+
+    fields: int = 0
+    precision_sum: float = 0.0
+    recall_sum: float = 0.0
+
+    def add(self, locations: Sequence[ValueEvidence], pred: Sequence[PageBBox]) -> None:
+        targets = [target for group in locations for target in group.targets]
+        if len(targets) == 0:
+            return
+        self.fields += 1
+        if len(pred) == 0:
+            return
+
+        # A single box pair needs no rectangle union.
+        if len(targets) == 1 and len(targets[0][2]) == 0 and len(pred) == 1:
+            page, box, _ = targets[0]
+            pred_page, citation = pred[0]
+            if pred_page == page:
+                self.precision_sum += contained_fraction_xywh(citation, box)
+                self.recall_sum += contained_fraction_xywh(box, citation)
+            return
+
+        # Recall needs only one occurrence. Precision accepts every valid
+        # occurrence, counting overlaps once and charging extra cited pages.
+        citations = [GroundingBox(page=page, bbox=box) for page, box in pred]
+        eligible: list[GroundingBox] = []
+        best_recall = 0.0
+        for page, box, parts in targets:
+            region = [GroundingBox(page=page, bbox=b) for b in (parts if len(parts) > 0 else (box,))]
+            eligible.extend(region)
+            overlap = compute_standard_iou_metrics(region, citations)
+            if overlap.gt_area > 0:
+                best_recall = max(best_recall, overlap.intersection_area / overlap.gt_area)
+        if len(targets) > 1:
+            overlap = compute_standard_iou_metrics(eligible, citations)
+        if overlap.pred_area > 0:
+            self.precision_sum += min(1.0, overlap.intersection_area / overlap.pred_area)
+        self.recall_sum += min(1.0, best_recall)
+
+
+@dataclass
 class _Counts:
     """Pooled tp/denominator counts for value and grounded scoring."""
 
@@ -427,6 +472,7 @@ class _Counts:
     p_claims: int = 0  # predicted page claims on cells aligned to a page-bearing GT cell (page precision denom)
     expected_rows: int = 0
     predicted_rows: int = 0
+    bbox_area: _BBoxArea | None = None
 
 
 def path_leaf(path: str) -> str:
@@ -1138,6 +1184,8 @@ class Scorer:
                 boxed, paged = self._match_grounding(pred_path, locations)
                 c.g_correct += int(boxed)
                 c.p_correct += int(paged)
+                if c.bbox_area is not None:
+                    c.bbox_area.add(locations, self._pred_boxes.get(pred_path, ()))
         if self._cells is not None or self._diagnostics is not None:
             cell = self._graded_cell(gt_path, pred_path, field, matched, paged, boxed) if ground else None
             if self._cells is not None and cell is not None:
@@ -1814,9 +1862,14 @@ class Scorer:
         self._score_scalar_cell(gt_path, pred_path, ev, av, c, ground=ground)
 
     def score_root(
-        self, expected: Mapping[str, Any], actual: Mapping[str, Any], schema_props: Mapping[str, Any]
+        self,
+        expected: Mapping[str, Any],
+        actual: Mapping[str, Any],
+        schema_props: Mapping[str, Any],
+        *,
+        include_bbox_area: bool = False,
     ) -> _Counts:
-        c = _Counts()
+        c = _Counts(bbox_area=_BBoxArea() if include_bbox_area else None)
         # Schema names first: a defaulted field omitted on both sides must still
         # compare. Only schema keys earn recall; an off-schema root key is one
         # opaque predicted cell, nested ones are ignored (#94).
@@ -2120,6 +2173,9 @@ def compute_unified_evidence_metrics(
     ``grounding_diagnostics`` adds the aligned paths, eligible locations and IoU
     for detailed reporting, including annotations without a grading claim.
 
+    ``include_grounding_pr`` also enables continuous bbox precision and recall
+    over correct readings with eligible box evidence.
+
     ``value_cells`` collects every Value-F1 leaf, including one-sided misses
     and cells with no citations. Paths address the normalized scoring inputs.
     """
@@ -2186,7 +2242,7 @@ def compute_unified_evidence_metrics(
         value_cells=value_cells,
         evidence_targets=ev_targets,
         ordered_arrays=_ordered_record_paths(field_rules, resolved),
-    ).score_root(expected, actual, schema_props)
+    ).score_root(expected, actual, schema_props, include_bbox_area=include_grounding_pr)
     if c.expected == 0 and c.predicted == 0:
         return []
 
@@ -2255,4 +2311,17 @@ def compute_unified_evidence_metrics(
                 ]
             )
         metrics.append(MetricValue(metric_name="extract_unified_grounded_f1", value=gf1, metadata=meta))
+    area = c.bbox_area
+    if area is not None and area.fields > 0:
+        for name, total in (
+            ("extract_unified_bbox_precision", area.precision_sum),
+            ("extract_unified_bbox_recall", area.recall_sum),
+        ):
+            metrics.append(
+                MetricValue(
+                    metric_name=name,
+                    value=total / area.fields,
+                    metadata={"score_sum": total, "score_count": area.fields},
+                ),
+            )
     return metrics
