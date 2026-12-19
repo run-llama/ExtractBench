@@ -127,8 +127,8 @@ does so at 50 MB or above. An explicit byte-size rejection on the original PDF c
 compression retry, including on OpenAI-compatible gateways. Compression and verification count
 toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
 
-Install libjpeg-turbo's `jpegtran` for embedded JPEG optimization. The runner verifies the repacked
-PDF against the original and records both hashes and preparation time under `pdf_preflight`.
+The runner needs libjpeg-turbo's `jpegtran` only when it must shrink embedded JPEGs to meet the byte
+limit. It verifies the repacked PDF and records both hashes and preparation time under `pdf_preflight`.
 
 ### Coding-agent setup
 
