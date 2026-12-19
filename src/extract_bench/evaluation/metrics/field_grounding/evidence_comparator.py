@@ -144,15 +144,6 @@ def _boolean(expected: Any, actual: Any) -> ValueComparison:
     return ValueComparison(passed, 1.0 if passed else 0.0, "boolean", "pass" if passed else "boolean_mismatch")
 
 
-def parse_match_by_keys(key_spec: str) -> list[str]:
-    """Split a ``match_by:`` key spec into identity keys.
-
-    The GT builder emits composite identities as a comma-joined list
-    (``match_by:cusip,title_of_class``).
-    """
-    return [key.strip() for key in key_spec.split(",") if key.strip()]
-
-
 def _parse_number(value: Any) -> float | None:
     if isinstance(value, bool) or value is None:
         return None

@@ -7,7 +7,6 @@ from collections.abc import Collection, Mapping, MutableSet, Sequence
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import unwrap_value
-from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import parse_match_by_keys
 from extract_bench.inference.providers.extract.table_codegen.schema_utils import resolve_refs, schema_properties
 from extract_bench.test_cases.schema import ExtractFieldTestRule
 
@@ -239,8 +238,9 @@ def validate_matching_exclusions(rules: Sequence[ExtractFieldTestRule]) -> None:
             raise ValueError(f"{declaration} references excluded fields: {conflicts}")
 
     for rule in rules:
-        if rule.structural is None or not rule.structural.startswith("match_by:"):
+        keys = rule.match_by_keys
+        if len(keys) == 0:
             continue
         array_path = _INDEX.sub("", rule.field_path).replace("[]", "")
-        for key in parse_match_by_keys(rule.structural.split(":", 1)[1]):
+        for key in keys:
             check_key(f"{array_path}.{key}", f"match_by at {rule.field_path!r}")

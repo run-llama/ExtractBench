@@ -7,7 +7,7 @@ package's metric selection, adds its own metrics, and builds its own result —
 without either side having to copy the other's metric wiring.
 """
 
-from collections.abc import MutableSequence
+from collections.abc import MutableSequence, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
@@ -30,9 +30,6 @@ from extract_bench.evaluation.metrics.extract.list_unwrap import ListPredictionN
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     ValueCell,
     compute_unified_evidence_metrics,
-)
-from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import (
-    parse_match_by_keys,
 )
 from extract_bench.evaluation.scoring_windows import SCORING_WINDOWS_MS, ScoringWindowValues, windowed_metrics
 from extract_bench.evaluation.stats import build_operational_stats
@@ -452,7 +449,7 @@ class ExtractEvaluator(BaseEvaluator):
         )
 
 
-def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tuple[str, ...], list[str]]:
+def _identity_keys_by_path(field_rules: Sequence[ExtractFieldTestRule]) -> dict[tuple[str, ...], list[str]]:
     """Dataset-declared identity keys per array path, from ``match_by`` rules.
 
     Keys are dict-key path tuples (``("line_items",)``); array parents whose
@@ -461,11 +458,8 @@ def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tupl
     """
     identity_keys: dict[tuple[str, ...], list[str]] = {}
     for rule in field_rules:
-        structural = rule.structural or ""
-        if not structural.startswith("match_by:"):
-            continue
-        keys = parse_match_by_keys(structural.split(":", 1)[1])
-        if not keys:
+        keys = rule.match_by_keys
+        if len(keys) == 0:
             continue
         try:
             tokens = parse_field_path(rule.field_path)
@@ -473,5 +467,5 @@ def _identity_keys_by_path(field_rules: list[ExtractFieldTestRule]) -> dict[tupl
             continue
         if any(isinstance(token, int) for token in tokens):
             continue
-        identity_keys[tuple(str(token) for token in tokens)] = keys
+        identity_keys[tuple(str(token) for token in tokens)] = list(keys)
     return identity_keys
