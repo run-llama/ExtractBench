@@ -28,7 +28,7 @@ uv run extract-bench run <pipeline_name>
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
-| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the original PDF via Document QnA, with provider-default reasoning. Uses `MISTRAL_API_KEY`. [Setup](#mistral-api). |
+| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. [Setup](#mistral-api) |
 | `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | one-shot vision (rasterized pages), json_object mode, thinking off; uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
@@ -122,31 +122,17 @@ cp .env.example .env
 
 ### Mistral API
 
-Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`. Both pipelines
-send the full PDF as an inline `document_url` in a streamed Chat Completions request.
-Mistral runs OCR server-side and passes the extracted text and images to the model. Mistral 5 controls
-sampling temperature through its reasoning setting. [Oversized PDF preflight](#oversized-pdf-preflight)
-applies Mistral's 50 MB limit.
-[Mistral Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna)
-
-The cost estimate uses reported chat usage at the [preview token rates](https://mistral.ai/fr/news/mistral-5/).
+Set `MISTRAL_API_KEY` in `.env` and install the runner with `uv sync --extra openai`.
 
 ### Oversized PDF preflight
 
-Mistral Document QnA, first-party OpenAI Responses, and Gemini repack oversized PDFs during the
-timed extraction attempt. Mistral and Gemini allow 50,000,000 bytes, and OpenAI requires files
-smaller than 50 MB on api.openai.com. These routes send PDFs within their limits as-is on the first
-attempt. OpenAI-compatible gateways start with the original PDF. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
+Mistral and Gemini losslessly compress PDFs over 50 MB before upload. First-party OpenAI Responses
+does so at 50 MB or above. An explicit byte-size rejection on the original PDF can trigger one
+compression retry, including on OpenAI-compatible gateways. Compression and verification count
+toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
 
-An explicit file or request byte-size rejection can trigger one lossless retry from the
-original PDF with the full schema. Page and context limits follow each provider's usual error
-handling. An oversized PDF that cannot be repacked to the documented limit reports a size failure.
-
-Install libjpeg-turbo's `jpegtran` for PDFs that need embedded JPEG optimization. Mistral can
-also use arithmetic JPEG coding when Huffman coding is insufficient. The repacker checks page count,
-geometry, text, and rendered pixels. Each attempt keeps its copy in a temporary directory and records
-the two hashes, sizes, and elapsed preparation time under `pdf_preflight`. The scorer uses the original
-document and annotations.
+Install libjpeg-turbo's `jpegtran` for embedded JPEG optimization. The runner verifies the repacked
+PDF against the original and records both hashes and preparation time under `pdf_preflight`.
 
 ### Coding-agent setup
 
