@@ -99,9 +99,9 @@ def _thresholds_with_observed_confidences(
     rows: list[Any],
     thresholds: tuple[float, ...],
 ) -> tuple[float, ...]:
-    observed = {
-        round(float(confidence), 6) for row in rows if (confidence := _row_value(row, "confidence")) is not None
-    }
+    # Observed confidences stay exact: _threshold_rows compares unrounded scores, so a
+    # rounded-up threshold would exclude the very row it was built from.
+    observed = {float(confidence) for row in rows if (confidence := _row_value(row, "confidence")) is not None}
     requested = {round(float(threshold), 6) for threshold in thresholds}
     return tuple(sorted(observed | requested))
 
