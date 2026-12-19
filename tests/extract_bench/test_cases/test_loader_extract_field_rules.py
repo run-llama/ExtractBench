@@ -61,6 +61,18 @@ def test_loader_rejects_obsolete_field_options(
         load_test_case(pdf)
 
 
+def test_untyped_field_rule_cannot_silently_drop_obsolete_boxes(tmp_path: Path) -> None:
+    pdf = _write_doc(tmp_path)
+    payload = {
+        "data_schema": {"type": "object"},
+        "expected_output": {"total": 10},
+        "test_rules": [{"field_path": "total", "bboxes": [{"page": 1, "bbox": [0, 0, 1, 1]}]}],
+    }
+    pdf.with_suffix(".test.json").write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="bboxes"):
+        load_test_case(pdf)
+
+
 def test_release_filter_cannot_silently_strip_grounding_boxes() -> None:
     rules = {"total": {"bboxes": [{"page": 1, "bbox": [0, 0, 1, 1]}]}}
     with pytest.raises(ValueError, match="evidence"):

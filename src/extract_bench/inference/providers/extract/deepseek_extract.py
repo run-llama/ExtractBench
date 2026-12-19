@@ -47,19 +47,7 @@ from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
-
-_DEEPSEEK_BASE_URL = "https://api.deepseek.com"
-_FIREWORKS_BASE_URL = "https://api.fireworks.ai/inference/v1"
-_FIREWORKS_DEEPSEEK_V4_FLASH_MODEL = "accounts/fireworks/models/deepseek-v4-flash"
-_FIREWORKS_DEEPSEEK_V4_PRO_MODEL = "accounts/fireworks/models/deepseek-v4-pro"
-
-# USD per million tokens: input, cached input, output.
-_DEEPSEEK_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "deepseek-v4-flash": (0.14, 0.0028, 0.28),
-    "deepseek-v4-pro": (0.435, 0.003625, 0.87),
-    _FIREWORKS_DEEPSEEK_V4_FLASH_MODEL: (0.21, 0.045, 0.42),
-    _FIREWORKS_DEEPSEEK_V4_PRO_MODEL: (1.74, 0.15, 3.48),
-}
+from extract_bench.utils.model_prices import DEEPSEEK_BASE_URL, DEEPSEEK_EXTRACT_PRICING_PER_M, FIREWORKS_BASE_URL
 
 
 @register_provider("deepseek_extract")
@@ -75,7 +63,7 @@ class DeepSeekExtractProvider(Provider):
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         self._base_url: str = self.base_config.get(
             "base_url",
-            _FIREWORKS_BASE_URL if self._model.startswith("accounts/fireworks/models/") else _DEEPSEEK_BASE_URL,
+            FIREWORKS_BASE_URL if self._model.startswith("accounts/fireworks/models/") else DEEPSEEK_BASE_URL,
         )
         self._uses_fireworks = "fireworks.ai" in self._base_url
         self._api_key = self.base_config.get("api_key") or os.getenv("DEEPSEEK_API_KEY")
@@ -116,7 +104,7 @@ class DeepSeekExtractProvider(Provider):
     @staticmethod
     def _pricing_for_model(model: str) -> tuple[float, float, float]:
         matches = [
-            (prefix, rates) for prefix, rates in _DEEPSEEK_EXTRACT_PRICING_PER_M.items() if model.startswith(prefix)
+            (prefix, rates) for prefix, rates in DEEPSEEK_EXTRACT_PRICING_PER_M.items() if model.startswith(prefix)
         ]
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 

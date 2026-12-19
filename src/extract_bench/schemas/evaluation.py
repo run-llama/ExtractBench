@@ -14,8 +14,6 @@ from typing import Any
 from parse_bench.schemas.evaluation import MetricValue, RunStat
 from pydantic import BaseModel, Field
 
-from extract_bench.schemas.metrics import ConfusionMatrixMetrics
-
 __all__ = ["EvaluationResult", "EvaluationSummary", "MetricValue", "RunStat"]
 
 
@@ -41,7 +39,7 @@ class EvaluationResult(BaseModel):
     test_id: str = Field(description="Test case identifier")
     example_id: str = Field(description="Example identifier from inference result")
     pipeline_name: str = Field(description="Pipeline that produced the result")
-    product_type: str = Field(description="Product type (extract, parse, etc.)")
+    product_type: str = Field(description="Product type")
     success: bool = Field(description="Whether evaluation succeeded")
     metrics: list[MetricValue] = Field(default_factory=list, description="List of metric scores")
     diagnostic_metrics: list[MetricValue] = Field(
@@ -87,10 +85,6 @@ class EvaluationSummary(BaseModel):
     )
     per_example_results: list[EvaluationResult] = Field(
         default_factory=list, description="Individual evaluation results"
-    )
-    confusion_matrix: ConfusionMatrixMetrics | None = Field(
-        default=None,
-        description=("Confusion matrix for layout detection evaluations (computed during evaluation)"),
     )
     started_at: datetime = Field(default_factory=datetime.now, description="When evaluation started")
     completed_at: datetime | None = Field(default=None, description="When evaluation completed")

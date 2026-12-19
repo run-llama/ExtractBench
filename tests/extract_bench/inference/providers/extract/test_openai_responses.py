@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -8,6 +9,10 @@ import pytest
 
 pytest.importorskip("openai", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
+import httpx
+from openai import APIStatusError
+
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA
 from extract_bench.evaluation.stats import build_operational_stats
 from extract_bench.inference.providers.extract import openai_responses
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -81,6 +86,73 @@ class _FakeFiles:
 
     def delete(self, file_id: str, **kwargs: Any) -> None:
         pass
+
+
+@pytest.mark.parametrize(
+    ("base_url", "reject_original", "uploads"),
+    [
+        (None, False, ("document.pdf",)),
+        ("https://api.openai.com/v1", False, ("document.pdf",)),
+        ("http://gateway.invalid/openai/v1", False, ("original.pdf",)),
+        ("http://gateway.invalid/openai/v1", True, ("original.pdf", "document.pdf")),
+    ],
+)
+def test_openai_gateway_uses_prepared_pdf_only_after_upload_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    base_url: str | None,
+    reject_original: bool,
+    uploads: tuple[str, ...],
+) -> None:
+    if base_url is None:
+        monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    else:
+        monkeypatch.setenv("OPENAI_BASE_URL", base_url)
+    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
+    source = tmp_path / "original.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        for _ in range(2):
+            page = pdf.add_blank_page(page_size=(72, 72))
+            page.Contents = pikepdf.Stream(pdf, b"q Q\n" * 4000)
+        pdf.save(source, compress_streams=False)
+    monkeypatch.setattr(openai_responses, "FIFTY_MB", source.stat().st_size // 2)
+
+    class Files(_FakeFiles):
+        def create(self, **kwargs: Any) -> Any:
+            result = super().create(**kwargs)
+            if reject_original and Path(kwargs["file"].name) == source:
+                response = httpx.Response(413, request=httpx.Request("POST", "http://gateway.invalid/openai/v1/files"))
+                raise APIStatusError("Payload too large", response=response, body=None)
+            return result
+
+    files = Files()
+    monkeypatch.setattr(
+        openai_responses,
+        "OpenAI",
+        lambda **_: SimpleNamespace(responses=_FakeResponses(), files=files),
+    )
+    pipeline = PipelineSpec(
+        pipeline_name="preflight",
+        provider_name="openai_extract",
+        product_type=ProductType.EXTRACT,
+        config={"api_key": "test"},
+    )
+    provider = openai_responses.OpenAIResponsesExtractProvider(pipeline.provider_name, pipeline.config)
+    raw = provider.run_inference(
+        pipeline,
+        InferenceRequest(
+            example_id="invoice",
+            source_file_path=str(source),
+            product_type=ProductType.EXTRACT,
+            schema_override={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
+        ),
+    )
+
+    assert tuple(Path(upload["file"].name).name for upload in files.created) == uploads
+    assert (PDF_PREFLIGHT_METADATA in raw.raw_output) is ("document.pdf" in uploads)
+    if reject_original:
+        assert raw.raw_output["pages_truncated"] == 0
+        assert raw.raw_output.get("truncated", False) is False
 
 
 class _FakeParseSource:

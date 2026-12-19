@@ -25,11 +25,6 @@ from extract_bench.inference.providers.base import (
     ProviderTransientError,
 )
 from extract_bench.inference.providers.extract.chat_stream import read_chat_stream
-from extract_bench.inference.providers.extract.codex_deepseek_extract import (
-    _GLM_5_2_MODEL,
-    _GLM_API_BASE_URL,
-    _GLM_EXTRACT_PRICING_PER_M,
-)
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -47,13 +42,14 @@ from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import FIREWORKS_BASE_URL, GLM_EXTRACT_PRICING_PER_M, GLM_MODEL
 
 
 @register_provider("glm_extract")
 class GLMExtractProvider(Provider):
     """Structured extraction through the GLM 5.2 OpenAI-compatible endpoint."""
 
-    DEFAULT_MODEL = _GLM_5_2_MODEL
+    DEFAULT_MODEL = GLM_MODEL
     DEFAULT_MAX_TOKENS = None
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
@@ -66,7 +62,7 @@ class GLMExtractProvider(Provider):
             raise ProviderConfigError("GLM API key is required for glm_extract.")
 
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
-        self._base_url: str = self.base_config.get("base_url", _GLM_API_BASE_URL)
+        self._base_url: str = self.base_config.get("base_url", FIREWORKS_BASE_URL)
         self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
@@ -99,7 +95,7 @@ class GLMExtractProvider(Provider):
 
     @staticmethod
     def _pricing_for_model(model: str) -> tuple[float, float, float]:
-        matches = [(prefix, rates) for prefix, rates in _GLM_EXTRACT_PRICING_PER_M.items() if model.startswith(prefix)]
+        matches = [(prefix, rates) for prefix, rates in GLM_EXTRACT_PRICING_PER_M.items() if model.startswith(prefix)]
         return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:

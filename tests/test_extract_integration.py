@@ -1,21 +1,19 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from extract_bench.evaluation.evaluators.extract import ExtractEvaluator
-from extract_bench.evaluation.evaluators.parse import ParseEvaluator
 from extract_bench.evaluation.runner import _evaluate_single_worker
 from extract_bench.schemas.evaluation import EvaluationResult
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
-from extract_bench.schemas.parse_output import ParseOutput
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.test_cases import filter_verified_test_rules, load_test_cases
-from extract_bench.test_cases.schema import ExtractTestCase, ParseTestCase
+from extract_bench.test_cases import load_test_cases
+from extract_bench.test_cases.schema import ExtractTestCase
 
 
 def _extract_schema() -> dict:
@@ -169,62 +167,6 @@ def test_extract_evaluator_emits_unified_value_metrics(tmp_path: Path) -> None:
     assert evaluated.job_id == "ext-123"
 
 
-def test_verified_only_filter_removes_unverified_rules_generically(tmp_path: Path) -> None:
-    case = ParseTestCase(
-        test_id="docs/payroll_7",
-        group="docs",
-        file_path=tmp_path / "payroll_7.pdf",
-        test_rules=[
-            {"type": "present", "text": "keep me"},
-            {"type": "present", "text": "drop me", "verified": False},
-        ],
-    )
-
-    filtered = filter_verified_test_rules(case)
-
-    assert filtered.test_rules is not None
-    assert len(filtered.test_rules) == 1
-    assert filtered.test_rules[0].get("text") == "keep me"
-
-
-def test_mixed_annotations_count_only_parse_rules_in_parse_pass_rate(tmp_path: Path) -> None:
-    case = ParseTestCase.model_validate(
-        {
-            "test_id": "docs/invoice",
-            "group": "docs",
-            "file_path": tmp_path / "invoice.pdf",
-            "test_rules": [
-                {"type": "present", "text": "Invoice"},
-                {"type": "extract_field", "field_path": "invoice.number", "evidence": [{"value": "INV-001"}]},
-            ],
-        },
-    )
-    now = datetime.now(tz=UTC)
-    result = InferenceResult(
-        request=InferenceRequest(
-            example_id=case.test_id,
-            source_file_path=str(case.file_path),
-            product_type=ProductType.PARSE,
-        ),
-        pipeline_name="test_parse_pipeline",
-        product_type=ProductType.PARSE,
-        raw_output={},
-        output=ParseOutput(
-            example_id=case.test_id,
-            pipeline_name="test_parse_pipeline",
-            markdown="Invoice INV-001 2026-05-01",
-        ),
-        started_at=now,
-        completed_at=now,
-        latency_in_ms=0,
-    )
-
-    evaluated = ParseEvaluator().evaluate(result, case)
-    pass_rate = next(metric for metric in evaluated.metrics if metric.metric_name == "rule_pass_rate")
-    assert pass_rate.metadata["total"] == 1
-    assert pass_rate.value == 1.0
-
-
 def test_public_extract_pipelines_registered() -> None:
     from extract_bench.inference.pipelines import get_pipeline
 
@@ -281,9 +223,6 @@ def test_verified_only_excludes_uncited_unverified_field_from_grounded_recall(
     worker_result = _evaluate_single_worker(
         result.model_dump(),
         case.model_dump(),
-        "extract",
-        False,
-        "extract",
         verified_only=verified_only,
         auxiliary_metrics=True,
     )

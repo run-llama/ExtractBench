@@ -14,13 +14,7 @@ from extract_bench.analysis.grounding_annotations import (
     load_gt_grounding_annotations,
     load_pred_grounding_citations,
 )
-
-# Metric mapping for different product types
-COMPARISON_METRIC_MAP: dict[str, str] = {
-    "extract": "extract_unified_value_f1",
-    "parse": "normalized_text_score",
-    "layout_detection": "mAP@[.50:.95]",
-}
+from extract_bench.analysis.metric_definitions import EXTRACT_DEFAULT_METRIC
 
 
 def load_evaluation_report(pipeline_path: Path) -> dict | None:
@@ -162,26 +156,6 @@ def get_directory_suffix(pipeline_dir: Path) -> str:
     return str(pipeline_dir)
 
 
-def get_predictions_from_inference(inference: dict | None) -> list[dict] | None:
-    """Extract predictions as list of dicts from inference result."""
-    if not inference:
-        return None
-    output = inference.get("output")
-    if not output:
-        return None
-    core_predictions = output.get("core_predictions")
-    if not core_predictions:
-        return None
-    return [
-        {
-            "bbox": p.get("bbox"),
-            "class": p.get("core_class"),
-            "score": p.get("score"),
-        }
-        for p in core_predictions
-    ]
-
-
 def compare_pipelines(
     path_a: Path,
     path_b: Path,
@@ -201,7 +175,7 @@ def compare_pipelines(
         - pipeline_a_only: Results only in pipeline A
         - pipeline_b_only: Results only in pipeline B
         - stats: Summary statistics
-        - product_type: The detected product type
+        - product_type: Extract
         - comparison_metric: The metric used for comparison
     """
     path_a = Path(path_a)
@@ -220,13 +194,7 @@ def compare_pipelines(
     results_a = {r["test_id"]: r for r in report_a.get("per_example_results", [])}
     results_b = {r["test_id"]: r for r in report_b.get("per_example_results", [])}
 
-    # Detect product type from first result
-    product_type = "extract"
-    if results_a:
-        first_result = next(iter(results_a.values()))
-        product_type = first_result.get("product_type", "extract").lower()
-
-    comparison_metric = COMPARISON_METRIC_MAP.get(product_type, "accuracy")
+    comparison_metric = EXTRACT_DEFAULT_METRIC
 
     # Compare matched results
     matched_results: list[dict[str, Any]] = []
@@ -276,27 +244,15 @@ def compare_pipelines(
                 },
             }
 
-            # Add product-type-specific output data
-            if product_type == "layout_detection":
-                comparison["pipeline_a"]["predictions"] = get_predictions_from_inference(inference_a)
-                comparison["pipeline_b"]["predictions"] = get_predictions_from_inference(inference_b)
-                # GT annotations would need test case loading which we skip for now
-                comparison["gt_annotations"] = None
-            elif product_type == "extract":
-                output_a = inference_a.get("output", {}) if inference_a else {}
-                output_b = inference_b.get("output", {}) if inference_b else {}
-                comparison["pipeline_a"]["output"] = output_a.get("extracted_data")
-                comparison["pipeline_b"]["output"] = output_b.get("extracted_data")
-                comparison["pipeline_a"]["field_citations"] = normalize_field_citations_for_overlay(inference_a)
-                comparison["pipeline_b"]["field_citations"] = normalize_field_citations_for_overlay(inference_b)
-                comparison["gt_annotations"] = normalize_gt_evidence_for_overlay(
-                    load_test_json_for_overlay(test_cases_dir, test_id)
-                )
-            elif product_type == "parse":
-                output_a = inference_a.get("output", {}) if inference_a else {}
-                output_b = inference_b.get("output", {}) if inference_b else {}
-                comparison["pipeline_a"]["output"] = output_a.get("markdown")
-                comparison["pipeline_b"]["output"] = output_b.get("markdown")
+            output_a = inference_a.get("output", {}) if inference_a else {}
+            output_b = inference_b.get("output", {}) if inference_b else {}
+            comparison["pipeline_a"]["output"] = output_a.get("extracted_data")
+            comparison["pipeline_b"]["output"] = output_b.get("extracted_data")
+            comparison["pipeline_a"]["field_citations"] = normalize_field_citations_for_overlay(inference_a)
+            comparison["pipeline_b"]["field_citations"] = normalize_field_citations_for_overlay(inference_b)
+            comparison["gt_annotations"] = normalize_gt_evidence_for_overlay(
+                load_test_json_for_overlay(test_cases_dir, test_id)
+            )
 
             # Determine comparison category
             if metric_a is not None and metric_b is not None:
@@ -352,7 +308,7 @@ def compare_pipelines(
         "pipeline_b_only": len(pipeline_b_only),
         "pipeline_a_name": pipeline_a_name,
         "pipeline_b_name": pipeline_b_name,
-        "product_type": product_type,
+        "product_type": "extract",
         "comparison_metric": comparison_metric,
     }
 
@@ -361,7 +317,7 @@ def compare_pipelines(
         "pipeline_a_only": pipeline_a_only,
         "pipeline_b_only": pipeline_b_only,
         "stats": stats,
-        "product_type": product_type,
+        "product_type": "extract",
         "comparison_metric": comparison_metric,
         "original_base_path": str(test_cases_dir) if test_cases_dir else "",
     }

@@ -13,7 +13,6 @@ from pydantic import BaseModel, Field
 import extract_bench
 from extract_bench import extensions
 from extract_bench.cli import BenchCLI
-from extract_bench.evaluation.layout_adapters.registry import resolve_layout_provider_name
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
     GradedCell,
     compute_unified_evidence_metrics,
@@ -112,21 +111,6 @@ def test_builtin_outputs_still_dispatch() -> None:
         _result({"task_type": "nope", "example_id": "e"})
     with pytest.raises(ValueError, match="built-in"):
         extensions.register_output_model("extract", _QAOutput)
-
-
-# --- pipeline resolver ------------------------------------------------------
-
-
-def test_register_pipeline_resolver_wins_over_package_registry() -> None:
-    spec = PipelineSpec(pipeline_name="harness_only_pipeline", provider_name="harness_provider", product_type="extract")
-
-    def _resolver(pipeline_name: str) -> PipelineSpec | None:
-        return spec if pipeline_name == "harness_only_pipeline" else None
-
-    extensions.register_pipeline_resolver(_resolver)
-    result = _result({"task_type": "extract", "example_id": "e", "pipeline_name": "harness_only_pipeline"})
-    result.pipeline_name = "harness_only_pipeline"
-    assert resolve_layout_provider_name(result) == "harness_provider"
 
 
 # --- graded cell side channel ----------------------------------------------

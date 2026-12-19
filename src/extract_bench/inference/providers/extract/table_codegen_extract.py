@@ -22,6 +22,10 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from parse_bench.inference.providers.parse.llamaparse_v2_normalization import (
+    extract_job_id_from_raw_payload,
+)
+
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
     COMPONENT_ID,
@@ -48,9 +52,6 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     pricing_for_model,
 )
 from extract_bench.inference.providers.parse.llamaparse import LlamaParseProvider
-from extract_bench.inference.providers.parse.llamaparse_v2_normalization import (
-    extract_job_id_from_raw_payload,
-)
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.parse_output import ParseOutput
 from extract_bench.schemas.pipeline import PipelineSpec

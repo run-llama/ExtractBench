@@ -88,6 +88,7 @@ class MyExtractProvider(Provider):
 
 Key conventions:
 
+- For direct model APIs, follow the [streaming, output budget, and cost conventions](../../docs/pipelines.md#direct-model-api-conventions).
 - **`extracted_data` is scored as-is.** Do not reshape, reorder, or "fix" it to look more like the ground truth — the metric handles ordering (arrays match as unordered sets) and an omitted key already scores as an explicit `null`. Repairing output here silently inflates the system's score.
 - **Empty output is a failure, not a zero-value success.** If the system returns nothing parseable, raise `ProviderPermanentError`. The evaluator scores failed documents as zero; swallowing the error hides it behind a misleadingly high success rate.
 - `FieldCitation` needs `field_path` (dotted path into the extracted JSON), `page` (1-indexed), and `bbox` as normalized COCO `[x, y, width, height]`. Convert the provider's coordinate system; if it only cites a page, leave `bbox=None` and the field still counts for page-level grounding.

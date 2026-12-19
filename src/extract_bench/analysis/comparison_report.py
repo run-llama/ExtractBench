@@ -148,7 +148,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
             row[key] = {**side, "all_metrics": [m for m in metrics if m["metric_name"] not in hidden]}
         matched_results.append(row)
     stats = comparison_data["stats"]
-    product_type = comparison_data.get("product_type", "extract")
     original_base_path = comparison_data.get("original_base_path", "")
     pdf_base_url = comparison_data.get("pdf_base_url", "")
 
@@ -168,7 +167,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
     html_content = _build_html(
         matched_results_sorted,
         stats,
-        product_type,
         comparison_metric,
         metric_display_name,
         pipeline_a_name,
@@ -189,7 +187,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
 def _build_html(
     matched_results: list[dict[str, Any]],
     stats: dict[str, Any],
-    product_type: str,
     comparison_metric: str,
     metric_display_name: str,
     pipeline_a_name: str,
@@ -215,7 +212,6 @@ def _build_html(
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
-    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     {comparison_report_style()}
 </head>
 <body>
@@ -263,7 +259,6 @@ def _build_html(
         const comparisonData = {json.dumps(matched_results)};
         const pipelineAName = {json.dumps(stats["pipeline_a_name"])};
         const pipelineBName = {json.dumps(stats["pipeline_b_name"])};
-        const productType = {json.dumps(product_type)};
         let comparisonMetric = {json.dumps(comparison_metric)};
         let metricDisplayName = {json.dumps(METRIC_DISPLAY_NAMES.get(comparison_metric, comparison_metric))};
         const originalBasePath = {json.dumps(original_base_path)};

@@ -128,11 +128,18 @@ def _request(tmp_path: Path) -> tuple[PipelineSpec, InferenceRequest]:
     return pipeline, request
 
 
-def test_registered_page_extract_2_pipeline() -> None:
-    pipeline = get_pipeline("pageindex_page_extract_2")
+@pytest.mark.parametrize(
+    ("pipeline_name", "model"),
+    [
+        ("pageindex_page_extract_2", "page-extract-2"),
+        ("pageindex_page_extract_2_pro", "page-extract-2-pro"),
+    ],
+)
+def test_registered_page_extract_2_pipelines(pipeline_name: str, model: str) -> None:
+    pipeline = get_pipeline(pipeline_name)
     assert pipeline.provider_name == "pageindex"
     assert pipeline.config == {
-        "model": "page-extract-2",
+        "model": model,
         "cite_sources": "box",
         "confidence_scores": True,
     }
@@ -398,3 +405,42 @@ def test_v2_sends_model_box_and_confidence_without_tier(monkeypatch: pytest.Monk
         "rows[1].item": (4, [0.1, 0.2, 0.2, 0.05], 0.92),
         "rows[1].amount": (4, [0.7, 0.2, 0.1, 0.05], 0.95),
     }
+
+
+def test_v2_pro_sends_model_box_and_confidence_without_tier(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("PAGEINDEX_API_KEY", "k")
+    prov = PageIndexExtractProvider(
+        "pageindex",
+        {"model": "page-extract-2-pro", "cite_sources": "box", "confidence_scores": True, "poll_interval": 0},
+    )
+    fake = _FakeSession()
+    fake.script[POLL] = [
+        _FakeResponse(
+            200,
+            {
+                "id": "job_1",
+                "status": "completed",
+                "doc_id": None,
+                "configuration": {"model": "page-extract-2-pro", "cite_sources": "box", "confidence_scores": True},
+                "extract_result": RESULT,
+                "extract_metadata": {"field_metadata": {"/rows/1/item": {"page": 4, "box": [0.1, 0.2, 0.3, 0.25]}}},
+                "usage": {"pages": 12, "credits": 144},
+            },
+        )
+    ]
+    prov._session = fake  # type: ignore[assignment]
+
+    raw = prov.run_inference(*_request(tmp_path))
+    assert fake.calls == [CREATE, POLL]
+    sent_conf = json.loads(fake.sent[0]["data"]["configuration"])
+    assert sent_conf == {
+        "data_schema": SCHEMA,
+        "model": "page-extract-2-pro",
+        "cite_sources": "box",
+        "confidence_scores": True,
+    }
+    assert "tier" not in sent_conf
+    assert raw.raw_output["model"] == "page-extract-2-pro"
+    assert "tier" not in raw.raw_output
+    assert raw.raw_output["cost_usd"] == pytest.approx(1.44)
+    assert raw.raw_output["cost_per_page_usd"] == pytest.approx(0.12)

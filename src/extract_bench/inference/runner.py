@@ -14,8 +14,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
-from urllib import error as urllib_error
-from urllib import request as urllib_request
 
 from rich.console import Console, Group
 from rich.live import Live
@@ -31,6 +29,7 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from extract_bench.inference.agents.ledger import PROXY_JOURNAL, journal_bill
 from extract_bench.inference.cost_accounting import AttemptCost, summarize_attempts
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
@@ -44,7 +43,6 @@ from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
     KNOWN_COST_USD,
-    MODEL,
     ORDINAL,
     OUTCOME,
     RAW_COST_COMPLETE,
@@ -62,6 +60,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.cli_harness import AGENTS
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
     EXECUTION_TIMEOUT_S,
@@ -276,6 +275,8 @@ class InferenceRunner:
                 EXTRACT_HARD_TIMEOUT_S if pipeline.product_type == ProductType.EXTRACT else DEFAULT_PER_FILE_TIMEOUT_S
             )
         if pipeline.product_type == ProductType.EXTRACT:
+            if pipeline.provider_name in AGENTS and self.per_file_timeout != EXTRACT_HARD_TIMEOUT_S:
+                raise ValueError(f"Coding agents require the {EXTRACT_HARD_TIMEOUT_S}s document deadline")
             if not 0 < self.per_file_timeout <= EXTRACT_HARD_TIMEOUT_S:
                 raise ValueError("Extract per_file_timeout must be positive and at most three hours")
             if timeout_retries != 0:
@@ -425,6 +426,22 @@ class InferenceRunner:
                         )
                         if prior.outcome in {"running", "cancelling"}:
                             prior.outcome = "interrupted"
+                            usage = prior.billing.usage
+                            if isinstance(usage, dict) and PROXY_JOURNAL in usage:
+                                name = usage[PROXY_JOURNAL]
+                                if Path(name).name != name or not name.endswith(".requests.jsonl"):
+                                    raise _BillingError("Invalid interrupted proxy journal name")
+                                journal = self.output_dir / "traces" / name
+                                audit = journal_bill(journal, None, complete=False)
+                                # A crash can leave paid calls beyond the last durable row.
+                                prior.observe(
+                                    COST_ATTEMPT_EVENT,
+                                    {
+                                        KNOWN_COST_USD: audit["observed_usd"],
+                                        COMPLETE: False,
+                                        USAGE: {**usage, "proxy": audit},
+                                    },
+                                )
                             prior.billing.complete = False
                         restored.append(prior)
                 self._cost_attempts[request.example_id] = restored
@@ -663,27 +680,6 @@ class InferenceRunner:
             # Create parent directory if it doesn't exist (e.g., for group/test_id structure)
             raw_path.parent.mkdir(parents=True, exist_ok=True)
 
-            # Check if logs.jsonl lines are present in raw_output and save them separately
-            if (
-                hasattr(raw_result, "raw_output")
-                and isinstance(raw_result.raw_output, dict)
-                and "logs_jsonl_lines" in raw_result.raw_output
-            ):
-                # Extract base filename from raw_path to avoid path duplication
-                base_name = raw_path.stem.removesuffix(".raw")
-                logs_path = raw_path.parent / f"{base_name}.logs.jsonl"
-                logs_lines = raw_result.raw_output["logs_jsonl_lines"]
-                if isinstance(logs_lines, list):
-                    with open(logs_path, "w") as f:
-                        f.writelines(logs_lines)
-
-                    # Remove logs from raw_output to avoid duplication in JSON
-                    del raw_result.raw_output["logs_jsonl_lines"]
-
-            # Save raw result (now without logs_jsonl_lines if they were extracted).
-            # Note: parse job logs sidecars + token extraction happen earlier in
-            # _fetch_parse_job_logs(), before normalize(), so that the resulting
-            # token fields flow into the normalized InferenceResult.
             raw_path.write_text(raw_result.model_dump_json(indent=2))
 
         if self.save_normalized and normalized_result:
@@ -713,10 +709,8 @@ class InferenceRunner:
         self._mark_late_result(raw, example_id)
         raw_preserved = EXECUTION_TIMEOUT_S in raw.raw_output
         if raw_preserved:
-            # Preserve the response before normalization or a network fetch.
+            # Preserve the response before normalization.
             self._save_result(raw, None)
-        else:
-            self._fetch_parse_job_logs(raw, example_id)
         normalized = self.provider.normalize(raw)
         self._mark_late_result(raw, example_id)
         timeout = raw.raw_output.get(EXECUTION_TIMEOUT_S)
@@ -740,136 +734,6 @@ class InferenceRunner:
             return str(debug_path.relative_to(self.output_dir).as_posix())
         except (TypeError, ValueError, OSError):
             return None
-
-    def _fetch_parse_job_logs(self, raw_result: RawInferenceResult, example_id: str) -> None:
-        """Download parse jobLogs sidecar and extract token usage before normalization.
-
-        Best-effort: failures must never break the inference pipeline. Gated on
-        save_raw because the sidecar lives next to the raw result file.
-        """
-        if not self.save_raw:
-            return
-        if not isinstance(raw_result.raw_output, dict):
-            return
-        try:
-            raw_path, _ = self._get_result_paths(example_id)
-            raw_path.parent.mkdir(parents=True, exist_ok=True)
-            self._write_parse_job_log_artifacts(raw_result=raw_result, raw_path=raw_path)
-        except Exception:
-            # Never fail inference because optional parse logs retrieval failed.
-            pass
-
-    def _extract_job_logs_url(self, raw_output: dict[str, Any]) -> str | None:
-        """Extract a job logs URL from raw provider payload."""
-        direct_url = raw_output.get("job_logs_url")
-        if isinstance(direct_url, str) and direct_url:
-            return direct_url
-
-        job_logs = raw_output.get("job_logs")
-        if isinstance(job_logs, dict):
-            nested_url = job_logs.get("url")
-            if isinstance(nested_url, str) and nested_url:
-                return nested_url
-
-        return None
-
-    @staticmethod
-    def _extract_token_usage_from_log_entries(log_entries: list) -> dict[str, Any]:
-        """Extract token usage from LLM_USAGE_TRACKER events in job log entries.
-
-        Returns a structured dict with aggregate and per-model token counts,
-        or empty dict if no usage events are found.
-        """
-        total_input = 0
-        total_output = 0
-        total_thinking = 0
-        by_model: dict[str, dict[str, int]] = {}
-        num_calls = 0
-
-        for entry in log_entries:
-            if not isinstance(entry, dict):
-                continue
-            if entry.get("type") != "LLM_USAGE_TRACKER":
-                continue
-
-            content = entry.get("content", {})
-            if not isinstance(content, dict):
-                continue
-
-            input_tok = content.get("inputTokens", 0) or 0
-            output_tok = content.get("outputTokens", 0) or 0
-            thinking_tok = content.get("thinkingTokens", 0) or 0
-            model = content.get(MODEL, "unknown")
-
-            total_input += input_tok
-            total_output += output_tok
-            total_thinking += thinking_tok
-            num_calls += 1
-
-            if model not in by_model:
-                by_model[model] = {
-                    "input_tokens": 0,
-                    "output_tokens": 0,
-                    "thinking_tokens": 0,
-                    "total_tokens": 0,
-                    "calls": 0,
-                }
-            m = by_model[model]
-            m["input_tokens"] += input_tok
-            m["output_tokens"] += output_tok
-            m["thinking_tokens"] += thinking_tok
-            m["total_tokens"] += input_tok + output_tok + thinking_tok
-            m["calls"] += 1
-
-        if num_calls == 0:
-            return {}
-
-        return {
-            "input_tokens": total_input,
-            "output_tokens": total_output,
-            "thinking_tokens": total_thinking,
-            "total_tokens": total_input + total_output + total_thinking,
-            "num_llm_calls": num_calls,
-            "by_model": by_model,
-        }
-
-    def _write_parse_job_log_artifacts(self, raw_result: RawInferenceResult, raw_path: Path) -> None:
-        """Download and render parse job logs sidecars when available.
-
-        Sidecar outputs:
-          - `<example>.jobLogs.json`
-        """
-        if not isinstance(raw_result.raw_output, dict):
-            return
-
-        raw_output = raw_result.raw_output
-        job_logs_url = self._extract_job_logs_url(raw_output)
-        if not job_logs_url:
-            return
-
-        base_name = raw_path.stem.removesuffix(".raw")
-        job_logs_path = raw_path.parent / f"{base_name}.jobLogs.json"
-
-        # Download job logs JSON from presigned URL.
-        try:
-            with urllib_request.urlopen(job_logs_url, timeout=60) as response:
-                content = response.read().decode("utf-8")
-            # Ensure it is valid JSON and write pretty output.
-            parsed = json.loads(content)
-            job_logs_path.write_text(json.dumps(parsed, indent=2, ensure_ascii=False))
-            raw_output["job_logs_local_path"] = str(job_logs_path.relative_to(self.output_dir).as_posix())
-
-            # Extract token usage from the downloaded log entries
-            if isinstance(parsed, list):
-                token_usage = self._extract_token_usage_from_log_entries(parsed)
-                if token_usage:
-                    raw_output.setdefault("token_usage", token_usage)
-                    # Surface top-level fields for consistency with _attach_usage_metadata()
-                    for key in ("input_tokens", "output_tokens", "thinking_tokens", "total_tokens"):
-                        if key in token_usage:
-                            raw_output.setdefault(key, token_usage[key])
-        except (urllib_error.URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
-            raw_output["job_logs_download_error"] = str(exc)
 
     def _prepare_source_file_for_provider(self, example_id: str, source_file_path: Path) -> Path:
         """
@@ -993,7 +857,7 @@ class InferenceRunner:
         Process a single test case (synchronous).
 
         :param test_case: Test case with file, schema, and config
-        :param product_type: Product type (PARSE or EXTRACT)
+        :param product_type: Pipeline product type
         :return: Tuple of (raw_result, normalized_result, error_message)
         """
         # Update job status
@@ -1139,7 +1003,7 @@ class InferenceRunner:
         Process PDF files synchronously when max_concurrent=1.
 
         :param pdf_files: List of PDF file paths
-        :param product_type: Product type (PARSE or EXTRACT)
+        :param product_type: Pipeline product type
         :param example_id_fn: Function to generate example_id from PDF path
         :return: Summary of the run
         """
@@ -1153,8 +1017,9 @@ class InferenceRunner:
 
         # Create progress bar if using interactive Rich UI
         total_items = len(pdf_files)
+        progress: Progress | None
         if self._sync_rich_enabled():
-            progress: Progress | None = self._create_sync_progress()
+            progress = self._create_sync_progress()
             task_id: TaskID | None = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=total_items)
         else:
             progress = None
@@ -1272,27 +1137,6 @@ class InferenceRunner:
 
         return summary
 
-    @staticmethod
-    def _deduplicate_qa_test_cases(test_cases: list[TestCase]) -> list[TestCase]:
-        """Ensure qa_configs test cases don't cause duplicate inference jobs.
-
-        ``ParseTestCase`` with ``qa_configs`` (plural) contains multiple QA
-        questions for one document.  The loader already keeps this as a single
-        test case; this method is a safety net that strips ``qa_config`` /
-        ``qa_configs`` before inference so the provider never sees QA fields
-        (which are evaluation-only concerns).
-        """
-        from extract_bench.test_cases.schema import ParseTestCase as _PTC
-
-        out: list[TestCase] = []
-        for tc in test_cases:
-            if isinstance(tc, _PTC) and tc.qa_configs:
-                # Strip QA fields — inference only needs the file
-                out.append(tc.model_copy(update={"qa_config": None, "qa_configs": None}))
-            else:
-                out.append(tc)
-        return out
-
     def _run_test_cases_sync(
         self,
         test_cases: list[TestCase],
@@ -1303,7 +1147,7 @@ class InferenceRunner:
         Process test cases synchronously when max_concurrent=1.
 
         :param test_cases: List of test cases to process
-        :param product_type: Product type (PARSE or EXTRACT)
+        :param product_type: Pipeline product type
         :return: Summary of the run
         """
         self._current_summary = summary = RunSummary()
@@ -1319,8 +1163,9 @@ class InferenceRunner:
 
         # Create progress bar if using interactive Rich UI
         total_items = len(test_cases)
+        progress: Progress | None
         if self._sync_rich_enabled():
-            progress: Progress | None = self._create_sync_progress()
+            progress = self._create_sync_progress()
             task_id: TaskID | None = progress.add_task(f"Processing {self.pipeline.pipeline_name}", total=total_items)
         else:
             progress = None
@@ -1776,7 +1621,7 @@ class InferenceRunner:
         Process all PDFs in a directory.
 
         :param pdf_directory: Directory containing PDFs
-        :param product_type: Product type (PARSE or EXTRACT)
+        :param product_type: Pipeline product type
         :param pattern: Glob pattern for PDF files (default: "*.pdf")
         :param recursive: Whether to search recursively in subdirectories
         :return: Summary of the run
@@ -1808,7 +1653,7 @@ class InferenceRunner:
         Process a list of PDF files.
 
         :param pdf_files: List of PDF file paths
-        :param product_type: Product type (PARSE or EXTRACT)
+        :param product_type: Pipeline product type
         :param example_id_fn: Optional function to generate example_id from PDF path.
                               Default: uses PDF filename without extension
         :return: Summary of the run
@@ -2063,18 +1908,13 @@ class InferenceRunner:
         Process a list of test cases.
 
         :param test_cases: List of test cases to process
-        :param product_type: Product type (PARSE or EXTRACT)
+        :param product_type: Pipeline product type
         :return: Summary of the run
         """
         if not test_cases:
             raise ValueError("No test cases provided")
 
-        # Deduplicate qa_configs test cases so each PDF is parsed only once
-        test_cases = self._deduplicate_qa_test_cases(test_cases)
-
-        # Deduplicate by test_id: categories like text_content and text_formatting
-        # share the same PDF files, so they map to the same test_id. Only run
-        # inference once per unique file.
+        # Each input document should be submitted once.
         seen_ids: set[str] = set()
         unique: list[TestCase] = []
         for tc in test_cases:

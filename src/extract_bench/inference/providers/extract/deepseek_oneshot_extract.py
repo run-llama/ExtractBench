@@ -33,6 +33,7 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.registry import register_provider
+from extract_bench.utils.model_prices import DEEPSEEK_FLASH_PEAK
 
 _DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 
@@ -41,7 +42,7 @@ _DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 # cost does not swing with the hour a run happens to start.
 # Source: https://api-docs.deepseek.com/quick_start/pricing
 _DEEPSEEK_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "deepseek-flash": (0.30, 0.006, 1.20),
+    "deepseek-flash": DEEPSEEK_FLASH_PEAK,
 }
 
 

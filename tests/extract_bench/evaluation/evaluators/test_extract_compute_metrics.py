@@ -138,7 +138,7 @@ def test_report_uses_the_assigned_row_and_only_the_accepted_answers_location() -
         FieldCitation(field_path="items[0].name", page=1),
         FieldCitation(field_path="items[1].name", page=1, bbox=box),
     ]
-    args = (inference.model_dump(), case.model_dump(), "extract", False, "extract")
+    args = (inference.model_dump(), case.model_dump())
     plain = _evaluate_single_worker(*args)
     detailed = _evaluate_single_worker(*args, collect_grounding=True)
     assert "grounding_diagnostics" not in plain
@@ -368,9 +368,9 @@ def test_structural_guard_accepts_a_foreign_test_case() -> None:
 
 
 def test_structural_guard_rejects_a_non_extract_case() -> None:
-    from extract_bench.test_cases.schema import ParseTestCase
+    from extract_bench.test_cases.schema import BaseTestCase
 
-    case = ParseTestCase(test_id="group/doc", group="group", file_path=Path("doc.pdf"))
+    case = BaseTestCase(test_id="group/doc", group="group", file_path=Path("doc.pdf"))
     assert not is_extract_test_case(case)
 
 
@@ -508,7 +508,6 @@ def test_windowed_aggregates_include_late_and_failed_documents(tmp_path: Path) -
             test_cases_dict={"missing": case.model_copy(update={"test_id": "missing"})},
             successful_results=results,
             pipeline_name="fake",
-            product_type="extract",
         )
     )
     aggregate = runner._aggregate_metrics(results)
@@ -771,7 +770,7 @@ def test_datalab_scores_projected_json_and_counts_only_on_time_predictions() -> 
     )
     inference = _inference_result({"po_number": "PO-1", "blank": "invented", "extra": "x", "memo": "changed"})
     inference.latency_in_ms = 30 * 60 * 1000 + 1
-    args = (inference.model_dump(), case.model_dump(), "extract", False, "extract")
+    args = (inference.model_dump(), case.model_dump())
     plain = _evaluate_single_worker(*args)
     opted_in = _evaluate_single_worker(*args, omniextractbench=True)
     assert opted_in["metrics"] == plain["metrics"]
@@ -810,7 +809,7 @@ def test_unsupported_datalab_schema_identifies_document_even_if_inference_failed
     pytest.importorskip("omni_extract_bench")
     case = _test_case()
     case.data_schema = {"type": "object", "properties": {"po_number": {"$ref": "#/$defs/missing"}}}
-    args = (_inference_result({"po_number": "PO-1"}).model_dump(), case.model_dump(), "extract", False, "extract")
+    args = (_inference_result({"po_number": "PO-1"}).model_dump(), case.model_dump())
     assert _evaluate_single_worker(*args)["success"]
     with pytest.raises(ValueError, match="group/doc: OmniExtractBench"):
         _evaluate_single_worker(*args, omniextractbench=True)
@@ -823,7 +822,6 @@ def test_unsupported_datalab_schema_identifies_document_even_if_inference_failed
             test_cases_dict={case.test_id: case},
             successful_results=[],
             pipeline_name="fake",
-            product_type="extract",
         )
 
 

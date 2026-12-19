@@ -11,7 +11,6 @@ pytest.importorskip("pypdf", reason="runners extra required")
 
 from extract_bench.inference.providers.extract import deepseek_extract, glm_extract
 from extract_bench.inference.providers.parse import llamaparse
-from extract_bench.schemas.parse_output import PageIR, ParseOutput
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
@@ -35,19 +34,25 @@ def test_parsed_text_provider_sends_numbered_pages_and_preserves_both_stage_cost
 ) -> None:
     source = tmp_path / "invoice.pdf"
     source.write_bytes(b"document fixture")
-    pages = [PageIR(page_index=0, markdown="# Invoice"), PageIR(page_index=1, markdown="Total: 42")]
-    parse = Mock()
-    parse.run_inference.return_value = SimpleNamespace(raw_output={"cost_usd": 0.025})
-    parse.normalize.return_value = SimpleNamespace(
-        output=ParseOutput(
-            task_type="parse",
-            example_id="invoice",
-            pipeline_name="llamaparse",
-            pages=pages,
-            markdown="# Invoice\n\nTotal: 42",
-        )
-    )
-    monkeypatch.setattr(llamaparse, "LlamaParseProvider", Mock(return_value=parse))
+    monkeypatch.setenv("LLAMA_CLOUD_API_KEY", "offline")
+    payload = {
+        "job": {"id": "job", "project_id": "project", "status": "COMPLETED"},
+        "items": {
+            "pages": [
+                {
+                    "page_number": 1,
+                    "page_width": 600,
+                    "page_height": 800,
+                    "success": True,
+                    "items": [{"type": "text", "md": "# Invoice", "value": "Invoice"}],
+                },
+                {"page_number": 2, "page_width": 600, "page_height": 800, "success": True, "items": []},
+            ],
+        },
+        "text": {"pages": [{"page_number": 1, "text": "Invoice"}, {"page_number": 2, "text": "Total: 42"}]},
+        "cost_usd": 0.025,
+    }
+    monkeypatch.setattr(llamaparse.LlamaParseProvider, "_parse_pdf", Mock(return_value=payload))
     complete = Mock(
         return_value=chat_stream(
             SimpleNamespace(

@@ -35,28 +35,10 @@
 
   // __REPORT_DEPS__
 
-  // Toggle between raw/rendered markdown view
-  window.toggleOutputView = function (panelId, mode) {
-    var panel = document.getElementById(panelId);
-    if (!panel) return;
-    var rawEl = panel.querySelector('.output-raw-view');
-    var renderedEl = panel.querySelector('.output-rendered');
-    var btns = panel.querySelectorAll('.output-view-btn');
-    btns.forEach(function (b) { b.classList.toggle('active', b.getAttribute('data-mode') === mode); });
-    if (mode === 'rendered') {
-      rawEl.style.display = 'none';
-      renderedEl.style.display = 'block';
-    } else {
-      rawEl.style.display = 'block';
-      renderedEl.style.display = 'none';
-    }
-  };
-
   window.copyOutput = function (panelId, btn) {
     var panel = document.getElementById(panelId);
     if (!panel) return;
-    // Prefer plain-text copy source (JSON); fall back to markdown raw view.
-    var rawEl = panel.querySelector('.output-raw') || panel.querySelector('.output-raw-view');
+    var rawEl = panel.querySelector('.output-raw');
     if (!rawEl) return;
     var text = rawEl.textContent || rawEl.innerText;
     navigator.clipboard.writeText(text).then(function () {
@@ -92,32 +74,17 @@
     );
   }
 
-  function buildOutputPanel(panelId, label, output, html, outputFormat) {
-    var isJson = outputFormat === 'json';
-    var isMarkdown = outputFormat === 'markdown';
+  function buildOutputPanel(panelId, label, output) {
     var htmlOut = '<div class="output-panel" id="' + panelId + '">';
     htmlOut += '<div class="output-panel-header"><span>' + esc(label) + '</span>';
     if (output) {
-      if (isMarkdown) {
-        htmlOut += '<div class="output-view-toggle">' +
-          '<button class="output-view-btn active" data-mode="rendered" onclick="event.stopPropagation();toggleOutputView(\'' + panelId + '\',\'rendered\')">Rendered</button>' +
-          '<button class="output-view-btn" data-mode="raw" onclick="event.stopPropagation();toggleOutputView(\'' + panelId + '\',\'raw\')">Raw</button>' +
-          '</div>';
-      }
       htmlOut += '<button class="output-copy-btn" onclick="event.stopPropagation();copyOutput(\'' + panelId + '\',this)">Copy</button>';
     }
     htmlOut += '</div>';
     if (output) {
-      if (isJson) {
-        // Plain text for Copy; highlighted view for display.
-        htmlOut += '<div class="output-raw" style="display:none">' + esc(output) + '</div>';
-        htmlOut += '<div class="output-panel-body output-json">' + highlightJson(output) + '</div>';
-      } else if (isMarkdown) {
-        htmlOut += '<div class="output-panel-body output-raw-view" style="display:none">' + esc(output) + '</div>';
-        htmlOut += '<div class="output-panel-body rendered-md output-rendered">' + (html || esc(output)) + '</div>';
-      } else {
-        htmlOut += '<div class="output-panel-body output-raw-view">' + esc(output) + '</div>';
-      }
+      // Plain text for Copy; highlighted view for display.
+      htmlOut += '<div class="output-raw" style="display:none">' + esc(output) + '</div>';
+      htmlOut += '<div class="output-panel-body output-json">' + highlightJson(output) + '</div>';
     } else {
       htmlOut += '<div class="output-panel-body"><span class="output-empty">No ' + esc(label.toLowerCase()) + ' available</span></div>';
     }
@@ -610,23 +577,6 @@
       html += '</div>';
     }
 
-    if (ex.parseJobLogsUrl || ex.parseJobLogsLocalPath || ex.parseJobLogsHtmlPath) {
-      html += '<div style="font-size:0.8rem;color:var(--muted);margin:-4px 0 12px 0">';
-      html += '<strong>Parse Job Logs:</strong> ';
-      var links = [];
-      if (ex.parseJobLogsUrl) {
-        links.push('<a href="' + esc(ex.parseJobLogsUrl) + '" target="_blank" rel="noopener noreferrer">jobLogs.json (presigned)</a>');
-      }
-      if (ex.parseJobLogsLocalPath) {
-        links.push('<a href="' + esc(ex.parseJobLogsLocalPath) + '" target="_blank" rel="noopener noreferrer">jobLogs.json (local)</a>');
-      }
-      if (ex.parseJobLogsHtmlPath) {
-        links.push('<a href="' + esc(ex.parseJobLogsHtmlPath) + '" target="_blank" rel="noopener noreferrer">Pretty Viewer</a>');
-      }
-      html += links.join(' <span style="color:var(--border);margin:0 8px;">|</span> ');
-      html += '</div>';
-    }
-
     // Error
     if (ex.error) {
       html += '<div class="detail-error">' + esc(ex.error) + '</div>';
@@ -749,7 +699,7 @@
     }
 
     // PDF viewer with grounding overlays
-    var productType = ex.productType || 'parse';
+    var productType = ex.productType;
     var hasGrounding = ex.grounding && (
       (ex.grounding.gt && ex.grounding.gt.length) ||
       (ex.grounding.pred && ex.grounding.pred.length) ||
@@ -802,22 +752,10 @@
     html += '<div class="output-columns">';
 
     var predId = 'output-pred-' + ex.id.replace(/[^a-zA-Z0-9]/g, '_');
-    html += buildOutputPanel(
-      predId,
-      'Predicted Output',
-      ex.predictedOutput,
-      ex.predictedHtml,
-      ex.predictedOutputFormat || ''
-    );
+    html += buildOutputPanel(predId, 'Predicted Output', ex.predictedOutput);
 
     var expId = 'output-exp-' + ex.id.replace(/[^a-zA-Z0-9]/g, '_');
-    html += buildOutputPanel(
-      expId,
-      'Expected Output',
-      ex.expectedOutput,
-      ex.expectedHtml,
-      ex.expectedOutputFormat || ''
-    );
+    html += buildOutputPanel(expId, 'Expected Output', ex.expectedOutput);
 
     html += '</div>';
 
@@ -1077,7 +1015,7 @@
         }
         if (ex) {
           setGroundingExample(ex);
-          loadPdf(ex.id, ex.productType || 'parse');
+          loadPdf(ex.id, ex.productType);
         }
       }
     }

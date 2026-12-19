@@ -1,9 +1,4 @@
-"""Pipeline registry for named pipeline configurations.
-
-Pipelines are organized by product type:
-- parse.py: PDF/document parsing (LlamaParse, Reducto, Datalab, etc.)
-- layout.py: Layout detection (Docling, YOLO, Surya, etc.)
-"""
+"""Registry for named extraction pipelines."""
 
 from extract_bench.schemas.pipeline import PipelineSpec
 
@@ -22,7 +17,7 @@ def register_pipeline(pipeline: PipelineSpec) -> None:
     if pipeline_name in _PIPELINE_REGISTRY:
         raise ValueError(f"Pipeline already registered: '{pipeline_name}'")
 
-    _PIPELINE_REGISTRY[pipeline_name] = pipeline
+    _PIPELINE_REGISTRY[pipeline_name] = pipeline.model_copy(deep=True)
 
 
 def get_pipeline(pipeline_name: str) -> PipelineSpec:
@@ -36,7 +31,7 @@ def get_pipeline(pipeline_name: str) -> PipelineSpec:
     if pipeline_name not in _PIPELINE_REGISTRY:
         available = ", ".join(sorted(_PIPELINE_REGISTRY.keys()))
         raise ValueError(f"Pipeline '{pipeline_name}' not found. Available pipelines: {available}")
-    return _PIPELINE_REGISTRY[pipeline_name]
+    return _PIPELINE_REGISTRY[pipeline_name].model_copy(deep=True)
 
 
 def list_pipelines() -> list[str]:
@@ -47,11 +42,7 @@ def list_pipelines() -> list[str]:
 def _register_builtin_pipelines() -> None:
     """Register all built-in pipeline configurations from submodules."""
     from extract_bench.inference.pipelines.extract import register_extract_pipelines
-    from extract_bench.inference.pipelines.layout import register_layout_pipelines
-    from extract_bench.inference.pipelines.parse import register_parse_pipelines
 
-    register_parse_pipelines(register_pipeline)
-    register_layout_pipelines(register_pipeline)
     register_extract_pipelines(register_pipeline)
 
 

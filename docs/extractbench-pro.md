@@ -68,25 +68,25 @@ Pro has no `--test` subset. To try a pipeline on a smaller slice, run a single c
 
 | Pipeline name | Leaderboard name |
 |---------------|------------------|
-| `codex_code_extract_gpt_6_astra_xhigh_evidence` | Codex GPT-6 Astra |
 | `claude_code_extract_opus_5_5_evidence` | Claude Code Opus 5.5 |
-| `llamaextract_agentic_plus` | LlamaExtract Agentic Plus |
-| `llamaextract_agentic_plus_max_effort` | LlamaExtract Agentic Plus (Max Effort) |
-| `extend_extract_operator` | Extend Operator |
 | `claude_code_extract_sonnet_5_5_evidence` | Claude Code Sonnet 5.5 |
-| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI (Gemini 4 Argon Medium) |
-| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI (Gemini 4 Hydrogen) |
-| `pi_extract_hy4_vision_evidence` | Pi (Tencent Hy4) |
 | `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code (Tencent Hy4 Flash) |
-| `llamaextract_agentic` | LlamaExtract Agentic |
-| `pulse_schema_effort` | Pulse Effort |
 | `codex_code_extract_gpt_6_1_sol_low_evidence` | Codex GPT-6.1 Sol |
-| `reducto_deep_extract` | Reducto Deep |
+| `codex_code_extract_gpt_6_astra_xhigh_evidence` | Codex GPT-6 Astra |
+| `codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt` | Codex GPT-6 Luna |
 | `datalab_extract_accurate` | Datalab Accurate |
 | `datalab_extract_balanced` | Datalab Balanced |
 | `datalab_extract_fast` | Datalab Fast |
+| `extend_extract_operator` | Extend Operator |
+| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI (Gemini 4 Argon Medium) |
+| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI (Gemini 4 Hydrogen) |
+| `llamaextract_agentic` | LlamaExtract Agentic |
+| `llamaextract_agentic_plus` | LlamaExtract Agentic Plus |
+| `llamaextract_agentic_plus_max_effort` | LlamaExtract Agentic Plus (Max Effort) |
 | `llamaextract_cost_effective` | LlamaExtract Cost Effective |
-| `codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt` | Codex GPT-6 Luna |
+| `pageindex_page_extract_2_pro` | PageIndex Page Extract 2 Pro |
+| `pulse_schema_effort` | Pulse Effort |
+| `reducto_deep_extract` | Reducto Deep |
 
 See [pipelines.md](pipelines.md) for registered configurations.
 
@@ -97,8 +97,8 @@ Costs use each provider's official list price. For 2,622 pages, [Datalab’s ext
 | Category | One full run | Examples |
 |---|---:|---|
 | LlamaExtract | $26 – $301 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$301 |
-| Specialized APIs | $5 – $265 | Datalab Fast ~$5, Datalab Balanced ~$20, Datalab Accurate ~$39, Reducto Deep ~$157, Extend Operator ~$202, Pulse Effort ~$265 |
-| Coding agents | $9 – $471 | Codex GPT-6 Luna ~$9, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
+| Specialized APIs | $5 – $315 | Datalab Fast ~$5, Datalab Balanced ~$20, Datalab Accurate ~$39, Reducto Deep ~$157, Extend Operator ~$202, PageIndex Page Extract 2 Pro ~$262 ($315 with boxes), Pulse Effort ~$265 |
+| Coding agents | $8 – $471 | CodeBuddy Code ~$8, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
 
 The leaderboard reports the unweighted mean of each document's cost divided by its page count, pooling documents across challenges for the overall mean. Per-system rates are in [leaderboard-pro.csv](../leaderboard-pro.csv) (`Cost_Per_Page`, in dollars per page). The optional `Grounding_Added_Cost_Per_Page` and `Confidence_Added_Cost_Per_Page` columns use the [same cost conventions as ExtractBench](extractbench.md#optional-feature-costs).
 

@@ -15,7 +15,6 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.analysis.aggregation_report import _DEFAULT_METRICS
 from extract_bench.analysis.cost_summary import summarize_documents, summarize_splits
 from extract_bench.analysis.metric_aggregates import category_averages
 from extract_bench.analysis.metric_definitions import METRIC_GROUP_SEPARATOR, order_metrics
@@ -184,15 +183,7 @@ def generate_leaderboard_report(
     for cat_name in all_categories:
         # The separator is a divider, never a selectable default.
         selectable = [m for m in category_metrics.get(cat_name, []) if m != METRIC_GROUP_SEPARATOR]
-        default = _DEFAULT_METRICS.get(cat_name, "rule_pass_rate")
-        if default not in selectable:
-            if "rule_pass_rate" in selectable:
-                default = "rule_pass_rate"
-            else:
-                # `selectable` is headline-first, so this falls back to the best
-                # available metric rather than the alphabetically first one.
-                default = selectable[0] if selectable else ""
-        default_metrics[cat_name] = default
+        default_metrics[cat_name] = next(iter(selectable), "")
 
     # One selection governs every row, so the dropdown offers the union of what
     # the splits report, in the canonical headline-first order. A split missing
@@ -204,10 +195,7 @@ def generate_leaderboard_report(
     if default_metrics:
         unified_default = max(set(default_metrics.values()), key=list(default_metrics.values()).count)
     if unified_default not in unified_selectable:
-        if "rule_pass_rate" in unified_selectable:
-            unified_default = "rule_pass_rate"
-        else:
-            unified_default = unified_selectable[0] if unified_selectable else ""
+        unified_default = next(iter(unified_selectable), "")
 
     data_blob = {
         "generatedAt": datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S UTC"),

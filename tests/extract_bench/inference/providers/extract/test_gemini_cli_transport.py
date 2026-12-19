@@ -1,291 +1,244 @@
-"""Offline wire-level regressions: a local client and a mocked Gemini API upstream."""
+"""Native Gemini and Antigravity over the same gateway used by the Docker listener."""
 
-import base64
-import concurrent.futures
+from __future__ import annotations
+
+import gzip
 import json
-import re
+import socket
+import ssl
+import subprocess
 import threading
+from collections.abc import Callable
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
 
 import pytest
 
 pytest.importorskip("httpx")
-pytest.importorskip("pypdf")
-
 
 import httpx
 
-from extract_bench.inference.providers.extract.gemini_cli_trace import GeminiCliTrace
-from extract_bench.inference.providers.extract.gemini_cli_transport import GeminiCliTransport
-from extract_bench.utils.gemini_pricing import cost_from_request_usage
+from extract_bench.inference.agents import gemini
+from extract_bench.inference.agents.chat import Gateway
+from extract_bench.inference.agents.ledger import journal_bill
+from extract_bench.inference.agents.runtime import PricePlan, stream_proxy, wire_path
+
+_MODEL = "gemini-4-argon"
+_PATH = "/v1beta/models/" + _MODEL
+_STREAM = _PATH + ":streamGenerateContent?alt=sse"
+Vendor = Callable[..., str]
 
 
-class Stream(httpx.SyncByteStream):
-    def __init__(self, generate):
-        self.generate = generate
-
-    def __iter__(self):
-        yield from self.generate()
-
-
-def native_frame(total=1200):
-    return (
-        "data: "
-        + json.dumps(
-            {
-                "candidates": [{"content": {"parts": [{"text": "évidence"}]}}],
-                "usageMetadata": {"promptTokenCount": 1000, "totalTokenCount": total, "cachedContentTokenCount": 400},
-            },
-            ensure_ascii=False,
-        )
-        + "\r\n\r\n"
-    ).encode()
+def frame(total: int = 1200) -> bytes:
+    payload = {
+        "candidates": [{"content": {"parts": [{"text": "évidence"}]}}],
+        "usageMetadata": {"promptTokenCount": 1000, "totalTokenCount": total, "cachedContentTokenCount": 400},
+    }
+    return ("data: " + json.dumps(payload, ensure_ascii=False) + "\r\n\r\n").encode()
 
 
-def journal(trace):
-    return [json.loads(line) for line in trace.path.read_text().splitlines()]
-
-
-def recorder(tmp_path, upstream, cancel=lambda: None):
-    trace = GeminiCliTrace(tmp_path, {"example_id": "doc"})
-    proxy = GeminiCliTransport(
-        "http://gateway.test/genai", trace, cost_from_request_usage, cancel, api_key="configured-key"
+def recorder(local_proxy: Any, url: str, journal: Path, *, early: bool = True) -> Any:
+    proxy = stream_proxy(
+        url + "/genai/",
+        "configured-key",
+        _MODEL,
+        PricePlan({}),
+        gemini={"early_headers": early},
     )
-    proxy._client.close()
-    proxy._client = httpx.Client(transport=httpx.MockTransport(upstream), trust_env=False)
-    return trace, proxy
+    return local_proxy(proxy, journal)
 
 
-def test_stream_usage_is_durable_before_eof_and_cumulative_updates_are_not_double_counted(tmp_path: Path) -> None:
-    """A timeout/spot loss after usage arrives must retain both native response bytes and known cost."""
-    usage_seen, release = threading.Event(), threading.Event()
-    first, last = native_frame(), native_frame(1300)
-    requests = []
+def begin(request: BaseHTTPRequestHandler) -> dict[str, Any]:
+    payload = json.loads(request.rfile.read(int(request.headers["content-length"])))
+    request.send_response(200)
+    request.send_header("Content-Type", "text/event-stream")
+    request.send_header("x-bf-request-id", "gateway-id")
+    request.end_headers()
+    return payload
 
-    def generate():
-        # Arbitrary byte boundaries, including inside UTF-8 and SSE delimiters.
-        for byte in first:
-            yield bytes([byte])
-        assert release.wait(5)
-        yield last
 
-    def upstream(request):
-        requests.append(request)
-        return httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream", "x-bf-request-id": "gateway-id", "x-bf-vk": "gateway-secret"},
-            stream=Stream(generate),
-        )
+def test_metadata_get_does_not_require_json_or_count_as_inference(
+    tmp_path: Path, local_proxy: Any, vendor_url: Vendor
+) -> None:
+    paths = []
 
-    trace, proxy = recorder(tmp_path, upstream)
-    original_emit = trace.emit
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        paths.append(request.path)
+        request.send_response(200)
+        request.send_header("Content-Type", "application/json")
+        request.end_headers()
+        request.wfile.write(b'{"models":[]}')
 
-    def emit(event, **payload):
-        original_emit(event, **payload)
-        if event == "attempt.accounting" and payload["cost_usd"] is not None:
-            usage_seen.set()
+    journal = tmp_path / "attempt"
+    with recorder(local_proxy, vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:
+        assert client.get(base + "/v1beta/models?key=placeholder").json() == {"models": []}
+        for tool in ("googleSearch", "google_search_retrieval", "urlContext"):
+            assert client.post(base + _STREAM, json={"tools": [{tool: {}}]}).status_code == 400
+    assert paths == ["/genai/v1beta/models"]
+    assert journal_bill(journal, None, complete=False)["requests"] == 0
 
-    trace.emit = emit
-    payload = b'{"contents":[{"parts":[{"inlineData":{"mimeType":"application/pdf","data":"Zm9v"}}]}]}'
-    with proxy, concurrent.futures.ThreadPoolExecutor() as pool, httpx.Client(trust_env=False) as client:
-        future = pool.submit(
-            client.post,
-            proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse",
-            content=payload,
-            headers={"x-goog-api-key": "personal-secret", "authorization": "secret"},
-        )
-        try:
-            assert usage_seen.wait(5)
-            assert not future.done()
-            accounting = [e for e in journal(trace) if e["event"] == "attempt.accounting"][-1]
-            assert accounting["cost_usd"] == pytest.approx(0.00648)
-            assert accounting["cost_complete"] is False
-        finally:
+
+def test_gemini_partial_usage_survives_restart_and_final_update_is_charged_once(
+    tmp_path: Path, local_proxy: Any, vendor_url: Vendor
+) -> None:
+    release = threading.Event()
+    received = []
+
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        received.append((request.path, request.headers, begin(request)))
+        for byte in frame():
+            request.wfile.write(bytes([byte]))
+        assert release.wait(6)
+        request.wfile.write(frame(1300))
+
+    payload = {"contents": [{"parts": [{"inlineData": {"mimeType": "application/pdf", "data": "Zm9v"}}]}]}
+    journal = tmp_path / "attempt"
+    with (
+        recorder(local_proxy, vendor_url(vendor), journal) as base,
+        httpx.Client(trust_env=False) as client,
+    ):
+        with client.stream("POST", base + _STREAM, json=payload, headers={"authorization": "user-secret"}) as response:
+            chunks = response.iter_bytes()
+            try:
+                first = next(chunks)
+                audit = journal_bill(journal, None, complete=False)
+                assert audit["observed_usd"] == pytest.approx(0.00648) and not audit["complete"]
+            finally:
+                release.set()
+            assert first + b"".join(chunks) == frame() + frame(1300)
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["observed_usd"] == pytest.approx(0.00848) and audit["complete"]
+    override = PricePlan({"input": 100, "cached": 100, "output": 100})
+    replay = journal_bill(journal, None, complete=False, reprice=override)
+    assert replay["observed_usd"] == pytest.approx(0.13)
+    ((path, headers, body),) = received
+    assert path == "/genai" + _STREAM and body == payload
+    assert headers["x-goog-api-key"] == "configured-key" and "authorization" not in headers
+    end = json.loads(journal.read_text(encoding="utf-8").splitlines()[-1])
+    assert headers["x-bf-lh-bench-request-id"] == end["request_id"]
+    assert end["provider_request_id"] == "gateway-id" and end["first_output_ms"] >= end["headers_ms"]
+    with gzip.open(wire_path(journal), "rt", encoding="utf-8") as wire:
+        assert [json.loads(line)["kind"] for line in wire] == ["request", "event", "event"]
+
+
+@pytest.mark.parametrize("early", [False, True])
+def test_heartbeat_reaches_gemini_before_headers_but_never_corrupts_agy(
+    tmp_path: Path,
+    local_proxy: Any,
+    vendor_url: Vendor,
+    monkeypatch: pytest.MonkeyPatch,
+    early: bool,
+) -> None:
+    monkeypatch.setattr(gemini, "HEARTBEAT_INTERVAL_S", 0.01)
+    release = threading.Event()
+
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        if early:
+            assert release.wait(4)
+        else:
+            release.wait(0.15)
+        begin(request)
+        request.wfile.write(frame())
+
+    with (
+        recorder(local_proxy, vendor_url(vendor), tmp_path / "attempt", early=early) as base,
+        httpx.Client(trust_env=False) as client,
+    ):
+        with client.stream("POST", base + _STREAM, json={}) as response:
+            chunks = response.iter_bytes()
+            first = next(chunks)
             release.set()
-        assert future.result(timeout=5).content == first + last
-    proxy.raise_if_failed()
-    assert proxy.summary()["total_cost_usd"] == pytest.approx(0.00848)
-    assert requests[0].url == "http://gateway.test/genai/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"
-    assert requests[0].content == payload
-    assert requests[0].headers["x-goog-api-key"] == "configured-key"
-    assert "authorization" not in requests[0].headers
-    assert requests[0].headers["x-bf-lh-bench-request-id"] == proxy.summary()["requests"][0]["request_id"]
-    assert "personal-secret" not in trace.path.read_text()
-    assert "gateway-secret" not in trace.path.read_text()
-    chunks = [base64.b64decode(e["data_base64"]) for e in journal(trace) if e["event"] == "model.response.chunk"]
-    assert b"".join(chunks) == first + last
+            if early:
+                assert first.strip() == b""
+                assert b"".join(chunks).lstrip() == frame()
+            else:
+                assert first + b"".join(chunks) == frame()
 
 
-def test_failed_stream_cost_survives_retry_without_treating_missing_usage_as_free(tmp_path: Path) -> None:
-    """CLI terminal stats omit failed streams; the ledger must retain their observed tokens independently."""
+@pytest.mark.parametrize("status", [429, 413])
+def test_error_after_early_headers_keeps_native_status_and_unknown_cost(
+    tmp_path: Path,
+    local_proxy: Any,
+    vendor_url: Vendor,
+    status: int,
+) -> None:
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        request.rfile.read(int(request.headers["content-length"]))
+        request.send_response(status)
+        request.end_headers()
+        request.wfile.write(b'{"error":{"message":"configured-key"}}')
+
+    journal = tmp_path / "attempt"
+    with recorder(local_proxy, vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:
+        error = client.post(base + _STREAM, json={}).json()["error"]
+        assert error["code"] == status and "configured-key" not in error["message"]
+        if status != 429:
+            assert client.post(base + _STREAM, json={}).status_code == 409
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["observed_usd"] is None and not audit["complete"]
+
+
+def test_error_after_usage_retains_subtotal_across_retry(tmp_path: Path, local_proxy: Any, vendor_url: Vendor) -> None:
     calls = []
 
-    def fail_after_usage():
-        yield native_frame()
-        raise httpx.ReadError("stream interrupted")
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        calls.append(begin(request))
+        if len(calls) == 1:
+            request.wfile.write(frame() + b'data: {"error":{"code":500}}\n\n')
+        else:
+            request.wfile.write(frame(1300))
 
-    def upstream(request):
-        calls.append(request)
-        return httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            stream=Stream(fail_after_usage) if len(calls) == 1 else Stream(lambda: [native_frame(1300)]),
-        )
-
-    trace, proxy = recorder(tmp_path, upstream)
-    with proxy, httpx.Client(trust_env=False) as client:
-        url = proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent"
-        client.post(url, json={})
-        client.post(url, json={})
-    summary = proxy.summary()
-    assert len(summary["requests"]) == 2
-    assert summary["known_cost_usd"] == pytest.approx(0.01496)
-    assert summary["total_cost_usd"] is None
-    assert [item["outcome"] for item in summary["requests"]] == ["error", "success"]
-    assert sum(e["event"] == "model.request.started" for e in journal(trace)) == 2
+    journal = tmp_path / "attempt"
+    with recorder(local_proxy, vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:
+        assert b"error" in client.post(base + _STREAM, json={}).content
+        assert client.post(base + _STREAM, json={}).content == frame(1300)
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["requests"] == 2 and not audit["complete"] and audit["observed_usd"] == pytest.approx(0.01496)
 
 
-@pytest.mark.parametrize("body", [{"error": {"message": "rejected"}}, {"usageMetadata": {"promptTokenCount": 2}}])
-def test_http_error_or_partial_usage_keeps_request_cost_unknown(tmp_path: Path, body) -> None:
-    trace, proxy = recorder(tmp_path, lambda request: httpx.Response(400, json=body))
-    with proxy, httpx.Client(trust_env=False) as client:
-        assert (
-            client.post(proxy.cli_base_url + "/v1beta/models/gemini-4-argon:generateContent", json={}).status_code
-            == 400
-        )
-    assert proxy.summary()["known_cost_usd"] is None
-    assert proxy.summary()["total_cost_usd"] is None
-    assert journal(trace)[-1]["cost_complete"] is False
-
-
-def test_journal_failure_stops_cli_before_forwarding_paid_request(tmp_path: Path) -> None:
-    called, cancelled = [], threading.Event()
-    trace, proxy = recorder(tmp_path, lambda request: called.append(request), cancelled.set)
-    original = trace.emit
-
-    def emit(event, **payload):
-        if event == "model.request.started":
-            raise OSError("disk full")
-        original(event, **payload)
-
-    trace.emit = emit
-    with proxy, httpx.Client(trust_env=False) as client:
-        with pytest.raises(httpx.RemoteProtocolError):
-            client.post(proxy.cli_base_url + "/v1beta/models/gemini-4-argon:generateContent", json={})
-        assert cancelled.wait(5)
-        with pytest.raises(RuntimeError, match="capture failed"):
-            proxy.raise_if_failed()
-    assert called == []
-
-
-def test_cancellation_retains_observed_usage_and_closes_active_stream_without_changing_timeout(tmp_path: Path) -> None:
-    """Stopping a document must retain paid usage and a single cancelled request outcome."""
-    pending, release = threading.Event(), threading.Event()
-
-    class PendingStream(httpx.SyncByteStream):
-        def __iter__(self):
-            yield native_frame()
-            pending.set()
-            assert release.wait(5)
-            raise httpx.ReadError("cancelled")
-
-        def close(self):
-            release.set()
-
-    trace, proxy = recorder(
-        tmp_path,
-        lambda request: httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            stream=PendingStream(),
-        ),
-    )
-    with concurrent.futures.ThreadPoolExecutor() as pool, httpx.Client(trust_env=False) as client:
-        with proxy:
-            future = pool.submit(
-                client.post, proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent", json={}
-            )
-            assert pending.wait(5)
-            trace.cancel("per-file timeout")
-        future.result(timeout=5)
-    summary = proxy.summary()
-    assert summary["known_cost_usd"] == pytest.approx(0.00648)
-    assert summary["total_cost_usd"] is None
-    saved = journal(trace)
-    assert [e["reason"] for e in saved if e["event"] == "attempt.cancelled"] == ["per-file timeout"]
-    assert [e["outcome"] for e in saved if e["event"] == "model.request.finished"] == ["cancelled"]
-    assert summary["requests"][0]["outcome"] == "cancelled"
-
-
-def test_error_frame_after_usage_does_not_claim_complete_cost(tmp_path: Path) -> None:
-    """HTTP 200 is insufficient when the stream subsequently reports a native API error."""
-    payload = native_frame() + b'data: {"error":{"code":500,"message":"generation failed"}}\n\n'
-    trace, proxy = recorder(
-        tmp_path,
-        lambda request: httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            content=payload,
-        ),
-    )
-    with proxy, httpx.Client(trust_env=False) as client:
-        assert (
-            client.post(proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent", json={}).content
-            == payload
-        )
-    assert proxy.summary()["known_cost_usd"] == pytest.approx(0.00648)
-    assert proxy.summary()["total_cost_usd"] is None
-    assert proxy.summary()["requests"][0]["outcome"] == "response_error"
-
-
-@pytest.mark.parametrize("stage", ["headers", "body", "write"])
+@pytest.mark.parametrize("stage", ["headers", "body", "cancel"])
 @pytest.mark.parametrize("tls", [False, True])
-def test_cli_disconnect_aborts_gateway_socket_before_headers_or_while_streaming(
-    tmp_path: Path, stage, tls, monkeypatch
+def test_disconnect_and_cancellation_close_pending_upstream_without_losing_progress(
+    tmp_path: Path,
+    local_proxy: Any,
+    vendor_url: Vendor,
+    stage: str,
+    tls: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The recorder must not leave paid requests running after the CLI drops its local connection.
+    entered, disconnected = threading.Event(), threading.Event()
 
-    "write" blinds the disconnect watcher, so only the failed relay write sees the drop; it was
-    labelled "error" when that write beat the watcher's 0.1 s poll.
-    """
-    import socket
-    import struct
-    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        if stage != "headers":
+            begin(request)
+            request.wfile.write(frame())
+        else:
+            request.rfile.read(int(request.headers["content-length"]))
+        entered.set()
+        if request.connection.recv(1) == b"":
+            disconnected.set()
 
-    from extract_bench.inference.providers.extract import gemini_cli_transport
-
-    entered, disconnected, finished, usage_seen, client_closed = (threading.Event() for _ in range(5))
-    if stage == "write":
-        monkeypatch.setattr(gemini_cli_transport, "select", type("S", (), {"select": lambda *_: ([], [], [])}))
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_POST(self):
-            self.rfile.read(int(self.headers["content-length"]))
-            if stage != "headers":
-                self.send_response(200)
-                self.send_header("content-type", "text/event-stream")
-                self.end_headers()
-                self.wfile.write(native_frame())
-                self.wfile.flush()
-            entered.set()
-            if self.connection.recv(1) == b"":
-                disconnected.set()
-            self.close_connection = True
-
-        def log_message(self, *_args):
-            pass
-
-    gateway = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    context = None
     if tls:
-        import ssl
-        import subprocess
-
         cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
+        # Strict X.509 verification requires explicit certificate constraints.
+        config = tmp_path / "openssl.cnf"
+        config.write_text(
+            "[req]\ndistinguished_name=dn\nx509_extensions=extensions\n[dn]\n[extensions]\n"
+            "basicConstraints=critical,CA:FALSE\nsubjectAltName=IP:127.0.0.1\n"
+            "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n"
+            "keyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n",
+            encoding="utf-8",
+        )
         subprocess.run(
             [
                 "openssl",
                 "req",
                 "-x509",
+                "-config",
+                str(config),
                 "-newkey",
                 "rsa:2048",
                 "-nodes",
@@ -300,171 +253,98 @@ def test_cli_disconnect_aborts_gateway_socket_before_headers_or_while_streaming(
             ],
             check=True,
             capture_output=True,
+            timeout=15,
         )
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(cert, key)
-        gateway.socket = context.wrap_socket(gateway.socket, server_side=True)
-    gateway.daemon_threads = True
-    thread = threading.Thread(target=gateway.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
-    thread.start()
-    trace = GeminiCliTrace(tmp_path, {"example_id": "doc"})
-    original = trace.emit
+        original = Gateway.upstream
 
-    def emit(event, **payload):
-        original(event, **payload)
-        if event == "model.request.finished":
-            finished.set()
-        if event == "attempt.accounting" and payload["cost_usd"] is not None:
-            usage_seen.set()
-            if stage == "write":
-                client_closed.wait(5)
+        def connect(gateway: Gateway) -> Any:
+            gateway.tls.load_verify_locations(cafile=str(cert))
+            return original(gateway)
 
-    trace.emit = emit
-    try:
-        proxy = GeminiCliTransport(
-            f"{'https' if tls else 'http'}://127.0.0.1:{gateway.server_port}/genai",
-            trace,
-            cost_from_request_usage,
-            lambda: None,
-            api_key="configured-key",
-        )
-        if tls:
-            proxy._client.close()
-            proxy._client = httpx.Client(
-                verify=False, trust_env=False, timeout=5, limits=httpx.Limits(max_keepalive_connections=0)
-            )
-        with proxy:
-            with socket.create_connection(("127.0.0.1", proxy._server.server_port)) as client:
-                client.sendall(
-                    b"POST /v1beta/models/gemini-4-argon:streamGenerateContent HTTP/1.1\r\n"
-                    b"Host: localhost\r\nContent-Length: 2\r\n\r\n{}"
-                )
-                assert entered.wait(5)
-                if stage != "headers":
-                    assert usage_seen.wait(5)
-                if stage == "write":
-                    client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
-                else:
-                    client.shutdown(socket.SHUT_RDWR)
-            client_closed.set()
-            assert disconnected.wait(5)
-            assert finished.wait(5)
-            assert proxy.summary()["requests"][0]["outcome"] == "client_disconnected"
-            assert proxy.summary()["total_cost_usd"] is None
-    finally:
-        gateway.shutdown()
-        gateway.server_close()
-        thread.join()
+        monkeypatch.setattr(Gateway, "upstream", connect)
+
+    journal = tmp_path / "attempt"
+    with recorder(local_proxy, vendor_url(vendor, context), journal) as base:
+        client = socket.create_connection(("127.0.0.1", urlsplit(base).port), timeout=4)
+        client.sendall(f"POST {_STREAM} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 2\r\n\r\n{{}}".encode())
+        assert entered.wait(4)
+        if stage != "headers":
+            data = b""
+            while frame() not in data:
+                chunk = client.recv(4096)
+                assert len(chunk) > 0
+                data += chunk
+        if stage != "cancel":
+            client.close()
+            assert disconnected.wait(4)
+    client.close()
+    assert disconnected.wait(4)
+    audit = journal_bill(journal, None, complete=False)
+    assert not audit["complete"]
+    if stage != "headers":
+        assert audit["observed_usd"] == pytest.approx(0.00648)
 
 
-def test_gateway_error_with_closed_cli_is_not_mislabeled_as_capture_failure(tmp_path: Path, monkeypatch) -> None:
-    """A broken pipe sending a gateway error must preserve the ledger and allow subsequent CLI requests."""
-    from http.server import BaseHTTPRequestHandler
-
-    calls = []
-    cancelled = threading.Event()
-
-    def upstream(request):
-        calls.append(request)
-        if len(calls) == 1:
-            raise httpx.RemoteProtocolError("Server disconnected without sending a response")
-        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=native_frame())
-
-    def closed_client(*args, **kwargs):
-        raise BrokenPipeError("CLI connection is already closed")
-
-    monkeypatch.setattr(BaseHTTPRequestHandler, "send_error", closed_client)
-    trace, proxy = recorder(tmp_path, upstream, cancelled.set)
-    with proxy, httpx.Client(trust_env=False) as client:
-        # Non-streaming: streaming calls already hold early 200 headers and report errors in-band.
-        url = proxy.cli_base_url + "/v1beta/models/gemini-4-argon:generateContent"
-        with pytest.raises(httpx.RemoteProtocolError):
-            client.post(url, json={})
-        assert client.post(url, json={}).status_code == 200
-    proxy.raise_if_failed()
-    assert not cancelled.is_set()
-    summary = proxy.summary()
-    assert len(summary["requests"]) == 2
-    assert summary["known_cost_usd"] == pytest.approx(0.00648)
-    assert summary["total_cost_usd"] is None
-    assert sum(e["event"] == "model.request.finished" for e in journal(trace)) == 2
-
-
-# The Gemini CLI SDK's own SSE frame pattern (genai responseLineRE).
-SDK_SSE_FRAME = re.compile(rb"^\s*data: (.*)(?:\n\n|\r\r|\r\n\r\n)")
-
-
-def test_slow_gateway_stream_reaches_cli_headers_and_heartbeats_before_its_header_timeout(
-    tmp_path: Path, monkeypatch
+@pytest.mark.parametrize("status", [200, 503])
+def test_truncated_or_failed_google_call_preserves_only_known_usage(
+    tmp_path: Path,
+    local_proxy: Any,
+    vendor_url: Vendor,
+    status: int,
 ) -> None:
-    """Gemini CLI aborts a request whose headers take over 60 s ("fetch failed sending request").
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        request.rfile.read(int(request.headers["content-length"]))
+        request.send_response(status)
+        if status == 200:
+            body = frame()
+            request.send_header("Content-Type", "text/event-stream")
+            request.send_header("Content-Length", str(len(body) + 600))
+        else:
+            request.send_header("Retry-After", "45")
+            body = (
+                b'{"error":{"message":"configured-key"},'
+                b'"usageMetadata":{"promptTokenCount":1000,"totalTokenCount":1200}}'
+            )
+        request.end_headers()
+        request.wfile.write(body)
 
-    A large multi-image upload plus long thinking can keep the upstream silent past that limit,
-    so every retry of the turn failed. Headers must reach the CLI before the upstream answers.
-    """
-    from extract_bench.inference.providers.extract import gemini_cli_transport
-
-    monkeypatch.setattr(gemini_cli_transport, "HEARTBEAT_INTERVAL_S", 0.05)
-    release = threading.Event()
-    frame = native_frame()
-
-    def upstream(request):
-        assert release.wait(5)
-        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=frame)
-
-    trace, proxy = recorder(tmp_path, upstream)
-    url = proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent?alt=sse"
-    with proxy, httpx.Client(trust_env=False, timeout=httpx.Timeout(2)) as client:
-        with client.stream("POST", url, json={}) as response:
-            assert response.status_code == 200
-            chunks = response.iter_raw()
-            first = next(chunks)
-            release.set()
-            body = first + b"".join(chunks)
-    assert first.strip() == b""
-    match = SDK_SSE_FRAME.match(body)
-    assert match is not None and json.loads(match.group(1))["usageMetadata"]["totalTokenCount"] == 1200
-    assert body[match.end() :].strip() == b""
-    assert proxy.summary()["requests"][0]["outcome"] == "success"
+    journal = tmp_path / "attempt"
+    with (
+        recorder(local_proxy, vendor_url(vendor), journal, early=False) as base,
+        httpx.Client(trust_env=False) as client,
+    ):
+        response = client.post(base + _STREAM, json={})
+        assert response.status_code == status and b"configured-key" not in response.content
+        if status == 503:
+            assert response.headers["Retry-After"] == "45"
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["observed_usd"] == pytest.approx(0.00648 if status == 200 else 0.008)
+    assert not audit["complete"]
 
 
 @pytest.mark.parametrize(
-    ("failure", "code", "message"),
+    "usage",
     [
-        (lambda: httpx.Response(429, json={"error": {"message": "quota exhausted"}}), 429, "quota exhausted"),
-        (lambda: httpx.Response(413, text="Request body exceeds 100 MB"), 413, "Request body exceeds 100 MB"),
-        (lambda: (_ for _ in ()).throw(httpx.WriteTimeout("timed out")), 502, "WriteTimeout"),
+        {"candidatesTokenCount": 500},
+        {"promptTokenCount": 1000, "totalTokenCount": 1000, "candidatesTokenCount": 500},
+        {"promptTokenCount": 1000, "totalTokenCount": 1300, "candidatesTokenCount": 250, "thoughtsTokenCount": 51},
+        {"promptTokenCount": 0, "totalTokenCount": 0},
     ],
 )
-def test_gateway_failure_after_early_headers_reaches_cli_as_native_error_status(
-    tmp_path: Path, failure, code, message
+def test_late_invalid_counters_do_not_settle_an_earlier_subtotal(
+    tmp_path: Path, local_proxy: Any, vendor_url: Vendor, usage: dict[str, int]
 ) -> None:
-    """After the early 200 the upstream status must still drive the CLI's retry rules (429/5xx vs 4xx)."""
-    trace, proxy = recorder(tmp_path, lambda request: failure())
-    with proxy, httpx.Client(trust_env=False) as client:
-        response = client.post(proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent", json={})
-    error = json.loads(response.content)["error"]
-    assert error["code"] == code
-    assert message in error["message"]
-    assert proxy.summary()["requests"][0]["outcome"] in {"response_error", "error"}
-    assert proxy.summary()["total_cost_usd"] is None
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        begin(request)
+        last = json.dumps({"usageMetadata": usage}).encode()
+        request.wfile.write(frame() + b"data: " + last + b"\n\n")
 
-
-def test_stream_without_early_headers_relays_gateway_bytes_unmodified(tmp_path: Path, monkeypatch) -> None:
-    """Some CLI stream parsers fail a turn on a chunk that starts with the heartbeat newline,
-    so with early headers off the CLI must get only the upstream bytes and status."""
-    from extract_bench.inference.providers.extract import gemini_cli_transport
-
-    monkeypatch.setattr(gemini_cli_transport, "HEARTBEAT_INTERVAL_S", 0.01)
-    frame = native_frame()
-
-    def upstream(request):
-        threading.Event().wait(0.2)  # long enough for several heartbeat intervals
-        return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=frame)
-
-    trace, proxy = recorder(tmp_path, upstream)
-    proxy.early_stream_headers = False
-    with proxy, httpx.Client(trust_env=False) as client:
-        response = client.post(proxy.cli_base_url + "/v1beta/models/gemini-4-argon:streamGenerateContent", json={})
-    assert response.content == frame
-    assert proxy.summary()["requests"][0]["outcome"] == "success"
+    journal = tmp_path / "attempt"
+    with recorder(local_proxy, vendor_url(vendor), journal) as base, httpx.Client(trust_env=False) as client:
+        client.post(base + _STREAM, json={})
+        assert client.post(base + _STREAM, json={}).status_code == 409
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["observed_usd"] == pytest.approx(0.00648)
+    assert not audit["complete"]

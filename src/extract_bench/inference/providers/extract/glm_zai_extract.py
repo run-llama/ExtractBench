@@ -88,7 +88,12 @@ class GLMZaiExtractProvider(Provider):
 
     DEFAULT_MODEL = "glm-5.3-flash"
     # z.ai accepts up to 131072 tokens for GLM-5.3-Flash, including reasoning.
-    DEFAULT_MAX_TOKENS = 131072
+    DEFAULT_MAX_TOKENS: int | None = 131072
+    DEFAULT_TEMPERATURE: float | None = 0
+    _provider_label = "glm_zai"
+    _fit_document = True
+    _pdf_max_bytes: int | None = None
+    _allow_arithmetic_pdf = False
     _dpi: int | None = None
     _max_pages: int | None = None
 
@@ -106,7 +111,8 @@ class GLMZaiExtractProvider(Provider):
         self._additional_properties_false: bool = bool(self.base_config.get("additional_properties_false", True))
         self._system_prompt: str = self.base_config.get("system_prompt", DEFAULT_SYSTEM_PROMPT)
         self._user_instruction: str = self.base_config.get("user_instruction", DEFAULT_USER_INSTRUCTION)
-        self._temperature: float = float(self.base_config.get("temperature", 0))
+        temperature = self.base_config.get("temperature", self.DEFAULT_TEMPERATURE)
+        self._temperature = float(temperature) if temperature is not None else None
         self._reasoning_effort: str | None = self.base_config.get("reasoning_effort")
         self._max_cost_usd: float | None = self.base_config.get("max_cost_usd")
         self._api_timeout_s: float = float(
@@ -180,6 +186,9 @@ class GLMZaiExtractProvider(Provider):
             f"{self._user_instruction}"
         )
 
+    def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
+        return {"type": "json_object"}
+
     def _context_headroom(
         self,
         error: BadRequestError,
@@ -192,7 +201,6 @@ class GLMZaiExtractProvider(Provider):
     def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
         kwargs: dict[str, Any] = {
             "model": self._model,
-            "temperature": self._temperature,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
                 {
@@ -203,8 +211,10 @@ class GLMZaiExtractProvider(Provider):
                     ],
                 },
             ],
-            "response_format": {"type": "json_object"},
+            "response_format": self._response_format(schema),
         }
+        if self._temperature is not None:
+            kwargs["temperature"] = self._temperature
         if self._max_tokens is not None:
             kwargs["max_tokens"] = self._max_tokens
         if self._reasoning_effort:
@@ -242,9 +252,9 @@ class GLMZaiExtractProvider(Provider):
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
-                    "provider": "glm_zai",
+                    "provider": self._provider_label,
                     "base_url": self._base_url,
-                    "input_mode": "file",
+                    "input_mode": "page_images" if isinstance(source_path, list) else "file",
                     "additional_properties_false": self._additional_properties_false,
                     "temperature": self._temperature,
                     "reasoning_effort": self._reasoning_effort,
@@ -326,13 +336,22 @@ class GLMZaiExtractProvider(Provider):
                 pages = render_pages(file_path, self._dpi, self._max_pages)
                 raw_output = fit_input(schema, pages, self._call_api, inline_schema=True)
             else:
-                raw_output = fit_input(schema, file_path, self._call_api, inline_schema=True)
+                raw_output = fit_input(
+                    schema,
+                    file_path,
+                    self._call_api,
+                    inline_schema=True,
+                    pdf_max_bytes=self._pdf_max_bytes,
+                    retry_pdf_compression=self._pdf_max_bytes is not None,
+                    allow_arithmetic_pdf=self._allow_arithmetic_pdf,
+                    fit_rejected_input=self._fit_document,
+                )
         except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
             if is_transient(e):
-                raise ProviderTransientError(f"Transient error during GLM extraction: {e}") from e
-            raise ProviderPermanentError(f"Error during GLM extraction: {e}") from e
+                raise ProviderTransientError(f"Transient error during {self.provider_name} extraction: {e}") from e
+            raise ProviderPermanentError(f"Error during {self.provider_name} extraction: {e}") from e
 
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)

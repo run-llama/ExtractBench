@@ -14,12 +14,8 @@ It should be run as a separate step after evaluation to explore results in detai
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
 from typing import Any, TypeGuard
-
-import bleach
-import markdown2
 
 from extract_bench.analysis.grounding_annotations import (
     load_gt_grounding_annotations,
@@ -35,82 +31,6 @@ from extract_bench.analysis.metric_definitions import (
 from extract_bench.analysis.report_static_assets import detailed_report_script, detailed_report_style
 from extract_bench.evaluation.scoring_windows import metric_base_name
 from extract_bench.schemas.evaluation import EvaluationSummary, GroundingDiagnostic
-
-# Per-doc table count metrics are bookkeeping, not quality scores -- exclude
-# them from the detailed report's aggregate / tag metric panels.
-_HIDDEN_TABLE_COUNT_METRICS = {
-    "tables_expected",
-    "tables_actual",
-    "tables_paired",
-    "tables_unmatched_expected",
-    "tables_unmatched_pred",
-    "tables_unparseable_pred",
-}
-
-
-def _render_markdown_to_html(md_text: str) -> str:
-    """Render markdown to sanitised HTML, preserving HTML tables with colspan/rowspan."""
-    if not md_text:
-        return ""
-
-    # Extract HTML tables before markdown2 processing (it can mangle colspan/rowspan)
-    html_table_pattern = r"<table[^>]*>.*?</table>"
-    processed_md = md_text
-    table_placeholders: dict[str, str] = {}
-    matches = list(re.finditer(html_table_pattern, md_text, re.DOTALL | re.IGNORECASE))
-    for i, match in enumerate(reversed(matches)):
-        placeholder = f"<!--HTMLTABLE_{len(matches) - 1 - i}-->"
-        table_placeholders[placeholder] = match.group(0)
-        s, e = match.span()
-        processed_md = processed_md[:s] + placeholder + processed_md[e:]
-
-    rendered = markdown2.markdown(processed_md, extras=["tables", "fenced-code-blocks", "break-on-newline"])
-
-    # Restore original HTML tables
-    for placeholder, table_html in table_placeholders.items():
-        rendered = rendered.replace(placeholder, table_html)
-
-    allowed_tags = bleach.sanitizer.ALLOWED_TAGS | {
-        "table",
-        "thead",
-        "tbody",
-        "tr",
-        "th",
-        "td",
-        "caption",
-        "h1",
-        "h2",
-        "h3",
-        "h4",
-        "h5",
-        "h6",
-        "p",
-        "br",
-        "hr",
-        "pre",
-        "code",
-        "img",
-        "ul",
-        "ol",
-        "li",
-        "dl",
-        "dt",
-        "dd",
-        "div",
-        "span",
-        "sup",
-        "sub",
-    }
-    allowed_attrs = {
-        **bleach.sanitizer.ALLOWED_ATTRIBUTES,
-        "th": ["colspan", "rowspan", "scope"],
-        "td": ["colspan", "rowspan"],
-        "img": ["src", "alt", "width", "height"],
-        "code": ["class"],
-        "pre": ["class"],
-    }
-    return str(bleach.clean(rendered, tags=allowed_tags, attributes=allowed_attrs))
-
 
 _GROUNDING_RULE_METRIC_PRIORITY = (
     "extract_evidence_bbox_IOU_pass_rate",
@@ -154,10 +74,6 @@ def _load_pred_grounding_citations(result_data: dict[str, Any]) -> list[dict[str
 _METRIC_RULE_PASS_KEYS: tuple[tuple[str, str], ...] = (
     ("page_covered_pass_rate", "page_qualified"),
     ("bbox_covered_pass_rate", "bbox_covered_pass"),
-    ("classification_pass_rate", "cls_pass"),
-    ("localization_pass_rate", "loc_pass"),
-    ("attribution_pass_rate", "attr_pass"),
-    ("element_pass_rate", "element_pass"),
     ("value_pass_rate", "value_pass"),
     ("page_pass_rate", "page_pass"),
 )
@@ -214,7 +130,7 @@ def _rule_tally_from_metadata(metadata: dict[str, Any]) -> tuple[int, int] | Non
 
 
 def _coerce_rule_pass(rule: dict[str, Any], metric_name: str | None = None) -> bool | None:
-    """Return pass/fail for a rule_results entry across parse and extract schemas.
+    """Return pass/fail for a rule_results entry.
 
     Extract evidence rules often expose ``value_pass`` / ``page_pass`` instead of
     ``passed``. When ``metric_name`` is given, the key that metric actually
@@ -245,7 +161,7 @@ def _coerce_rule_pass(rule: dict[str, Any], metric_name: str | None = None) -> b
 
 
 def _normalize_rule_result_for_table(rule: dict[str, Any], metric_name: str | None = None) -> dict[str, Any]:
-    """Normalize parse/extract rule_results for the detailed-report rules table."""
+    """Normalize Extract rule_results for the detailed-report rules table."""
     passed = _coerce_rule_pass(rule, metric_name)
     return {
         "type": str(rule.get("type") or rule.get("mode") or ""),
@@ -344,13 +260,6 @@ def _select_grounding_rules(metric_values: list[Any]) -> list[dict[str, Any]]:
     return []
 
 
-def _render_output_html(text: str | None, output_format: str) -> str:
-    """Return rendered HTML for markdown output; JSON is shown raw in the report."""
-    if not text or output_format != "markdown":
-        return ""
-    return _render_markdown_to_html(text)
-
-
 def _build_data_blob(
     summary: EvaluationSummary,
     output_dir: Path | None = None,
@@ -362,12 +271,7 @@ def _build_data_blob(
     # --- load predicted/expected output from files ---
     predicted_map: dict[str, str] = {}
     expected_map: dict[str, str] = {}
-    predicted_format_map: dict[str, str] = {}
-    expected_format_map: dict[str, str] = {}
     job_id_map: dict[str, str] = {}
-    parse_job_logs_url_map: dict[str, str] = {}
-    parse_job_logs_local_path_map: dict[str, str] = {}
-    parse_job_logs_html_path_map: dict[str, str] = {}
     pred_citations_map: dict[str, list[dict[str, Any]]] = {}
     gt_grounding_map: dict[str, list[dict[str, Any]]] = {}
 
@@ -378,50 +282,19 @@ def _build_data_blob(
                 data = json.loads(result_file.read_text(encoding="utf-8"))
                 lookup_keys = _lookup_keys_for_file(result_file, output_dir, suffix=".result.json")
                 output = data.get("output") or {}
-                raw_output = data.get("raw_output") or {}
-                # Parse output: markdown field.
-                # Rare on ExtractBench (JSON extract is the product path), but kept
-                # because inherited parse pipelines remain runnable for two-stage
-                # extract and grounding cross-eval.
-                if isinstance(output, dict) and output.get("markdown"):
-                    _store_map_entry(predicted_map, lookup_keys, output["markdown"])
-                    _store_map_entry(predicted_format_map, lookup_keys, "markdown")
-                # Extract output: extracted_data field
-                elif isinstance(output, dict) and output.get("extracted_data"):
+                data.get("raw_output") or {}
+                if isinstance(output, dict) and output.get("extracted_data") is not None:
                     _store_map_entry(
                         predicted_map,
                         lookup_keys,
                         json.dumps(output["extracted_data"], indent=2, ensure_ascii=False),
                     )
-                    _store_map_entry(predicted_format_map, lookup_keys, "json")
                 citations = _load_pred_grounding_citations(data) if load_annotations else []
                 if citations:
                     _store_map_entry(pred_citations_map, lookup_keys, citations)
-                # Job ID from output (e.g. LlamaParse)
                 if isinstance(output, dict) and output.get("job_id"):
                     for key in lookup_keys:
                         job_id_map[key] = output["job_id"]
-                if isinstance(raw_output, dict):
-                    job_logs_url = raw_output.get("job_logs_url")
-                    if not isinstance(job_logs_url, str) or not job_logs_url:
-                        job_logs = raw_output.get("job_logs")
-                        if isinstance(job_logs, dict):
-                            nested_url = job_logs.get("url")
-                            if isinstance(nested_url, str) and nested_url:
-                                job_logs_url = nested_url
-                    if isinstance(job_logs_url, str) and job_logs_url:
-                        for key in lookup_keys:
-                            parse_job_logs_url_map[key] = job_logs_url
-
-                    job_logs_local = raw_output.get("job_logs_local_path")
-                    if isinstance(job_logs_local, str) and job_logs_local:
-                        for key in lookup_keys:
-                            parse_job_logs_local_path_map[key] = job_logs_local
-
-                    job_logs_html = raw_output.get("job_logs_html_local_path")
-                    if isinstance(job_logs_html, str) and job_logs_html:
-                        for key in lookup_keys:
-                            parse_job_logs_html_path_map[key] = job_logs_html
             except Exception:
                 pass
 
@@ -430,16 +303,12 @@ def _build_data_blob(
             try:
                 data = json.loads(test_file.read_text(encoding="utf-8"))
                 lookup_keys = _lookup_keys_for_file(test_file, test_cases_dir, suffix=".test.json")
-                if data.get("expected_markdown"):
-                    _store_map_entry(expected_map, lookup_keys, data["expected_markdown"])
-                    _store_map_entry(expected_format_map, lookup_keys, "markdown")
-                elif data.get("expected_output"):
+                if data.get("expected_output") is not None:
                     _store_map_entry(
                         expected_map,
                         lookup_keys,
                         json.dumps(data["expected_output"], indent=2, ensure_ascii=False),
                     )
-                    _store_map_entry(expected_format_map, lookup_keys, "json")
                 gt_annotations = _load_gt_grounding_annotations(data) if load_annotations else []
                 if gt_annotations:
                     _store_map_entry(gt_grounding_map, lookup_keys, gt_annotations)
@@ -449,7 +318,6 @@ def _build_data_blob(
     # --- aggregate metrics (group avg/min/max) ---
     agg_metrics = to_agg_metric_records(
         summary.aggregate_metrics,
-        exclude=_HIDDEN_TABLE_COUNT_METRICS,
         sort_by_avg=True,
     )
     # Same headline-first ordering as the Metrics by Tag table rows.
@@ -498,7 +366,7 @@ def _build_data_blob(
         rule_results_map: dict[str, list[dict[str, Any]]] = {}
         metric_details_map: dict[str, list[str]] = {}
 
-        hidden = _HIDDEN_TABLE_COUNT_METRICS | superseded_metrics(m.metric_name for m in result.metrics)
+        hidden = superseded_metrics(m.metric_name for m in result.metrics)
         for mv in result.metrics:
             if mv.metric_name in hidden:
                 continue
@@ -511,7 +379,7 @@ def _build_data_blob(
             if mv.details:
                 metric_details_map[mv.metric_name] = mv.details
 
-            # Extract rule details from metadata (parse + extract schemas).
+            # Extract rule details from metadata.
             # Scored per metric: several metrics share one rule_results list, and
             # each counts a different key over a different denominator. Prefer the
             # metric's own tp/denominator so the chip cannot disagree with the
@@ -537,7 +405,7 @@ def _build_data_blob(
         if result.grounding_diagnostics is not None:
             grounding = _unified_grounding(result.grounding_diagnostics)
         else:
-            # Historical summaries and parse evaluations carry rule results.
+            # Historical summaries carry rule results.
             grounding = {
                 "gt": gt_grounding_map.get(result.test_id) or gt_grounding_map.get(basename) or [],
                 "pred": pred_citations_map.get(result.test_id) or pred_citations_map.get(basename) or [],
@@ -545,8 +413,6 @@ def _build_data_blob(
             }
         pred_text = predicted_map.get(result.test_id) or predicted_map.get(basename) or ""
         exp_text = expected_map.get(result.test_id) or expected_map.get(basename) or ""
-        pred_format = predicted_format_map.get(result.test_id) or predicted_format_map.get(basename) or ""
-        exp_format = expected_format_map.get(result.test_id) or expected_format_map.get(basename) or ""
 
         examples.append(
             {
@@ -557,15 +423,6 @@ def _build_data_blob(
                 "productType": result.product_type,
                 "jobId": (result.job_id or job_id_map.get(result.test_id) or job_id_map.get(basename, "")),
                 "parseJobId": result.parse_job_id or "",
-                "parseJobLogsUrl": (
-                    parse_job_logs_url_map.get(result.test_id) or parse_job_logs_url_map.get(basename, "")
-                ),
-                "parseJobLogsLocalPath": (
-                    parse_job_logs_local_path_map.get(result.test_id) or parse_job_logs_local_path_map.get(basename, "")
-                ),
-                "parseJobLogsHtmlPath": (
-                    parse_job_logs_html_path_map.get(result.test_id) or parse_job_logs_html_path_map.get(basename, "")
-                ),
                 "metrics": metrics_dict,
                 "stats": stats_dict,
                 "ruleDetails": rule_details,
@@ -574,10 +431,6 @@ def _build_data_blob(
                 "grounding": grounding,
                 "predictedOutput": pred_text,
                 "expectedOutput": exp_text,
-                "predictedOutputFormat": pred_format,
-                "expectedOutputFormat": exp_format,
-                "predictedHtml": _render_output_html(pred_text, pred_format),
-                "expectedHtml": _render_output_html(exp_text, exp_format),
             }
         )
 
@@ -604,7 +457,6 @@ def _build_data_blob(
                 "exampleCount": int(metrics.get("example_count", 0)),
                 "metrics": to_agg_metric_records(
                     metrics,
-                    exclude=_HIDDEN_TABLE_COUNT_METRICS,
                 ),
             }
             for tag, metrics in summary.tag_metrics.items()
@@ -685,7 +537,7 @@ def generate_detailed_html_report(
         pdf_base_url: Base URL for PDF files. If not provided but test_cases_dir is set,
             falls back to the local filesystem path.
         pipeline_name: Name of the pipeline (e.g., 'llamaextract_agentic').
-        group: Evaluation category/group (e.g., 'text_content').
+        group: Evaluation category/group (e.g., 'short').
     """
     html_path = report_dir / "_evaluation_report_detailed.html"
 

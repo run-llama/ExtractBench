@@ -8,12 +8,15 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
 from extract_bench.evaluation.runner import EvaluationRunner
 from extract_bench.evaluation.stats import build_cost_stats, build_failure_stats, build_operational_stats
 from extract_bench.inference import runner as runner_module
+from extract_bench.inference.agents import runtime
+from extract_bench.inference.agents.ledger import AttemptLedger
 from extract_bench.inference.cost_contract import (
     ATTEMPT_ACCOUNTING,
     ATTEMPTS,
@@ -24,7 +27,6 @@ from extract_bench.inference.cost_contract import (
     COST_ATTEMPT_EVENT,
     COST_COMPLETE,
     COST_COMPONENT_EVENT,
-    COST_PER_PAGE_USD,
     COST_USD,
     KNOWN_COST_USD,
     MODEL,
@@ -125,6 +127,81 @@ def test_retry_cost_includes_failed_attempt_without_assuming_unknown_bill_is_zer
         runner.shutdown()
 
 
+@pytest.mark.parametrize("failure", ["output", "listener", "truncated", "nonzero", "preempted"])
+def test_proxy_spend_survives_failed_collection_and_retry(tmp_path: Path, failure: str) -> None:
+    def paid(amount: float, fail: bool) -> dict[str, Any]:
+        with (
+            patch.object(runtime, "resolve_image", return_value="image"),
+            patch.object(runtime, "_docker"),
+            patch.object(runtime, "_docker_resources"),
+            patch.object(runtime.ProxyHost, "listen") as listen,
+            patch.object(runtime.subprocess, "Popen") as start,
+            patch.object(runtime, "_output") as collect,
+        ):
+            agent = runtime.IsolatedAgent("image", runner.output_dir / "traces")
+            proc = start.return_value.__enter__.return_value
+            proc.communicate.return_value = ("", "")
+            proc.returncode = int(fail and failure == "nonzero")
+            rows = [
+                {"request_id": "a", "phase": "start"},
+                {"request_id": "a", "phase": "usage", "cost_usd": amount},
+                {"request_id": "a", "phase": "end", "reason": None},
+            ]
+            journal = "".join(json.dumps(row) + "\n" for row in rows)
+            if fail and failure == "truncated":
+                journal += '{"request_id":'
+            agent.journal.write_text(journal, encoding="utf-8")
+            if fail and failure == "preempted":
+
+                def checkpoint() -> None:
+                    # Replay the exact checkpoint available before listener shutdown.
+                    (tmp_path / "checkpoint").write_bytes((runner.output_dir / "doc.cost.json").read_bytes())
+                    raise ProviderPermanentError("worker stopped")
+
+                listen.return_value.__exit__.side_effect = lambda *_: checkpoint()
+            elif fail and failure == "listener":
+                listen.return_value.__exit__.side_effect = ProviderPermanentError("proxy exited")
+            elif fail and failure != "nonzero":
+                collect.side_effect = ProviderPermanentError("invalid output")
+            code, _ = agent.run(
+                proxy=runtime.Proxy({}),
+                cmd=["agent"],
+                env={},
+                prompt="",
+                workdir=tmp_path,
+                inputs=[],
+                home_files={},
+                outputs=["output.json"],
+                lines=[],
+            )
+            bill = agent.ledger.report(99.0, {}, complete=code == 0)
+            if code != 0:
+                raise ProviderPermanentError("nonzero exit")
+            return bill
+
+    runner = _runner(tmp_path, [lambda: paid(1.25, True), lambda: paid(0.75, False)])
+    request = InferenceRequest(
+        example_id="doc", source_file_path=str(tmp_path / "doc.pdf"), product_type=ProductType.EXTRACT
+    )
+    try:
+        with pytest.raises(ProviderPermanentError, match="invalid output|proxy exited|nonzero exit|worker stopped"):
+            runner._run_provider_inference(request)
+        first = json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8"))
+        assert first[KNOWN_COST_USD] == 1.25
+        assert first[COST_COMPLETE] is (failure != "truncated")
+        if failure == "preempted":
+            runner.shutdown()
+            (runner.output_dir / "doc.cost.json").write_bytes((tmp_path / "checkpoint").read_bytes())
+            runner = _runner(tmp_path, [lambda: paid(0.75, False)])
+        raw = runner._run_provider_inference(request)
+        bill = raw.raw_output[ATTEMPT_ACCOUNTING]
+        assert bill[KNOWN_COST_USD] == 2.0
+        assert bill[TOTAL_COST_USD] == (None if failure in {"truncated", "preempted"} else 2.0)
+        assert bill[SUCCESSFUL_ATTEMPT_COST_USD] == 0.75
+    finally:
+        runner.shutdown()
+
+
 @pytest.mark.parametrize("parse,extraction,snapshot", [(2.0, 3.0, 5.0), (0.1, 0.2, 0.3)])
 def test_component_snapshots_and_final_bill_are_not_added_twice(
     tmp_path: Path,
@@ -188,7 +265,6 @@ def test_failure_report_retains_known_cost_and_distinguishes_unbilled_from_free(
             test_cases_dict={"doc": case},
             successful_results=[],
             pipeline_name="cost_test",
-            product_type="extract",
         )
         stats = {stat.name: stat.value for stat in results[0].stats}
         assert stats.get(KNOWN_COST_USD) == bill
@@ -470,31 +546,6 @@ def test_malformed_cost_sidecar_preserves_prediction_and_failure_rows(tmp_path: 
         runner.shutdown()
 
 
-def test_parse_provider_keeps_existing_raw_costs_and_does_not_create_extract_accounting(tmp_path: Path) -> None:
-    from extract_bench.schemas.parse_output import ParseOutput
-
-    runner = _runner(tmp_path, [lambda: {COST_USD: 2, COST_PER_PAGE_USD: 0.1}])
-    runner.pipeline = runner.pipeline.model_copy(update={"product_type": ProductType.PARSE})
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
-    try:
-        raw = runner._run_provider_inference(
-            InferenceRequest(example_id="doc", source_file_path=str(source), product_type=ProductType.PARSE)
-        )
-        assert raw.raw_output == {COST_USD: 2, COST_PER_PAGE_USD: 0.1}
-        result = InferenceResult.model_validate(
-            {
-                **raw.model_dump(),
-                "output": ParseOutput(example_id="doc", pipeline_name="cost_test", markdown="", pages=[]),
-            }
-        )
-        stats = {stat.name: stat.value for stat in build_operational_stats(result)}
-        assert stats == {"latency_ms": 1, COST_USD: 2, COST_PER_PAGE_USD: 0.1}
-        assert not (runner.output_dir / "doc.cost.json").exists()
-    finally:
-        runner.shutdown()
-
-
 def test_revised_component_bill_replaces_estimate_without_poisoning_completeness(tmp_path: Path) -> None:
     def revised_bill() -> dict[str, Any]:
         emit_provider_event(COST_COMPONENT_EVENT, **{COMPONENT_ID: "extract", COST_USD: 2})
@@ -599,3 +650,36 @@ def test_saved_latency_without_a_bill_marks_failure_cost_incomplete() -> None:
 def test_failure_stats_reject_invalid_measured_latency(latency: object) -> None:
     with pytest.raises(ValueError, match="latency_ms"):
         build_failure_stats({"latency_ms": latency})
+
+
+def test_output_error_keeps_the_independent_bill_in_the_attempt_audit(tmp_path: Path) -> None:
+    from extract_bench.inference.cost_accounting import preserve_cost_on_error
+
+    def fail() -> dict[str, Any]:
+        journal = tmp_path / "attempt.requests.jsonl"
+        journal.write_text(
+            '{"phase":"start","request_id":"a"}\n'
+            '{"phase":"usage","request_id":"a","cost_usd":1.25}\n'
+            '{"phase":"end","request_id":"a","reason":null}\n',
+            encoding="utf-8",
+        )
+        usage = {"input_tokens": 3}
+        ledger = AttemptLedger(journal)
+        with ledger.measure():
+            pass
+        accounting = ledger.report(99, usage, complete=True)
+        with preserve_cost_on_error({**accounting, USAGE: usage}):
+            raise ProviderPermanentError("invalid output")
+
+    runner = _runner(tmp_path, [fail])
+    request = InferenceRequest(
+        example_id="doc", source_file_path=str(tmp_path / "doc.pdf"), product_type=ProductType.EXTRACT
+    )
+    try:
+        with pytest.raises(ProviderPermanentError, match="invalid output"):
+            runner._run_provider_inference(request)
+        attempt = json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8"))[ATTEMPTS][0]
+        audit = attempt[USAGE]["proxy"]
+        assert audit["observed_usd"] == 1.25 and audit["cli_usd"] == 99 and not audit["agreement"]
+    finally:
+        runner.shutdown()
