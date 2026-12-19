@@ -1,7 +1,10 @@
 """Exercise streamed JSON through the real SDK transport and provider parser."""
 
+import base64
 import json
 from collections.abc import Iterator
+from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -11,14 +14,22 @@ pytest.importorskip("pypdf", reason="runners extra required")
 pytest.importorskip("openai", reason="runners extra required")
 
 from openai import APIConnectionError, OpenAI
+from pypdf import PdfReader, PdfWriter
 
+from extract_bench.inference.pipelines import get_pipeline
+from extract_bench.inference.providers.base import ProviderPermanentError
+from extract_bench.inference.providers.extract import glm_zai_extract
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider, GLMZaiExtractProvider
 from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
 from extract_bench.inference.providers.extract.vllm_extract import VLLMExtractProvider
+from extract_bench.inference.providers.registry import create_provider
+from extract_bench.schemas.extract_output import ExtractOutput
+from extract_bench.schemas.pipeline_io import InferenceRequest
+from extract_bench.schemas.product import ProductType
 
 
-def _event(choice: dict[str, Any] | None, usage: dict[str, int] | None = None) -> bytes:
+def _event(choice: dict[str, Any] | None, usage: dict[str, Any] | None = None) -> bytes:
     chunk = {
         "id": "mock-response",
         "created": 1,
@@ -80,6 +91,131 @@ def test_streamed_length_stop_keeps_json_values_reasoning_and_terminal_usage(
     assert result["reasoning_content"] == "reason"
     assert result["usage"]["total_tokens"] == 18
     assert result["cost_usd"] == pytest.approx(18 / 1_000_000)
+
+
+@pytest.mark.parametrize(
+    ("variant", "expected_cost", "finish_reason"),
+    [
+        ("flash", 0.000535, "stop"),
+        ("nano", 0.0002675, "model_length"),
+        pytest.param("flash", 0.000535, "error", id="server-error-after-parseable-json"),
+    ],
+)
+def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    variant: str,
+    expected_cost: float,
+    finish_reason: str,
+) -> None:
+    pdf_path = tmp_path / "invoice.pdf"
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=612, height=792)
+    writer.write(pdf_path)
+
+    requests: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url == "https://api.mistral.ai/v1/chat/completions"
+        assert request.headers["Accept"] == "text/event-stream"
+        assert request.headers["Authorization"] == "Bearer test-key"
+        requests.append(json.loads(request.content))
+        usage = {
+            "prompt_tokens": 2000,
+            "prompt_tokens_details": {"cached_tokens": 1000},
+            "completion_tokens": 500,
+            "total_tokens": 2500,
+        }
+        thinking = {"type": "thinking", "thinking": [{"type": "text", "text": "Read totals."}]}
+        answer = {"type": "text", "text": '{"amount":'}
+        body = (
+            _event({"index": 0, "delta": {"content": [thinking]}, "finish_reason": None})
+            + _event({"index": 0, "delta": {"content": [answer]}, "finish_reason": None})
+            + _event({"index": 0, "delta": {"content": "12}"}, "finish_reason": finish_reason}, usage)
+            + b"data: [DONE]\n\n"
+        )
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=body)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
+        monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+        monkeypatch.setattr(glm_zai_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
+        pipeline = get_pipeline(f"mistral_5_{variant}_extract_oneshot_structured_output_file")
+        provider = create_provider(pipeline)
+        raw = provider.run_inference(
+            pipeline,
+            InferenceRequest(
+                example_id="invoice",
+                source_file_path=str(pdf_path),
+                product_type=ProductType.EXTRACT,
+                schema_override={
+                    "type": "object",
+                    "properties": {"amount": {"type": "number"}},
+                    "required": ["amount"],
+                },
+            ),
+        )
+
+    (request,) = requests
+    assert request["stream"] is True
+    assert "stream_options" not in request
+    assert "max_tokens" not in request
+    assert "temperature" not in request
+    user_blocks = request["messages"][1]["content"]
+    assert sorted(block["type"] for block in user_blocks) == ["document_url", "text"]
+    (document,) = (block["document_url"] for block in user_blocks if block["type"] == "document_url")
+    media_type, encoded_pdf = document.split(",", 1)
+    assert media_type == "data:application/pdf;base64"
+    assert base64.b64decode(encoded_pdf, validate=True) == pdf_path.read_bytes()
+    response_format = request["response_format"]
+    assert response_format["type"] == "json_schema"
+    assert response_format["json_schema"]["schema"]["required"] == ["amount"]
+    output = provider.normalize(raw).output
+    assert isinstance(output, ExtractOutput)
+    assert output.extracted_data == {"amount": 12}
+    assert raw.raw_output["cost_usd"] == pytest.approx(expected_cost)
+    assert raw.raw_output["cost_per_page_usd"] == pytest.approx(expected_cost / 2)
+    assert raw.raw_output["reasoning_content"] == "Read totals."
+    assert raw.raw_output["truncated"] is (finish_reason != "stop")
+
+
+def test_mistral_retries_size_rejection_with_the_full_compressed_pdf(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
+    pdf_path = tmp_path / "oversized.pdf"
+    with pikepdf.Pdf.new() as pdf:
+        for _ in range(3):
+            page = pdf.add_blank_page()
+            page.Contents = pikepdf.Stream(pdf, b"q Q\n" * 4000)
+        pdf.save(pdf_path, compress_streams=False)
+    attempts: list[bytes] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        blocks = json.loads(request.content)["messages"][1]["content"]
+        (document,) = (block["document_url"] for block in blocks if block["type"] == "document_url")
+        attempts.append(base64.b64decode(document.split(",", 1)[1], validate=True))
+        return httpx.Response(413, json={"message": "Document too large"})
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
+        monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+        monkeypatch.setattr(glm_zai_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
+        pipeline = get_pipeline("mistral_5_flash_extract_oneshot_structured_output_file")
+        provider = create_provider(pipeline)
+        with pytest.raises(ProviderPermanentError, match="Document too large"):
+            provider.run_inference(
+                pipeline,
+                InferenceRequest(
+                    example_id="oversized",
+                    source_file_path=str(pdf_path),
+                    product_type=ProductType.EXTRACT,
+                    schema_override={"type": "object", "properties": {"amount": {"type": "number"}}},
+                ),
+            )
+    original, repacked = attempts
+    assert original == pdf_path.read_bytes()
+    assert len(repacked) < len(original)
+    assert len(PdfReader(BytesIO(repacked)).pages) == 3
 
 
 class _InterruptedBody(httpx.SyncByteStream):

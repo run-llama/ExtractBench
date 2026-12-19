@@ -1,4 +1,4 @@
-"""Consume one OpenAI-compatible chat completion stream for extraction."""
+"""Consume one chat completion stream for extraction."""
 
 from dataclasses import dataclass
 from json import JSONDecodeError
@@ -49,8 +49,20 @@ def read_chat_stream(client: OpenAI, budget: ExecutionBudget, /, **kwargs: Any) 
                 for choice in chunk.choices:
                     if choice.index != 0:
                         continue
-                    if choice.delta.content is not None and choice.delta.content != "":
-                        content.append(choice.delta.content)
+                    delta_content: object = choice.delta.content
+                    if isinstance(delta_content, str) and delta_content != "":
+                        content.append(delta_content)
+                    elif isinstance(delta_content, list):
+                        # Native Mistral chat carries answer and reasoning text in separate blocks.
+                        for part in delta_content:
+                            match part:
+                                case {"type": "text", "text": str(answer)} if answer != "":
+                                    content.append(answer)
+                                case {"type": "thinking", "thinking": list(thoughts)}:
+                                    for thought in thoughts:
+                                        match thought:
+                                            case {"type": "text", "text": str(text)} if text != "":
+                                                reasoning.append(text)
                     reasoning_delta = getattr(choice.delta, "reasoning_content", None)
                     if reasoning_delta is None:
                         reasoning_delta = getattr(choice.delta, "reasoning", None)
