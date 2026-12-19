@@ -211,10 +211,6 @@ function buildDetailContent(index) {
   const r = comparisonData[index];
   if (!r) return '<p>No data</p>';
 
-  if (productType === 'layout_detection') {
-    return buildLayoutDetectionDetail(r, index);
-  }
-
   let html = '<div class="detail-two-col">';
 
   // --- Left column: input preview (sticky) ---
@@ -225,7 +221,7 @@ function buildDetailContent(index) {
 
   // --- Right column: output + metrics + rules ---
   html += '<div class="detail-right">';
-  html += buildOutputTab(r, index);
+  html += buildExtractOutputTab(r, index);
 
   // Collapsible full metrics
   const fullMetrics = buildFullMetricsSection(r);
@@ -381,9 +377,8 @@ function buildFullMetricsSection(r) {
   return html;
 }
 
-// Normalize parse + extract rule_results for the comparison Rules table.
-// Parse rules use type/name/page/passed/explanation; extract evidence rules use
-// mode/field_path/value_pass/reason (and bbox_iou_pass is sometimes an IoU float).
+// Normalize Extract rule_results for the comparison Rules table.
+// The bbox_iou_pass field can contain a fractional IoU.
 function rulePass(rule) {
   if (!rule) return undefined;
   if (typeof rule.passed === 'boolean') return rule.passed;
@@ -434,9 +429,6 @@ function buildRulesSection(r) {
 
   function getRules(metrics) {
     for (const m of metrics) {
-      if (m.metric_name === 'rule_pass_rate' && m.metadata && m.metadata.rule_results) return m.metadata.rule_results;
-    }
-    for (const m of metrics) {
       if (m.metadata && m.metadata.rule_results) return m.metadata.rule_results;
     }
     return [];
@@ -455,7 +447,7 @@ function buildRulesSection(r) {
   }
 
   // Extract evidence rules only expose page_pass/page_qualified — no page number.
-  // Omit the Page column when neither side has any page values (parse rules do).
+  // Omit the Page column when neither side has any page values.
   let showPage = false;
   for (let i = 0; i < maxLen; i++) {
     if (rulePage(rulesA[i]) !== '' || rulePage(rulesB[i]) !== '') {
@@ -522,67 +514,6 @@ function toggleRuleExpl(el) {
 }
 
 // ---- Output tab ----
-function buildOutputTab(r, index) {
-  if (productType === 'parse') {
-    return buildParseOutputTab(r, index);
-  } else if (productType === 'extract') {
-    return buildExtractOutputTab(r, index);
-  }
-  return '<p class="na" style="padding:1rem;">No output comparison available for this product type.</p>';
-}
-
-function buildParseOutputTab(r, index) {
-  const outA = r.pipeline_a.output || '';
-  const outB = r.pipeline_b.output || '';
-
-  let html = '';
-
-  // View mode toggle
-  html += `<div style="display:flex;gap:0.5rem;margin-bottom:0.75rem;">`;
-  html += `<div class="view-toggle">`;
-  html += `<button class="active" onclick="setParseView(${index}, 'rendered', this)">Rendered</button>`;
-  html += `<button onclick="setParseView(${index}, 'raw', this)">Raw</button>`;
-  html += `<button onclick="setParseView(${index}, 'diff', this)">Diff</button>`;
-  html += `</div></div>`;
-
-  // Side-by-side rendered
-  html += `<div id="parse-rendered-${index}" class="output-grid">`;
-  html += `<div class="output-panel"><div class="output-panel-header">${esc(pipelineAName)}</div>`;
-  html += `<div class="output-panel-body md-view" id="md-a-${index}">${outA ? marked.parse(outA) : '<em>No output</em>'}</div></div>`;
-  html += `<div class="output-panel"><div class="output-panel-header">${esc(pipelineBName)}</div>`;
-  html += `<div class="output-panel-body md-view" id="md-b-${index}">${outB ? marked.parse(outB) : '<em>No output</em>'}</div></div>`;
-  html += `</div>`;
-
-  // Side-by-side raw
-  html += `<div id="parse-raw-${index}" class="output-grid" style="display:none;">`;
-  html += `<div class="output-panel"><div class="output-panel-header">${esc(pipelineAName)}</div>`;
-  html += `<div class="output-panel-body json-view">${esc(outA) || '<em>No output</em>'}</div></div>`;
-  html += `<div class="output-panel"><div class="output-panel-header">${esc(pipelineBName)}</div>`;
-  html += `<div class="output-panel-body json-view">${esc(outB) || '<em>No output</em>'}</div></div>`;
-  html += `</div>`;
-
-  // Diff view
-  html += `<div id="parse-diff-${index}" style="display:none;">`;
-  html += `<div class="diff-container"><div class="diff-header">Unified Diff</div>`;
-  html += `<div class="diff-body">${computeLineDiff(outA, outB)}</div></div>`;
-  html += `</div>`;
-
-  return html;
-}
-
-function setParseView(index, mode, btn) {
-  const toggle = btn.closest('.view-toggle');
-  toggle.querySelectorAll('button').forEach(b => b.classList.remove('active'));
-  btn.classList.add('active');
-  ['rendered', 'raw', 'diff'].forEach(m => {
-    const el = document.getElementById(`parse-${m}-${index}`);
-    if (el) el.style.display = m === mode ? '' : 'none';
-  });
-  if (mode === 'rendered' || mode === 'raw') {
-    setupSyncScroll(index, mode);
-  }
-}
-
 function formatJsonOutput(value) {
   if (value == null || value === '') return '';
   if (typeof value === 'string') {
@@ -824,111 +755,6 @@ function drawExtractCitationOverlays(index) {
   });
 }
 
-// ---- Layout detection detail ----
-function buildLayoutDetectionDetail(r, index) {
-  const predA = r.pipeline_a.predictions || [];
-  const predB = r.pipeline_b.predictions || [];
-  const gt = r.gt_annotations || [];
-  const imgPath = r.input_data_url || resolveFilePath(r.input_file || '');
-
-  // Store in window for drawing
-  window[`predA_${index}`] = predA;
-  window[`predB_${index}`] = predB;
-  window[`gt_${index}`] = gt;
-  window[`bboxState_${index}`] = { showA: true, showB: true, showGT: true };
-
-  const metricA = r.pipeline_a.metric_value != null ? (r.pipeline_a.metric_value * 100).toFixed(1) + '%' : 'N/A';
-  const metricB = r.pipeline_b.metric_value != null ? (r.pipeline_b.metric_value * 100).toFixed(1) + '%' : 'N/A';
-
-  let html = '';
-
-  // Metric pills at top
-  html += buildMetricPills(r);
-
-  // 3-column grid
-  html += `<div class="layoutdet-grid">`;
-
-  // Panel A
-  html += `<div class="layoutdet-panel"><div class="layoutdet-panel-header"><span>${esc(pipelineAName)} (${metricA})</span>`;
-  html += `<button class="bbox-btn active" onclick="toggleLayoutBbox(${index}, 'A', this)">Bboxes</button>`;
-  html += `</div><div class="layoutdet-panel-body"><img id="ld-img-a-${index}" src="${imgPath}" onload="drawLayoutPanel(${index}, 'A')" /><canvas id="ld-canvas-a-${index}" class="bbox-overlay-canvas"></canvas></div></div>`;
-
-  // Panel B
-  html += `<div class="layoutdet-panel"><div class="layoutdet-panel-header"><span>${esc(pipelineBName)} (${metricB})</span>`;
-  html += `<button class="bbox-btn active" onclick="toggleLayoutBbox(${index}, 'B', this)">Bboxes</button>`;
-  html += `</div><div class="layoutdet-panel-body"><img id="ld-img-b-${index}" src="${imgPath}" onload="drawLayoutPanel(${index}, 'B')" /><canvas id="ld-canvas-b-${index}" class="bbox-overlay-canvas"></canvas></div></div>`;
-
-  // GT Panel
-  html += `<div class="layoutdet-panel"><div class="layoutdet-panel-header"><span>Ground Truth</span>`;
-  html += `<span style="display:flex;gap:4px;">`;
-  html += `<button class="bbox-btn active" onclick="toggleLayoutOverlay(${index}, 'GT', this)">GT</button>`;
-  html += `<button class="bbox-btn active" onclick="toggleLayoutOverlay(${index}, 'A', this)">A</button>`;
-  html += `<button class="bbox-btn active" onclick="toggleLayoutOverlay(${index}, 'B', this)">B</button>`;
-  html += `</span></div><div class="layoutdet-panel-body"><img id="ld-img-gt-${index}" src="${imgPath}" onload="drawLayoutOverlay(${index})" /><canvas id="ld-canvas-gt-${index}" class="bbox-overlay-canvas"></canvas></div></div>`;
-
-  html += `</div>`;
-
-  // Legend
-  html += `<div class="bbox-legend">`;
-  html += `<div class="bbox-legend-item"><div class="bbox-swatch gt"></div><span>Ground Truth</span></div>`;
-  html += `<div class="bbox-legend-item"><div class="bbox-swatch pred-a"></div><span>${esc(pipelineAName)}</span></div>`;
-  html += `<div class="bbox-legend-item"><div class="bbox-swatch pred-b"></div><span>${esc(pipelineBName)}</span></div>`;
-  html += `</div>`;
-
-  return html;
-}
-
-function drawLayoutPanel(index, which) {
-  const canvas = document.getElementById(`ld-canvas-${which.toLowerCase()}-${index}`);
-  const img = document.getElementById(`ld-img-${which.toLowerCase()}-${index}`);
-  const preds = window[`pred${which}_${index}`];
-  const state = window[`bboxState_${index}`];
-  if (!canvas || !img || !window.BboxOverlay) return;
-  const ctx = canvas.getContext('2d');
-  const dims = BboxOverlay.syncCanvasToImage(canvas, img);
-  if (!dims) return;
-  BboxOverlay.clearCanvas(ctx, canvas);
-  if (!state[`show${which}`] || !preds) return;
-  BboxOverlay.drawLayoutPredictions(ctx, preds, dims.scale, BboxOverlay.LAYOUTDET_COLORS);
-}
-
-function drawLayoutOverlay(index) {
-  const canvas = document.getElementById(`ld-canvas-gt-${index}`);
-  const img = document.getElementById(`ld-img-gt-${index}`);
-  if (!canvas || !img || !window.BboxOverlay) return;
-  const ctx = canvas.getContext('2d');
-  const dims = BboxOverlay.syncCanvasToImage(canvas, img);
-  if (!dims) return;
-  BboxOverlay.clearCanvas(ctx, canvas);
-  const state = window[`bboxState_${index}`];
-  BboxOverlay.drawLayoutComparisonOverlay(
-    ctx,
-    window[`gt_${index}`] || [],
-    window[`predA_${index}`] || [],
-    window[`predB_${index}`] || [],
-    dims.scale,
-    { showGT: state.showGT, showA: state.showA, showB: state.showB }
-  );
-}
-
-function toggleLayoutBbox(index, which, btn) {
-  const state = window[`bboxState_${index}`];
-  state[`show${which}`] = !state[`show${which}`];
-  btn.classList.toggle('active', state[`show${which}`]);
-  drawLayoutPanel(index, which);
-}
-
-function toggleLayoutOverlay(index, which, btn) {
-  const state = window[`bboxState_${index}`];
-  state[`show${which}`] = !state[`show${which}`];
-  btn.classList.toggle('active', state[`show${which}`]);
-  drawLayoutOverlay(index);
-  // Also redraw individual panels if A or B toggled
-  if (which === 'A' || which === 'B') {
-    drawLayoutPanel(index, which);
-  }
-}
-
 // ---- Diff computation (simple line diff) ----
 function computeLineDiff(textA, textB) {
   if (!textA && !textB) return '<div class="diff-line diff-ctx">(both empty)</div>';
@@ -1021,7 +847,6 @@ function computeLineDiff(textA, textB) {
 // ---- Sync scroll ----
 function setupSyncScroll(index, mode) {
   const container =
-    document.getElementById(`parse-${mode}-${index}`) ||
     document.getElementById(`extract-${mode}-${index}`);
   if (!container) return;
   const panels = container.querySelectorAll('.output-panel-body');
@@ -1042,12 +867,7 @@ function setupSyncScroll(index, mode) {
 
 // ---- Detail interactions initialization ----
 function initDetailInteractions(index) {
-  // Setup sync scroll for the default side-by-side / rendered view
-  if (productType === 'parse') {
-    setTimeout(() => setupSyncScroll(index, 'rendered'), 100);
-  } else if (productType === 'extract') {
-    setTimeout(() => setupSyncScroll(index, 'side'), 100);
-  }
+  setTimeout(() => setupSyncScroll(index, 'side'), 100);
   // Render any pending PDF viewers
   const detail = document.getElementById('detail-' + index);
   if (detail) {

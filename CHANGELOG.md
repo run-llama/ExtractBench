@@ -14,6 +14,10 @@ Notable changes to `llama-extract-bench`. This project follows
 
 - Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
 
+### Removed
+
+- Standalone parsing, layout detection and QA inference or evaluation, including their CLI options, provider registrations and report views. Use [ParseBench](https://github.com/run-llama/ParseBench) for parsing and layout. Two-stage extraction pipelines still run their parsing step internally.
+
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 
 This release includes the scorer used for the ExtractBench v1.2 leaderboard. Auxiliary metrics are available with `--auxiliary-metrics`.

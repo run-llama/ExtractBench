@@ -239,19 +239,7 @@ def export_html(summary: EvaluationSummary, report_dir: Path) -> Path:
         )
 
         metric_display_names = {
-            "teds": "TEDS (All)",
-            "teds_predicted": "TEDS (Among Predicted Tables)",
-            "teds_struct": "TEDS-Struct (All)",
-            "teds_struct_predicted": "TEDS-Struct (Among Predicted Tables)",
-            "teds_struct_bool": "TEDS-Struct+BoolContent (All)",
-            "teds_struct_bool_predicted": "TEDS-Struct+BoolContent (Among Predicted Tables)",
-            "grits_con": "GriTS Con (All)",
-            "grits_con_predicted": "GriTS Con (Among Predicted Tables)",
-            "rule_pass_rate": "Rule Pass Rate",
-            "text_similarity": "Text Similarity",
             "accuracy": "Accuracy",
-            "qa_answer_match": "QA Match",
-            "layout_reading_order_pass_rate": "Layout Reading Order Pass Rate",
         }
 
         for base_name, values in sorted_metrics:

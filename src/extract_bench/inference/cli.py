@@ -5,7 +5,6 @@ import json
 import os
 import random
 import sys
-from collections import defaultdict
 from contextlib import ExitStack
 from pathlib import Path
 
@@ -20,128 +19,21 @@ from extract_bench.inference.renormalize import renormalize_results
 from extract_bench.inference.runner import DEFAULT_TIMEOUT_RETRIES, InferenceRunner
 from extract_bench.schemas.product import ProductType
 from extract_bench.test_cases import load_test_cases
-from extract_bench.test_cases.schema import (
-    ExtractTestCase,
-    LayoutDetectionTestCase,
-    TestCase,
-)
-
-
-def _detect_product_type(test_cases: list[TestCase]) -> ProductType | None:
-    """
-    Detect product type from test case types.
-
-    :param test_cases: List of loaded test cases
-    :return: Detected ProductType or None if unable to detect
-    """
-    if not test_cases:
-        return None
-
-    # Check first test case type to determine product type
-    first = test_cases[0]
-    if isinstance(first, ExtractTestCase):
-        return ProductType.EXTRACT
-    if isinstance(first, LayoutDetectionTestCase):
-        return ProductType.LAYOUT_DETECTION
-    # Default to PARSE for ParseTestCase or unknown types
-    return ProductType.PARSE
 
 
 class InferenceCLI:
     """Command-line interface for running inference on PDFs."""
 
-    def list_pipelines(
-        self,
-        extract: bool = False,
-        parse: bool = False,
-        layout: bool = False,
-        all: bool = False,  # noqa: A002 - CLI flag name is `--all`
-    ) -> None:
-        """List available pipelines, grouped by product type.
-
-        ExtractBench is an extraction benchmark, so only extract pipelines are
-        listed by default. The parse and layout-detection rosters inherited from
-        ParseBench remain fully functional and runnable by name — they are just
-        not shown unless asked for. The two-stage extract pipelines use them
-        internally as their parse stage.
-
-        Args:
-            extract: Show extraction pipelines (the default when no flag is given)
-            parse: Show document-parsing pipelines
-            layout: Show layout-detection pipelines
-            all: Show every registered pipeline
-
-        Example:
-            extract-bench pipelines
-            extract-bench pipelines --parse
-            extract-bench pipelines --all
-        """
-        if all:
-            wanted = None  # no filter
-        elif extract or parse or layout:
-            wanted = set()
-            if extract:
-                wanted.add(ProductType.EXTRACT.value)
-            if parse:
-                wanted.add(ProductType.PARSE.value)
-            if layout:
-                wanted.add(ProductType.LAYOUT_DETECTION.value)
-        else:
-            wanted = {ProductType.EXTRACT.value}
-
-        pipelines = list_pipelines()
-        if not pipelines:
-            print("No pipelines registered.")
-            return
-
-        # Group pipelines by product type
-        pipelines_by_product: dict[str, list[tuple[str, str]]] = defaultdict(list)
-        hidden = 0
-        for pipeline_name in pipelines:
-            try:
-                pipeline_def = get_pipeline(pipeline_name)
-                product_type = pipeline_def.product_type.value
-            except Exception:
-                # If we can't get the pipeline, skip it
-                continue
-            if wanted is not None and product_type not in wanted:
-                hidden += 1
-                continue
-            pipelines_by_product[product_type].append((pipeline_name, pipeline_def.provider_name))
-
-        if not pipelines_by_product:
-            print("No valid pipelines found.")
-            return
-
-        console = Console()
-
-        # Sort product types for consistent display
-        sorted_products = sorted(pipelines_by_product.keys())
-
-        for product_type in sorted_products:
-            # Create a table for this product type
-            table = Table(
-                title=f"[bold cyan]{product_type.upper()}[/bold cyan]",
-                show_header=True,
-                header_style="bold magenta",
-                box=None,
-            )
-            table.add_column("Pipeline Name", style="cyan", no_wrap=True)
-            table.add_column("Provider", style="green")
-
-            # Sort pipelines within each product type
-            pipelines_list = sorted(pipelines_by_product[product_type])
-            for pipeline_name, provider_name in pipelines_list:
-                table.add_row(pipeline_name, provider_name)
-
-            console.print(table)
-            console.print()  # Add spacing between product types
-
-        if hidden:
-            console.print(
-                f"[dim]{hidden} more pipeline(s) hidden (parse / layout detection). "
-                f"Show them with --parse, --layout, or --all.[/dim]\n"
-            )
+    def list_pipelines(self) -> None:
+        """List extraction pipelines and their providers."""
+        table = Table(title="Extract", header_style="bold magenta", box=None)
+        table.add_column("Pipeline Name", style="cyan", overflow="fold")
+        table.add_column("Provider", style="green", no_wrap=True)
+        for name in list_pipelines():
+            spec = get_pipeline(name)
+            if spec.product_type == ProductType.EXTRACT:
+                table.add_row(name, spec.provider_name)
+        Console().print(table)
 
     def run(
         self,
@@ -165,11 +57,7 @@ class InferenceCLI:
         harness_version: str | None = None,
     ) -> int:
         """
-        Run inference on a directory, auto-detecting structure and requirements.
-
-        This unified command handles:
-        - PARSE with test cases: Structured directory with test.json files
-        - PARSE without test cases: Simple directory of PDFs
+        Run extraction on documents with schema sidecars.
 
         Args:
             pipeline: Pipeline name (e.g., 'llamaextract_agentic', 'llamaextract_agentic_plus')
@@ -187,7 +75,7 @@ class InferenceCLI:
             tags: Tags for this run - comma-separated string or list (e.g., 'nightly,production')
             per_file_timeout: Explicit run-level max seconds per file. Overrides any
                 per-pipeline value. None (default) → use the pipeline's per_file_timeout,
-                falling back to 10800s for Extract (maximum); other products retain their defaults.
+                falling back to 10800s for Extract (maximum).
             timeout_retries: Number of retries on per-file timeout; Extract requires 0
             shuffle_seed: Reproducible shuffle of sorted test IDs; None preserves input order.
             force_exit_on_completion: Force process exit after inference completes to
@@ -268,59 +156,13 @@ class InferenceCLI:
                 pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
 
             product_type_enum = pipeline_spec.product_type
-            if not isinstance(product_type_enum, ProductType):
-                # A harness that registers its own product type owns the runner
-                # for it: this CLI's inference loop dispatches on the built-in
-                # products only.
-                raise ValueError(
-                    f"Pipeline '{pipeline_spec.pipeline_name}' declares the extension product type "
-                    f"'{product_type_enum}'. Run it from the harness that registered it."
-                )
+            if product_type_enum != ProductType.EXTRACT:
+                raise ValueError(f"Pipeline '{pipeline_spec.pipeline_name}' is not an Extract pipeline.")
 
-            # First, try to load test cases without product_type filter to detect type
-            # This enables auto-detection for providers that support multiple product types
-            try:
-                test_cases = load_test_cases(
-                    root_dir=test_cases_dir,
-                    require_test_json=False,
-                    product_type=None,  # Load without filter first
-                )
-            except ValueError as e:
-                print(f"Error loading test cases: {e}", file=sys.stderr)
-                return 1
-
-            # Auto-detect product type from test cases
-            detected_type = _detect_product_type(test_cases)
-
-            # Check if we should override the pipeline's product type
-            # LlamaParse API and local cli2 providers support PARSE -> LAYOUT_DETECTION override.
-            if (
-                detected_type is not None
-                and detected_type != product_type_enum
-                and pipeline_spec.provider_name in {"llamaparse"}
-                and detected_type == ProductType.LAYOUT_DETECTION
-            ):
-                print(
-                    f"Auto-detected product type: {detected_type.value} (pipeline default: {product_type_enum.value})"
-                )
-                product_type_enum = detected_type
-            elif detected_type == ProductType.EXTRACT and product_type_enum == ProductType.PARSE:
-                # Parse pipelines can run over extract datasets when the
-                # extract_field rules are used as grounding/evidence tests.
-                # Keep the ExtractTestCase objects for file/schema/rule
-                # metadata, but run inference as PARSE.
-                pass
-            elif detected_type != product_type_enum:
-                # For other cases, reload with the pipeline's product type filter
-                try:
-                    test_cases = load_test_cases(
-                        root_dir=test_cases_dir,
-                        require_test_json=False,
-                        product_type=product_type_enum.value,
-                    )
-                except ValueError as e:
-                    print(f"Error loading test cases: {e}", file=sys.stderr)
-                    return 1
+            test_cases = load_test_cases(
+                root_dir=test_cases_dir,
+                product_type=ProductType.EXTRACT.value,
+            )
 
             # Filter by group if specified
             if group:
@@ -338,23 +180,7 @@ class InferenceCLI:
                     print(f"No test cases found in {test_cases_dir}", file=sys.stderr)
                     return 1
 
-            # Deduplicate test cases by test_id for inference.
-            # e.g. text_content and text_formatting share the same PDFs in docs/text/,
-            # so they map to the same test_id — only need to run inference once per file.
-            seen_ids: set[str] = set()
-            unique_cases: list[TestCase] = []
-            for tc in test_cases:
-                if tc.test_id not in seen_ids:
-                    seen_ids.add(tc.test_id)
-                    unique_cases.append(tc)
-            if len(unique_cases) < len(test_cases):
-                print(
-                    f"Deduplicated to {len(unique_cases)} unique files "
-                    f"for inference (from {len(test_cases)} test cases)"
-                )
-            else:
-                print(f"Loaded {len(unique_cases)} test cases from {test_cases_dir}")
-            test_cases = unique_cases
+            print(f"Loaded {len(test_cases)} test cases from {test_cases_dir}")
             if shuffle_seed is not None:
                 if type(shuffle_seed) is not int:
                     raise ValueError("shuffle_seed must be an integer")

@@ -1,4 +1,4 @@
-"""Tests for parse/extract rule_results display normalization."""
+"""Tests for Extract rule_results display normalization."""
 
 from __future__ import annotations
 
@@ -54,14 +54,6 @@ def test_coerce_rule_pass_reads_the_key_its_metric_counts() -> None:
     assert _coerce_rule_pass(_EVIDENCE_RULE, "extract_evidence_bbox_covered_pass_rate") is False
 
 
-def test_coerce_rule_pass_metric_specific_keys_for_parse_and_localization() -> None:
-    rule = {"field_path": "x", "loc_pass": True, "cls_pass": False, "attr_pass": True, "element_pass": False}
-    assert _coerce_rule_pass(rule, "parse_field_localization_pass_rate") is True
-    assert _coerce_rule_pass(rule, "extract_field_classification_pass_rate") is False
-    assert _coerce_rule_pass(rule, "extract_field_attribution_pass_rate") is True
-    assert _coerce_rule_pass(rule, "extract_field_element_pass_rate") is False
-
-
 def test_coerce_rule_pass_unknown_metric_falls_back_to_generic_order() -> None:
     assert _coerce_rule_pass(_EVIDENCE_RULE, "some_unmapped_metric") is True
 
@@ -71,22 +63,6 @@ def test_non_counting_metrics_are_excluded_from_rule_tallies() -> None:
     assert _is_non_counting_metric("extract_evidence_bbox_IOU_alignment") is True
     assert _is_non_counting_metric("extract_evidence_bbox_coverage") is True
     assert _is_non_counting_metric("extract_evidence_value_pass_rate") is False
-
-
-def test_normalize_rule_result_for_table_parse_shape() -> None:
-    assert _normalize_rule_result_for_table(
-        {
-            "type": "form_field",
-            "name": "invoice_total",
-            "passed": True,
-            "explanation": "matched",
-        }
-    ) == {
-        "type": "form_field",
-        "passed": True,
-        "id": "invoice_total",
-        "message": "matched",
-    }
 
 
 def test_normalize_rule_result_for_table_extract_shape() -> None:

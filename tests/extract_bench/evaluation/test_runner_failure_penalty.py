@@ -101,7 +101,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
 
         assert len(synthesized) == 1
@@ -143,7 +142,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
 
         assert [row.test_id for row in synthesized] == ["g/doc-b"]
@@ -170,7 +168,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
 
         assert sorted(row.test_id for row in synthesized) == ["g/doc-b", "g/doc-c"]
@@ -200,7 +197,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name=None,
-            product_type="extract",
         )
 
         assert [(row.pipeline_name, row.test_id) for row in synthesized] == [("pipe-a", "g/doc-b")]
@@ -231,7 +227,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=[ok],
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
 
         assert len(synthesized) == 1
@@ -253,7 +248,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
         assert synthesized == []
 
@@ -268,7 +262,6 @@ class TestSynthesizeFailureResults:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
         assert synthesized == []
 
@@ -291,7 +284,6 @@ class TestAggregationIncludesFailures:
             test_cases_dict=test_cases,
             successful_results=successful,
             pipeline_name="my-pipeline",
-            product_type="extract",
         )
         all_results = successful + synthesized
 
@@ -318,7 +310,6 @@ class TestAggregationIncludesFailures:
             evaluation_results=successful,
             test_cases_dict=test_cases,
             pipeline_name=None,
-            product_type="extract",
         )
 
         assert len(synthesized) == 1
@@ -355,7 +346,6 @@ class TestAggregationIncludesFailures:
             evaluation_results=successful,
             test_cases_dict=test_cases,
             pipeline_name=None,
-            product_type="extract",
         )
 
         assert {(row.pipeline_name, row.test_id) for row in synthesized} == {
@@ -376,7 +366,6 @@ class TestAggregationIncludesFailures:
             evaluation_results=[],
             test_cases_dict=test_cases,
             pipeline_name=None,
-            product_type="extract",
         )
 
         assert synthesized == []

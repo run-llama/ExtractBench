@@ -17,7 +17,6 @@ from typing import Any
 from extract_bench.analysis.cost_summary import summarize_documents, summarize_splits
 from extract_bench.analysis.metric_aggregates import category_averages
 from extract_bench.analysis.metric_definitions import (
-    EXTRACT_DEFAULT_METRIC,
     METRIC_GROUP_SEPARATOR,
     display_name,
     order_metrics,
@@ -34,21 +33,6 @@ def _load_category_summary(report_json: Path) -> EvaluationSummary | None:
         return EvaluationSummary.model_validate(data)
     except Exception:
         return None
-
-
-# Default "main metric" per category type.  Everything else falls back to rule_pass_rate.
-# The extract splits are the ExtractBench length taxonomy; they open on the
-# paper's headline metric rather than on whatever sorts first alphabetically.
-_DEFAULT_METRICS: dict[str, str] = {
-    "table": "grits_trm_composite",
-    "layout": "layout_element_rule_pass_rate",
-    "text_content": "content_faithfulness",
-    "text_formatting": "semantic_formatting",
-    "form": "rule_form_field_pass_rate",
-    "short": EXTRACT_DEFAULT_METRIC,
-    "medium": EXTRACT_DEFAULT_METRIC,
-    "long": EXTRACT_DEFAULT_METRIC,
-}
 
 
 def _extract_category_data(name: str, summary: EvaluationSummary) -> dict[str, Any]:
@@ -69,17 +53,7 @@ def _extract_category_data(name: str, summary: EvaluationSummary) -> dict[str, A
             }
         )
 
-    # Determine default metric for this category
-    default_metric = _DEFAULT_METRICS.get(name, "rule_pass_rate")
-    # Fall back if default isn't available in the metrics list
-    if default_metric not in available:
-        if "rule_pass_rate" in available:
-            default_metric = "rule_pass_rate"
-        else:
-            # order_metrics puts the headline block first, so this picks the
-            # best available metric rather than the alphabetically first one.
-            ordered = order_metrics(available, separator=False)
-            default_metric = ordered[0] if ordered else ""
+    default_metric = next(iter(order_metrics(available, separator=False)), "")
 
     return {
         "name": name,
@@ -161,7 +135,7 @@ def generate_aggregation_report(
     defaults = [c["defaultMetric"] for c in categories if c.get("defaultMetric")]
     unified_default = max(set(defaults), key=defaults.count) if defaults else ""
     if unified_default not in union:
-        unified_default = "rule_pass_rate" if "rule_pass_rate" in union else (next(iter(union), ""))
+        unified_default = next(iter(order_metrics(union, separator=False)), "")
 
     data_blob = {
         "pipelineName": pipeline_name,

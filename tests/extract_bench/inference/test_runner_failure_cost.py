@@ -27,7 +27,6 @@ from extract_bench.inference.cost_contract import (
     COST_ATTEMPT_EVENT,
     COST_COMPLETE,
     COST_COMPONENT_EVENT,
-    COST_PER_PAGE_USD,
     COST_USD,
     KNOWN_COST_USD,
     MODEL,
@@ -266,7 +265,6 @@ def test_failure_report_retains_known_cost_and_distinguishes_unbilled_from_free(
             test_cases_dict={"doc": case},
             successful_results=[],
             pipeline_name="cost_test",
-            product_type="extract",
         )
         stats = {stat.name: stat.value for stat in results[0].stats}
         assert stats.get(KNOWN_COST_USD) == bill
@@ -544,31 +542,6 @@ def test_malformed_cost_sidecar_preserves_prediction_and_failure_rows(tmp_path: 
         with pytest.warns(UserWarning, match="Unable to read cost accounting"):
             errors = evaluator._load_inference_errors(runner.output_dir, pipeline_name=None)
         assert errors[0]["error"] == "failed"
-    finally:
-        runner.shutdown()
-
-
-def test_parse_provider_keeps_existing_raw_costs_and_does_not_create_extract_accounting(tmp_path: Path) -> None:
-    from extract_bench.schemas.parse_output import ParseOutput
-
-    runner = _runner(tmp_path, [lambda: {COST_USD: 2, COST_PER_PAGE_USD: 0.1}])
-    runner.pipeline = runner.pipeline.model_copy(update={"product_type": ProductType.PARSE})
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
-    try:
-        raw = runner._run_provider_inference(
-            InferenceRequest(example_id="doc", source_file_path=str(source), product_type=ProductType.PARSE)
-        )
-        assert raw.raw_output == {COST_USD: 2, COST_PER_PAGE_USD: 0.1}
-        result = InferenceResult.model_validate(
-            {
-                **raw.model_dump(),
-                "output": ParseOutput(example_id="doc", pipeline_name="cost_test", markdown="", pages=[]),
-            }
-        )
-        stats = {stat.name: stat.value for stat in build_operational_stats(result)}
-        assert stats == {"latency_ms": 1, COST_USD: 2, COST_PER_PAGE_USD: 0.1}
-        assert not (runner.output_dir / "doc.cost.json").exists()
     finally:
         runner.shutdown()
 

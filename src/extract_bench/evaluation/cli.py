@@ -45,11 +45,7 @@ class EvaluationCLI:
         export_html: bool = True,
         verbose: bool = False,
         force: bool = False,
-        multi_task: bool = True,
         max_workers: int | None = None,
-        enable_teds: bool = False,
-        skip_rules: bool = False,
-        ontology: str = "basic",
         verified_only: bool = False,
         omniextractbench: bool = False,
         auxiliary_metrics: bool = False,
@@ -60,7 +56,7 @@ class EvaluationCLI:
         Args:
             output_dir: Directory containing inference results
             test_cases_dir: Directory containing test cases (default: inferred from output_dir)
-            product_type: Filter by product type (e.g., 'extract', 'parse')
+            product_type: Filter by product type (e.g., 'extract')
             pipeline_name: Filter by pipeline name (e.g., 'llamaextract_agentic')
             group: Optional group name to filter test cases (e.g., 'arxiv_math')
             report_dir: Directory to save evaluation reports (default: output_dir)
@@ -70,11 +66,7 @@ class EvaluationCLI:
             export_rule_csv: Export normalized per-rule results CSV (default: True)
             verbose: Show detailed information about skipped results (default: False)
             force: Force re-evaluation even if results exist (default: False)
-            multi_task: Enable multi-task evaluation for mixed rule types (table, order, layout)
             max_workers: Number of parallel workers for evaluation (default: min(CPU count, 8))
-            enable_teds: Enable TEDS metric computation in parse evaluation (default: False)
-            skip_rules: Skip rule-based metric computation in parse evaluation (default: False)
-            ontology: Default ontology for layout evaluation when test case omits ontology
                 (e.g. "basic", "canonical")
             omniextractbench: Include Datalab field-matching diagnostics.
             auxiliary_metrics: Include auxiliary extraction metrics.
@@ -90,7 +82,7 @@ class EvaluationCLI:
                 print(f"Error: Output directory does not exist: {output_dir}", file=sys.stderr)
                 return 1
 
-            # Infer test_cases_dir and product_type from metadata if not provided
+            # Infer test_cases_dir from metadata if not provided
             # First try at output_dir level, then search in subdirectories
             # If a directory has results from multiple product types, it will
             # pick the first one found. This is unlikely in practice since
@@ -117,20 +109,6 @@ class EvaluationCLI:
                     except Exception:
                         pass  # Ignore errors reading metadata, try next file
 
-            # Infer product_type from actual result files (more reliable than metadata)
-            # The metadata may have pipeline's default product_type, but the results
-            # may have been produced with auto-detected product_type
-            if product_type is None:
-                for result_file in output_dir_path.rglob("*.result.json"):
-                    try:
-                        with open(result_file) as f:
-                            result_data = json.load(f)
-                        if "product_type" in result_data:
-                            product_type = result_data["product_type"]
-                            break
-                    except Exception:
-                        pass
-
             test_cases_dir_path = Path(test_cases_dir) if test_cases_dir else None
             if verbose and not test_cases_dir_path:
                 print(
@@ -146,10 +124,6 @@ class EvaluationCLI:
             runner = EvaluationRunner(
                 output_dir=output_dir_path,
                 test_cases_dir=test_cases_dir_path,
-                multi_task=multi_task,
-                enable_teds=enable_teds,
-                skip_rules=skip_rules,
-                layout_ontology=ontology,
                 verified_only=verified_only,
                 collect_grounding=export_html,
                 omniextractbench=omniextractbench,
@@ -167,8 +141,6 @@ class EvaluationCLI:
                 print(f"Filtering by group: {group}")
             if verified_only:
                 print("Filtering test rules to verified rules only")
-            if product_type == "layout_detection" or product_type is None:
-                print(f"Default layout ontology: {ontology}")
 
             # Run evaluation
             summary = runner.run_evaluation(
@@ -425,19 +397,9 @@ class EvaluationCLI:
 
         if summary.aggregate_metrics:
             print("\nAggregate Metrics:")
-            # Suppress per-doc table count metrics from the summary -- they
-            # are surfaced in the detailed report but add clutter here.
-            _table_count_avgs = {
-                "avg_tables_expected",
-                "avg_tables_actual",
-                "avg_tables_paired",
-                "avg_tables_unmatched_expected",
-                "avg_tables_unmatched_pred",
-                "avg_tables_unparseable_pred",
-            }
             # Print average metrics
             for metric_name, value in sorted(summary.aggregate_metrics.items()):
-                if metric_name.startswith("avg_") and metric_name not in _table_count_avgs:
+                if metric_name.startswith("avg_"):
                     print(f"  {metric_name}: {value:.4f}")
 
             # Print total count metrics
