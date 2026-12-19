@@ -1,7 +1,6 @@
-"""Provider for LlamaParse PARSE and LAYOUT_DETECTION."""
+"""LlamaParse stage for extraction pipelines."""
 
 import os
-import tempfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -12,11 +11,12 @@ try:
     _HAS_V2_SDK = True
 except ImportError:
     _HAS_V2_SDK = False
-from PIL import Image
 
-from extract_bench.inference.layout_extraction import (
-    extract_all_layouts_from_llamaparse_output,
+from parse_bench.inference.providers.parse.llamaparse_v2_normalization import (
+    build_pages_from_sdk_response_payload,
+    extract_job_id_from_raw_payload,
 )
+
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -24,13 +24,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.parse.llamaparse_v2_normalization import (
-    build_pages_from_sdk_response_payload,
-    build_parse_output_from_pages,
-    extract_job_id_from_raw_payload,
-    layout_pages_to_legacy_pages_payload,
-)
-from extract_bench.inference.providers.registry import register_provider
+from extract_bench.schemas.parse_output import PageIR, ParseOutput
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
     InferenceRequest,
@@ -40,7 +34,6 @@ from extract_bench.schemas.pipeline_io import (
 from extract_bench.schemas.product import ProductType
 
 
-@register_provider("llamaparse")
 class LlamaParseProvider(Provider):
     """
     Provider for LlamaParse PARSE.
@@ -134,33 +127,6 @@ class LlamaParseProvider(Provider):
     def credit_rate_usd(self) -> float | None:
         return self._credit_rate_usd
 
-    def _image_to_temp_pdf(self, image_path: Path) -> tuple[str, tuple[int, int]]:
-        """
-        Convert an image file to a temporary PDF.
-
-        :param image_path: Path to the image file
-        :return: Tuple of (temp_pdf_path, (width, height))
-        """
-        # Load image
-        image = Image.open(image_path)
-        image_size = image.size  # (width, height)
-
-        # Convert to RGB if necessary (PDF doesn't support RGBA)
-        if image.mode == "RGBA":
-            image = image.convert("RGB")  # type: ignore[assignment]
-        elif image.mode != "RGB":
-            image = image.convert("RGB")  # type: ignore[assignment]
-
-        # Create temporary PDF file
-        temp_file = tempfile.NamedTemporaryFile(suffix=".pdf", delete=False)
-        temp_path = temp_file.name
-        temp_file.close()
-
-        # Save image as PDF
-        image.save(temp_path, "PDF", resolution=100.0)
-
-        return temp_path, image_size
-
     def _output_tables_as_markdown(self) -> bool:
         output_options = self._sdk_config.get("output_options")
         if isinstance(output_options, dict):
@@ -228,15 +194,6 @@ class LlamaParseProvider(Provider):
             result = client.parsing.get(job_id, expand=expand)
             payload = result.model_dump(mode="json", by_alias=True)
 
-            # Extract debug_logs presigned URL from V2 expand response.
-            content_meta = payload.get("result_content_metadata")
-            if isinstance(content_meta, dict):
-                debug_meta = content_meta.get("debug_logs")
-                if isinstance(debug_meta, dict) and debug_meta.get("exists"):
-                    presigned_url = debug_meta.get("presigned_url")
-                    if isinstance(presigned_url, str) and presigned_url:
-                        payload.setdefault("job_logs_url", presigned_url)
-
             return payload
 
         except Exception as e:
@@ -251,31 +208,6 @@ class LlamaParseProvider(Provider):
             if any(keyword in error_str for keyword in transient_keywords):
                 raise ProviderTransientError(f"Transient error during parsing{job_id_str}: {e}") from e
             raise ProviderPermanentError(f"Error during parsing{job_id_str}: {e}") from e
-
-    def _fetch_job_logs_descriptor(self, client: "LlamaCloud", job_id: str) -> dict[str, Any] | None:
-        """Fetch v1 parse job logs descriptor for a completed job.
-
-        Calls:
-          GET /api/v1/parsing/job/{job_id}/read/jobLogs.json
-
-        Returns JSON payload with at least `url` and `expires_at` when available.
-        Returns None for 404 / missing payload / transient issues.
-        """
-        try:
-            response = client._client.get(f"/api/v1/parsing/job/{job_id}/read/jobLogs.json")
-            if response.status_code == 404:
-                return None
-            response.raise_for_status()
-
-            payload = response.json()
-            if not isinstance(payload, dict):
-                return None
-
-            # Ensure dict[str, Any] shape and keep unknown fields for debugging.
-            return {str(key): value for key, value in payload.items()}
-        except Exception:
-            # Logs endpoint should never break core parse execution.
-            return None
 
     def _extract_num_pages(self, raw_output: dict[str, Any]) -> int | None:
         """Infer page count from v2 payload sections."""
@@ -409,11 +341,8 @@ class LlamaParseProvider(Provider):
         :return: Raw inference result
         :raises ProviderError: For any provider-related failures
         """
-        # Accept both PARSE and LAYOUT_DETECTION product types
-        if request.product_type not in (ProductType.PARSE, ProductType.LAYOUT_DETECTION):
-            raise ProviderPermanentError(
-                f"LlamaParseProvider supports PARSE and LAYOUT_DETECTION product types, got {request.product_type}"
-            )
+        if request.product_type != ProductType.PARSE:
+            raise ProviderPermanentError(f"Expected a Parse request, got {request.product_type}")
 
         started_at = datetime.now()
 
@@ -422,13 +351,6 @@ class LlamaParseProvider(Provider):
         if not source_path.exists():
             raise ProviderPermanentError(f"Source file not found: {source_path}")
 
-        # For image files, convert to temporary
-        #  temp_pdf_path: str | None = None
-        # if source_path.suffix.lower() in (".png", ".jpg", ".jpeg", ".jfif"):
-        #    temp_pdf_path, image_size = self._image_to_temp_pdf(source_path)
-        #    parse_path = temp_pdf_path
-        # else:
-        #    parse_path = str(source_path)
         parse_path = str(source_path)
 
         try:
@@ -460,31 +382,6 @@ class LlamaParseProvider(Provider):
             raise ProviderPermanentError(f"Unexpected error during inference: {e}") from e
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
-        """
-        Normalize raw inference result to produce typed output.
-
-        Dispatches to the appropriate normalization method based on product_type.
-
-        :param raw_result: Raw inference result from run_inference()
-        :return: Inference result with both raw and normalized outputs
-        :raises ProviderError: For any normalization failures
-        """
-        if raw_result.product_type == ProductType.PARSE:
-            return self._normalize_parse(raw_result)
-        elif raw_result.product_type == ProductType.LAYOUT_DETECTION:
-            return self._normalize_layout_detection(raw_result)
-        else:
-            raise ProviderPermanentError(
-                f"LlamaParseProvider supports PARSE and LAYOUT_DETECTION product types, got {raw_result.product_type}"
-            )
-
-    def _normalize_parse(self, raw_result: RawInferenceResult) -> InferenceResult:
-        """
-        Normalize raw inference result to produce ParseOutput.
-
-        :param raw_result: Raw inference result from run_inference()
-        :return: Inference result with ParseOutput
-        """
         raw_output = self._attach_usage_metadata(raw_result.raw_output)
         try:
             pages = build_pages_from_sdk_response_payload(
@@ -492,70 +389,23 @@ class LlamaParseProvider(Provider):
                 output_tables_as_markdown=self._output_tables_as_markdown(),
             )
         except ValueError as exc:
-            raise ProviderPermanentError(f"Failed to normalize LlamaParse SDK payload for parse output: {exc}") from exc
+            raise ProviderPermanentError(f"Failed to normalize LlamaParse SDK payload: {exc}") from exc
 
-        output = build_parse_output_from_pages(
-            pages_payload=pages,
-            example_id=raw_result.request.example_id,
-            pipeline_name=raw_result.pipeline_name,
-            job_id=extract_job_id_from_raw_payload(raw_output),
-        )
-
-        return InferenceResult(
-            request=raw_result.request,
-            pipeline_name=raw_result.pipeline_name,
-            product_type=raw_result.product_type,
-            raw_output=raw_output,
-            output=output,
-            started_at=raw_result.started_at,
-            completed_at=raw_result.completed_at,
-            latency_in_ms=raw_result.latency_in_ms,
-        )
-
-    def _normalize_layout_detection(self, raw_result: RawInferenceResult) -> InferenceResult:
-        """
-        Normalize raw inference result to produce LayoutOutput.
-
-        Extracts layout predictions from ALL pages' items[i].layoutAwareBbox.
-        Each prediction includes a page number (1-indexed) for multi-page documents.
-        Coordinates are in SDK's scaled space and must be scaled to original
-        image dimensions for proper evaluation.
-
-        :param raw_result: Raw inference result from run_inference()
-        :return: Inference result with LayoutOutput containing all pages
-        """
-        raw_output = self._attach_usage_metadata(raw_result.raw_output)
-        try:
-            pages = build_pages_from_sdk_response_payload(
-                raw_payload=raw_output,
-                output_tables_as_markdown=self._output_tables_as_markdown(),
+        # Keep empty pages so citations and page markers retain the PDF numbering.
+        page_text = [
+            PageIR(
+                page_index=page["page"] - 1,
+                markdown=page.get("md", page.get("text", "")),
             )
-        except ValueError as exc:
-            raise ProviderPermanentError(
-                f"Failed to normalize LlamaParse SDK payload for layout output: {exc}"
-            ) from exc
-
-        parse_output = build_parse_output_from_pages(
-            pages_payload=pages,
+            for page in pages
+        ]
+        output = ParseOutput(
             example_id=raw_result.request.example_id,
             pipeline_name=raw_result.pipeline_name,
+            pages=page_text,
+            markdown="\n\n---\n\n".join(page.markdown for page in page_text),
             job_id=extract_job_id_from_raw_payload(raw_output),
         )
-        pages_for_layout = layout_pages_to_legacy_pages_payload(parse_output.layout_pages)
-
-        extraction_input: dict[str, Any] = {"pages": pages_for_layout}
-        raw_image_width = raw_output.get("image_width")
-        raw_image_height = raw_output.get("image_height")
-        if isinstance(raw_image_width, (int, float)) and isinstance(raw_image_height, (int, float)):
-            extraction_input["image_width"] = raw_image_width
-            extraction_input["image_height"] = raw_image_height
-
-        output = extract_all_layouts_from_llamaparse_output(
-            raw_output=extraction_input,
-            example_id=raw_result.request.example_id,
-            pipeline_name=raw_result.pipeline_name,
-        )
-
         return InferenceResult(
             request=raw_result.request,
             pipeline_name=raw_result.pipeline_name,

@@ -20,7 +20,7 @@ class DatasetCLI:
     def lint(self, test_cases_dir: str, format: str = "text", allow_legacy_rules: bool = False) -> int:
         """Lint every extract ``*.test.json`` under a directory; exit 1 on any finding.
 
-        Sidecars without ``data_schema`` (parse / layout tests share the suffix)
+        Sidecars without ``data_schema``
         are skipped, not failed. Exit 2 when the tree holds no extract sidecar
         at all, so an empty or mistyped path cannot pass as clean.
 

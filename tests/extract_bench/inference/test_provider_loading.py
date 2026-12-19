@@ -14,32 +14,29 @@ def test_helpers_do_not_load_providers_and_factory_loads_builtins_once() -> None
         from unittest.mock import patch
 
         import extract_bench.extensions
-        import extract_bench.evaluation.layout_adapters
-        import extract_bench.evaluation.layout_label_mappers
-        from extract_bench.inference.providers import extract, layoutdet, parse
+        from extract_bench.inference.providers import extract
         from extract_bench.inference.providers.registry import create_provider
         from extract_bench.schemas.pipeline import PipelineSpec
 
         implementation_modules = {
-            f"{package.__name__}.{module}"
-            for package in (extract, layoutdet, parse)
-            for module in package._PROVIDER_MODULES
+            f"{extract.__name__}.{module}"
+            for module in extract._PROVIDER_MODULES
         }
         loaded = sorted(implementation_modules.intersection(sys.modules))
         assert loaded == [], loaded
 
         pipeline = PipelineSpec(
             pipeline_name="lazy_registration_probe",
-            provider_name="qwen3_5",
-            product_type="parse",
-            config={"server_url": "https://example.invalid"},
+            provider_name="azure_content_understanding",
+            product_type="extract",
+            config={"api_key": "test", "endpoint": "https://example.invalid"},
         )
         with patch(
-            "extract_bench.inference.providers.registry.importlib.import_module",
+            "extract_bench.inference.providers.extract.importlib.import_module",
             wraps=importlib.import_module,
         ) as imports:
             provider = create_provider(pipeline)
-            assert type(provider).__name__ == "Qwen35Provider"
+            assert type(provider).__name__ == "AzureContentUnderstandingProvider"
             first_load_calls = imports.call_count
             assert first_load_calls > 0
             assert type(create_provider(pipeline)) is type(provider)

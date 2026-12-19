@@ -1,1 +1,0 @@
-"""ExtractBench layout attribution diagnostics."""

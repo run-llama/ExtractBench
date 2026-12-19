@@ -1,4 +1,3 @@
-// Shared bbox overlay renderer (layout-det + extract reports)
 window.BboxOverlay = (function () {
   var STYLES = {
     gt: { stroke: '#4CAF50', dash: [5, 3], lineWidth: 2 },
@@ -9,13 +8,6 @@ window.BboxOverlay = (function () {
     selectedGt: { stroke: '#ea580c', dash: [], lineWidth: 3, fill: 'rgba(234, 88, 12, 0.18)' },
     selectedPred: { stroke: '#eab308', dash: [], lineWidth: 3, fill: 'rgba(234, 179, 8, 0.22)' },
     selectedPredAlt: { stroke: '#c026d3', dash: [], lineWidth: 3, fill: 'rgba(192, 38, 211, 0.22)' },
-  };
-
-  var LAYOUTDET_COLORS = {
-    'Caption': '#E91E63', 'Footnote': '#9C27B0', 'Formula': '#673AB7',
-    'List-item': '#3F51B5', 'Page-footer': '#2196F3', 'Page-header': '#00BCD4',
-    'Picture': '#4CAF50', 'Section-header': '#FF9800', 'Table': '#FF5722',
-    'Text': '#795548', 'Title': '#F44336'
   };
 
   function toRect(bbox, width, height, format) {
@@ -93,66 +85,6 @@ window.BboxOverlay = (function () {
       var style = getStyle ? getStyle(item) : (options.style || STYLES.pred);
       drawRect(ctx, rect, style);
     });
-  }
-
-  function drawLayoutPredictions(ctx, preds, scale, colors) {
-    if (!preds) return;
-    var palette = colors || LAYOUTDET_COLORS;
-    preds.forEach(function (p) {
-      if (!p || !p.bbox) return;
-      var bbox = p.bbox.map(function (v) { return v * scale; });
-      var color = palette[p.class] || '#999';
-      var rect = {
-        x: bbox[0],
-        y: bbox[1],
-        w: bbox[2] - bbox[0],
-        h: bbox[3] - bbox[1],
-      };
-      drawRect(ctx, rect, {
-        stroke: color,
-        fill: color + '1a',
-        lineWidth: 2,
-        label: p.score != null ? (p.class + ' (' + (p.score * 100).toFixed(0) + '%)') : p.class,
-        font: '10px Arial',
-      });
-    });
-  }
-
-  function drawLayoutComparisonOverlay(ctx, gt, predA, predB, scale, visibility) {
-    if (visibility.showGT && gt && gt.length) {
-      // Layout-det GT is COCO [x, y, w, h]; the callback converts to corners,
-      // so the format must be 'xyxy' or toRect would read x2/y2 as w/h.
-      drawBoxes(ctx, gt, 1, 1, {
-        format: 'xyxy',
-        getBbox: function (item) {
-          return [
-            item.bbox[0] * scale,
-            item.bbox[1] * scale,
-            (item.bbox[0] + item.bbox[2]) * scale,
-            (item.bbox[1] + item.bbox[3]) * scale,
-          ];
-        },
-        style: STYLES.gt,
-      });
-    }
-    if (visibility.showA && predA && predA.length) {
-      drawBoxes(ctx, predA, 1, 1, {
-        format: 'xyxy',
-        getBbox: function (item) {
-          return item.bbox.map(function (v) { return v * scale; });
-        },
-        style: STYLES.pred,
-      });
-    }
-    if (visibility.showB && predB && predB.length) {
-      drawBoxes(ctx, predB, 1, 1, {
-        format: 'xyxy',
-        getBbox: function (item) {
-          return item.bbox.map(function (v) { return v * scale; });
-        },
-        style: STYLES.predAlt,
-      });
-    }
   }
 
   function styleForExtractItem(item, layerStyle, selectedField, layer) {
@@ -252,15 +184,12 @@ window.BboxOverlay = (function () {
 
   return {
     STYLES: STYLES,
-    LAYOUTDET_COLORS: LAYOUTDET_COLORS,
     toRect: toRect,
     drawRect: drawRect,
     drawBoxes: drawBoxes,
     clearCanvas: clearCanvas,
     syncCanvasToImage: syncCanvasToImage,
     syncCanvasToCanvas: syncCanvasToCanvas,
-    drawLayoutPredictions: drawLayoutPredictions,
-    drawLayoutComparisonOverlay: drawLayoutComparisonOverlay,
     drawExtractGroundingOverlay: drawExtractGroundingOverlay,
     drawExtractComparisonOverlay: drawExtractComparisonOverlay,
   };

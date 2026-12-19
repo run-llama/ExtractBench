@@ -15,18 +15,11 @@ from extract_bench.evaluation.cli import EvaluationCLI
 from extract_bench.inference.cli import InferenceCLI
 from extract_bench.utils.browser import open_browser
 
-# Shared inference groups: multiple eval categories share one inference dir.
-# Maps inference dir name -> list of eval categories.
-_SHARED_EVAL_GROUPS = {
-    "text": ["text_content", "text_formatting"],
-}
-
 
 def _discover_groups(pipeline_output_dir: Path, dataset_dir: Path | None = None) -> list[str]:
     """Discover evaluation groups from the dataset and inference result files.
 
     Scans subdirectories of pipeline_output_dir for .result.json files.
-    Expands shared inference directories into their eval categories.
     Returns sorted list of group names.
 
     ``dataset_dir`` is the authority on which groups *should* have been scored.
@@ -49,13 +42,7 @@ def _discover_groups(pipeline_output_dir: Path, dataset_dir: Path | None = None)
             if parent != dataset_dir:
                 inference_dirs.add(parent.name)
 
-    groups: set[str] = set()
-    for d in inference_dirs:
-        if d in _SHARED_EVAL_GROUPS:
-            groups.update(_SHARED_EVAL_GROUPS[d])
-        else:
-            groups.add(d)
-    return sorted(groups)
+    return sorted(inference_dirs)
 
 
 class PipelineCLI:
@@ -90,7 +77,7 @@ class PipelineCLI:
         Args:
             pipeline: Pipeline name (e.g., 'llamaextract_agentic', 'llamaextract_agentic_plus')
             input_dir: Directory containing test cases/PDFs (default: ./data)
-            file: Single file to run (PDF/image). Will use its .test.json if present.
+            file: Single file to run (PDF/image). Requires its matching .test.json.
             output_dir: Directory to save results (default: ./output)
             max_concurrent: Maximum concurrent inference requests (default: 20)
             shuffle_seed: Shuffle sorted test IDs reproducibly; None preserves discovery order.
@@ -381,16 +368,12 @@ class PipelineCLI:
 
         print(f"\nDiscovered {len(groups)} categories: {', '.join(groups)}")
 
-        # Reverse lookup: eval group -> inference dir
-        _SHARED_INFERENCE_GROUPS = {eg: ig for ig, egs in _SHARED_EVAL_GROUPS.items() for eg in egs}
-
         # Run evaluation per category
         for i, g in enumerate(groups, 1):
             print("\n" + "=" * 60)
             print(f"Category {i}/{len(groups)}: {g}")
             print("=" * 60)
 
-            # Reports go under the eval group name (e.g., text_content/)
             group_report_dir = pipeline_output_dir / g
 
             evaluation_cli = EvaluationCLI()
@@ -497,11 +480,12 @@ class PipelineCLI:
 
         # Check for .test.json file
         test_json_path = file_path.parent / f"{file_path.stem}.test.json"
-        has_test_json = test_json_path.exists()
+        if not test_json_path.is_file():
+            print(f"Missing extraction schema sidecar: {test_json_path}", file=sys.stderr)
+            return 1
 
-        print(f"\nRunning single file: {file_path}")
-        if has_test_json:
-            print(f"Using test config: {test_json_path}")
+        print(f"Running single file: {file_path}")
+        print(f"Using test config: {test_json_path}")
 
         # Create a temporary directory with the expected structure
         # Structure: temp_dir/group/file.pdf + file.test.json
@@ -517,13 +501,11 @@ class PipelineCLI:
             except OSError:
                 shutil.copy2(file_path, temp_file)
 
-            # Symlink/copy the test.json if it exists
-            if has_test_json:
-                temp_test_json = group_dir / f"{file_path.stem}.test.json"
-                try:
-                    temp_test_json.symlink_to(test_json_path)
-                except OSError:
-                    shutil.copy2(test_json_path, temp_test_json)
+            temp_test_json = group_dir / test_json_path.name
+            try:
+                temp_test_json.symlink_to(test_json_path)
+            except OSError:
+                shutil.copy2(test_json_path, temp_test_json)
 
             # Now run the normal pipeline with this temp directory
             pipeline_output_dir = (output_dir if harness_version is None else output_dir / "isolated") / pipeline

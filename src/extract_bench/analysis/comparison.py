@@ -10,12 +10,10 @@ from extract_bench.analysis.comparison_core import (
     normalize_field_citations_for_overlay,
     normalize_gt_evidence_for_overlay,
 )
-from extract_bench.evaluation.layout_adapters import create_layout_adapter_for_result
-from extract_bench.evaluation.layout_label_mappers import project_layout_predictions
+from extract_bench.analysis.metric_definitions import EXTRACT_DEFAULT_METRIC
 from extract_bench.schemas.evaluation import EvaluationResult, EvaluationSummary
 from extract_bench.schemas.pipeline_io import InferenceResult
 from extract_bench.test_cases import load_test_cases
-from extract_bench.test_cases.schema import LayoutDetectionTestCase
 
 
 class PipelineComparison:
@@ -37,19 +35,6 @@ class PipelineComparison:
         self.pipeline_a_dir = Path(pipeline_a_dir)
         self.pipeline_b_dir = Path(pipeline_b_dir)
         self.test_cases_dir = Path(test_cases_dir) if test_cases_dir else None
-
-    # Metric mapping for different product types
-    METRIC_MAP: dict[str, str] = {
-        "extract": "extract_unified_value_f1",
-        "parse": "rule_pass_rate",
-        "layout_detection": "mAP@[.50:.95]",
-    }
-
-    def _detect_product_type(self, summary: EvaluationSummary) -> str:
-        """Detect product type from evaluation results."""
-        if summary.per_example_results:
-            return summary.per_example_results[0].product_type
-        return "parse"  # default fallback
 
     def _get_directory_suffix(self, pipeline_dir: Path) -> str:
         """
@@ -116,47 +101,11 @@ class PipelineComparison:
                 return metric.value
         return None
 
-    def _get_comparison_metric(self, eval_result: EvaluationResult, product_type: str) -> float | None:
-        """Get the primary comparison metric based on product type."""
-        target_metric = self.METRIC_MAP.get(product_type, "accuracy")
-
+    def _get_comparison_metric(self, eval_result: EvaluationResult) -> float | None:
         for metric in eval_result.metrics:
-            if metric.metric_name == target_metric:
+            if metric.metric_name == EXTRACT_DEFAULT_METRIC:
                 return metric.value
         return None
-
-    def _get_predictions(self, inference: InferenceResult | None) -> list[dict] | None:
-        """Extract predictions as list of dicts for JSON serialization."""
-        if not inference or not inference.output:
-            return None
-        try:
-            adapter = create_layout_adapter_for_result(inference)
-            layout_output = adapter.to_layout_output(inference)
-            projected = project_layout_predictions(
-                inference,
-                layout_output,
-                evaluation_view="core",
-                target_ontology="canonical",
-            )
-            return [
-                {
-                    "bbox": prediction["bbox"],
-                    "class": prediction["class_name"],
-                    "score": prediction["score"],
-                }
-                for prediction in projected
-            ]
-        except Exception:
-            return None
-
-    def _get_gt_annotations(self, test_case: Any) -> list[dict] | None:
-        """Extract GT annotations from test case."""
-        if not test_case or not isinstance(test_case, LayoutDetectionTestCase):
-            return None
-        annotations = test_case.get_layout_annotations()
-        if not annotations:
-            return None
-        return [{"bbox": ann.bbox, "class": ann.canonical_class} for ann in annotations]
 
     def compare(self) -> dict[str, Any]:
         """
@@ -167,7 +116,7 @@ class PipelineComparison:
         - pipeline_a_only: Results only in pipeline A
         - pipeline_b_only: Results only in pipeline B
         - stats: Summary statistics
-        - product_type: The detected product type
+        - product_type: Extract
         - comparison_metric: The metric used for comparison
         """
         # Load evaluation summaries
@@ -182,8 +131,8 @@ class PipelineComparison:
             )
 
         # Detect product type
-        product_type = self._detect_product_type(summary_a)
-        comparison_metric = self.METRIC_MAP.get(product_type, "accuracy")
+        product_type = "extract"
+        comparison_metric = EXTRACT_DEFAULT_METRIC
 
         # Create mapping of test_id -> EvaluationResult
         results_a = {r.test_id: r for r in summary_a.per_example_results}
@@ -208,8 +157,8 @@ class PipelineComparison:
 
             if result_a and result_b:
                 # Both have results - compare using product-type-specific metric
-                metric_a = self._get_comparison_metric(result_a, product_type)
-                metric_b = self._get_comparison_metric(result_b, product_type)
+                metric_a = self._get_comparison_metric(result_a)
+                metric_b = self._get_comparison_metric(result_b)
 
                 # Load inference results for outputs
                 inference_a = self._load_inference_result(self.pipeline_a_dir, test_id)
@@ -239,42 +188,29 @@ class PipelineComparison:
                     "input_file": str(test_case.file_path) if test_case else None,
                 }
 
-                # Add product-type-specific data
-                if product_type == "layout_detection":
-                    comparison["pipeline_a"]["predictions"] = self._get_predictions(inference_a)
-                    comparison["pipeline_b"]["predictions"] = self._get_predictions(inference_b)
-                    comparison["gt_annotations"] = self._get_gt_annotations(test_case)
-                elif product_type == "extract":
-                    comparison["pipeline_a"]["output"] = (
-                        inference_a.output.extracted_data
-                        if inference_a and hasattr(inference_a.output, "extracted_data")
-                        else None
-                    )
-                    comparison["pipeline_b"]["output"] = (
-                        inference_b.output.extracted_data
-                        if inference_b and hasattr(inference_b.output, "extracted_data")
-                        else None
-                    )
-                    comparison["pipeline_a"]["field_citations"] = normalize_field_citations_for_overlay(
-                        inference_a.model_dump() if inference_a else None
-                    )
-                    comparison["pipeline_b"]["field_citations"] = normalize_field_citations_for_overlay(
-                        inference_b.model_dump() if inference_b else None
-                    )
-                    # Prefer on-disk sidecar (has _field_rules); fall back empty.
-                    comparison["gt_annotations"] = normalize_gt_evidence_for_overlay(
-                        load_test_json_for_overlay(self.test_cases_dir, test_id)
-                    )
-                    comparison["schema"] = (
-                        test_case.data_schema if test_case and hasattr(test_case, "data_schema") else None
-                    )
-                elif product_type == "parse":
-                    comparison["pipeline_a"]["output"] = (
-                        inference_a.output.markdown if inference_a and hasattr(inference_a.output, "markdown") else None
-                    )
-                    comparison["pipeline_b"]["output"] = (
-                        inference_b.output.markdown if inference_b and hasattr(inference_b.output, "markdown") else None
-                    )
+                comparison["pipeline_a"]["output"] = (
+                    inference_a.output.extracted_data
+                    if inference_a and hasattr(inference_a.output, "extracted_data")
+                    else None
+                )
+                comparison["pipeline_b"]["output"] = (
+                    inference_b.output.extracted_data
+                    if inference_b and hasattr(inference_b.output, "extracted_data")
+                    else None
+                )
+                comparison["pipeline_a"]["field_citations"] = normalize_field_citations_for_overlay(
+                    inference_a.model_dump() if inference_a else None
+                )
+                comparison["pipeline_b"]["field_citations"] = normalize_field_citations_for_overlay(
+                    inference_b.model_dump() if inference_b else None
+                )
+                # Prefer on-disk sidecar (has _field_rules); fall back empty.
+                comparison["gt_annotations"] = normalize_gt_evidence_for_overlay(
+                    load_test_json_for_overlay(self.test_cases_dir, test_id)
+                )
+                comparison["schema"] = (
+                    test_case.data_schema if test_case and hasattr(test_case, "data_schema") else None
+                )
 
                 # Determine comparison category
                 if metric_a is not None and metric_b is not None:

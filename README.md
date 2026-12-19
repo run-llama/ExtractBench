@@ -200,7 +200,7 @@ A **pipeline** is an extraction system or configuration you want to evaluate. Ru
 > [!NOTE]
 > Coding-agent pipelines execute local shell commands against benchmark documents. Run them in a container or VM.
 
-The parse and layout-detection rosters inherited from [ParseBench](https://github.com/run-llama/ParseBench) are still registered and runnable by name; list them with `extract-bench pipelines --parse`, `--layout`, or `--all`. They are hidden from the default listing because this benchmark scores extraction; the two-stage extract pipelines use them internally as their parse stage.
+For standalone parsing and layout detection, use [ParseBench](https://github.com/run-llama/ParseBench). Two-stage extraction pipelines run their own parsing step.
 
 ## Metrics
 
@@ -388,7 +388,7 @@ Coding-agent pipelines require Docker and a pinned CLI version. See [Isolated co
 | `extract-bench run` | Evaluate an extraction system end-to-end (inference + evaluation + reports) |
 | `extract-bench download` | Download original ExtractBench; add `--dataset pro` for Pro |
 | `extract-bench status` | Check dataset readiness (`--dataset pro` for Pro) |
-| `extract-bench pipelines` | List extraction pipelines (`--parse`, `--layout`, `--all` for the rest) |
+| `extract-bench pipelines` | List extraction pipelines |
 | `extract-bench compare` | Compare results from two systems side-by-side |
 | `extract-bench leaderboard` | Generate a leaderboard across all evaluated systems |
 | `extract-bench serve` | View HTML reports in your browser (with PDF rendering support) |
@@ -430,7 +430,7 @@ src/extract_bench/
 │   └── cli.py                       # Data management CLI
 ├── inference/
 │   ├── runner.py                    # Batch inference with concurrency
-│   ├── pipelines/                   # Pipeline registry (extract, parse, layout)
+│   ├── pipelines/                   # Extraction pipeline registry
 │   └── providers/                   # Provider implementations per product type
 ├── evaluation/
 │   ├── runner.py                    # Parallel evaluation + failure penalties

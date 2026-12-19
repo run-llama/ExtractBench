@@ -87,19 +87,12 @@ def test_healthy_pending_polls_do_not_back_off(monkeypatch: pytest.MonkeyPatch) 
     assert waits == [2.5] * 5
 
 
-def test_extract_limit_does_not_change_parse_timeout_policy(tmp_path: Path) -> None:
-    from extract_bench.inference.runner import DEFAULT_PER_FILE_TIMEOUT_S
-
-    parse = PipelineSpec(pipeline_name="parse", provider_name="test", product_type=ProductType.PARSE)
+def test_extract_runner_defaults_to_hard_timeout(tmp_path: Path) -> None:
     extract = PipelineSpec(pipeline_name="extract", provider_name="test", product_type=ProductType.EXTRACT)
-    parse_runner = InferenceRunner(provider=Mock(), pipeline=parse, output_dir=tmp_path / "parse", use_rich=False)
     extract_runner = InferenceRunner(provider=Mock(), pipeline=extract, output_dir=tmp_path / "extract", use_rich=False)
     try:
-        assert parse_runner.per_file_timeout == DEFAULT_PER_FILE_TIMEOUT_S
         assert extract_runner.per_file_timeout == EXTRACT_HARD_TIMEOUT_S
-        assert extract_runner.per_file_timeout > parse_runner.per_file_timeout
     finally:
-        parse_runner.shutdown()
         extract_runner.shutdown()
 
 
@@ -160,23 +153,6 @@ def test_pipeline_factory_rejects_provider_budget_that_conflicts_with_runner(key
 
     with pytest.raises(ValueError, match=f"{key} must equal"):
         _pipeline_spec(pipeline_name="test", provider_name="test", config={key: seconds})
-
-
-@pytest.mark.parametrize("interval", [None, "unused"])
-def test_non_polling_parse_ignores_poll_config(tmp_path: Path, interval: str | None) -> None:
-    PdfWriter = pytest.importorskip("pypdf", reason="local provider extra required").PdfWriter
-
-    from extract_bench.inference.providers.parse.pypdf import PyPDFProvider
-
-    pdf = tmp_path / "blank.pdf"
-    writer = PdfWriter()
-    writer.add_blank_page(width=100, height=100)
-    writer.write(pdf)
-    provider = PyPDFProvider("pypdf", {"poll_interval": interval})
-    pipeline = PipelineSpec(pipeline_name="pypdf", provider_name="pypdf", product_type=ProductType.PARSE)
-    request = InferenceRequest(example_id="blank", source_file_path=str(pdf), product_type=ProductType.PARSE)
-    result = provider.run_inference(pipeline, request)
-    assert result.raw_output["pages"] == [{"page_index": 0, "text": ""}]
 
 
 def test_closed_async_loop_does_not_skip_provider_cancellation(tmp_path: Path) -> None:

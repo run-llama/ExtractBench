@@ -4,7 +4,6 @@ from typing import Annotated, Any
 from pydantic import BaseModel, BeforeValidator, Discriminator, Field, SerializeAsAny
 
 from extract_bench.schemas.extract_output import ExtractOutput
-from extract_bench.schemas.layout_detection_output import LayoutOutput
 from extract_bench.schemas.parse_output import ParseOutput
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductTypeName
@@ -61,14 +60,13 @@ class InferenceRequest(BaseModel):
 
 
 PipelineOutputType = Annotated[
-    ParseOutput | LayoutOutput | ExtractOutput,
+    ParseOutput | ExtractOutput,
     Discriminator("task_type"),
 ]
 """Union of the built-in normalized output models (for type annotations)."""
 
 _OUTPUT_MODEL_REGISTRY: dict[str, type[BaseModel]] = {
     "parse": ParseOutput,
-    "layout_detection": LayoutOutput,
     "extract": ExtractOutput,
 }
 
@@ -83,7 +81,7 @@ def register_output_model(task_type: str, model: type[BaseModel]) -> None:
     """
     if not isinstance(task_type, str) or not task_type:
         raise ValueError("task_type must be a non-empty string")
-    if task_type in {"parse", "layout_detection", "extract"} and _OUTPUT_MODEL_REGISTRY[task_type] is not model:
+    if task_type in {"parse", "extract"} and _OUTPUT_MODEL_REGISTRY[task_type] is not model:
         raise ValueError(f"{task_type!r} is a built-in output model and cannot be replaced")
     _OUTPUT_MODEL_REGISTRY[task_type] = model
 

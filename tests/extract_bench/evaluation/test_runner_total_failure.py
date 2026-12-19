@@ -17,7 +17,7 @@ from extract_bench.evaluation.runner import _FALLBACK_METRIC_NAMES, EvaluationRu
 from extract_bench.schemas.evaluation import EvaluationResult, MetricValue
 from extract_bench.test_cases.schema import ExtractTestCase
 
-EXTRACT_FALLBACK = set(_FALLBACK_METRIC_NAMES["extract"])
+EXTRACT_FALLBACK = set(_FALLBACK_METRIC_NAMES)
 
 
 def _runner_with_output(output_dir: Path) -> EvaluationRunner:
@@ -47,7 +47,6 @@ class TestTotalInferenceFailure:
             test_cases_dict=test_cases,
             successful_results=[],  # nothing succeeded
             pipeline_name="my_pipeline",
-            product_type="extract",
         )
 
         assert len(synthesized) == 3
@@ -55,22 +54,6 @@ class TestTotalInferenceFailure:
             assert {m.metric_name for m in result.metrics} == EXTRACT_FALLBACK
             assert all(m.value == 0.0 for m in result.metrics)
             assert result.error is not None and "401 unauthorized" in result.error
-
-    def test_unknown_product_type_still_skips(self, tmp_path):
-        """No fallback defined -> preserve the old skip rather than invent names."""
-        runner = _runner_with_output(tmp_path)
-        test_cases = {"short/doc0": _extract_test_case("short/doc0")}
-
-        synthesized = runner._synthesize_failure_results(
-            failure_entries=[{"example_id": "short/doc0", "error": "boom"}],
-            evaluated_result_keys=set(),
-            test_cases_dict=test_cases,
-            successful_results=[],
-            pipeline_name="my_pipeline",
-            product_type="parse",
-        )
-
-        assert synthesized == []
 
     def test_partial_failure_still_uses_observed_metric_names(self, tmp_path):
         """The fallback must not displace the richer observed-name path."""
@@ -94,7 +77,6 @@ class TestTotalInferenceFailure:
             test_cases_dict=test_cases,
             successful_results=[success],
             pipeline_name="my_pipeline",
-            product_type="extract",
         )
 
         assert len(synthesized) == 1
@@ -120,7 +102,6 @@ class TestTotalMissingPredictions:
             evaluation_results=[],
             test_cases_dict=test_cases,
             pipeline_name="my_pipeline",
-            product_type="extract",
         )
 
         assert len(synthesized) == 2
@@ -128,9 +109,9 @@ class TestTotalMissingPredictions:
             assert {m.metric_name for m in result.metrics} == EXTRACT_FALLBACK
             assert all(m.value == 0.0 for m in result.metrics)
 
-    def test_unnamed_run_does_not_invent_zeros_for_other_products(self, tmp_path):
-        """Without an explicit pipeline name a parse dir must not be zero-filled."""
-        self._pipeline_dir(tmp_path, "some_parse_pipeline")
+    def test_unnamed_run_does_not_invent_zeros_for_unrelated_directories(self, tmp_path):
+        """Without an explicit pipeline name an empty directory must not be zero-filled."""
+        self._pipeline_dir(tmp_path, "unrelated_pipeline")
         runner = _runner_with_output(tmp_path)
         test_cases = {"short/doc0": _extract_test_case("short/doc0")}
 
@@ -139,7 +120,6 @@ class TestTotalMissingPredictions:
             evaluation_results=[],
             test_cases_dict=test_cases,
             pipeline_name=None,
-            product_type="extract",
         )
 
         assert synthesized == []
@@ -168,7 +148,6 @@ def test_datalab_total_failure_penalizes_only_eligible_documents(tmp_path: Path)
         test_cases_dict=cases,
         successful_results=[],
         pipeline_name="fake",
-        product_type="extract",
     )
     (tmp_path / "fake").mkdir()
     (tmp_path / "fake" / "_metadata.json").write_text("{}", encoding="utf-8")
@@ -177,7 +156,6 @@ def test_datalab_total_failure_penalizes_only_eligible_documents(tmp_path: Path)
         evaluation_results=[],
         test_cases_dict=cases,
         pipeline_name="fake",
-        product_type="extract",
     )
     for results in (failures, missing):
         diagnostics = {r.test_id: {m.metric_name: m for m in r.diagnostic_metrics} for r in results}
@@ -202,7 +180,6 @@ def test_failed_prediction_keeps_recorded_latency_without_fabricating_legacy_tim
         test_cases_dict={case.test_id: case},
         successful_results=[],
         pipeline_name="pipeline",
-        product_type="extract",
     )
     stats = {stat.name: stat.value for stat in rows[0].stats}
     assert stats.get("latency_ms") == latency_ms

@@ -2,7 +2,7 @@
 
 from extract_bench.evaluation.evaluators.base import BaseEvaluator
 
-__all__ = ["BaseEvaluator", "ExtractEvaluator", "ParseEvaluator"]
+__all__ = ["BaseEvaluator", "ExtractEvaluator"]
 
 
 def __getattr__(name: str):  # type: ignore[no-untyped-def]
@@ -10,8 +10,4 @@ def __getattr__(name: str):  # type: ignore[no-untyped-def]
         from extract_bench.evaluation.evaluators.extract import ExtractEvaluator
 
         return ExtractEvaluator
-    if name == "ParseEvaluator":
-        from extract_bench.evaluation.evaluators.parse import ParseEvaluator
-
-        return ParseEvaluator
     raise AttributeError(name)

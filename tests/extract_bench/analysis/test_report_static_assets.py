@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 import shutil
 import subprocess
@@ -56,32 +55,6 @@ def _node_check(script: str) -> None:
         raise AssertionError(f"node --check failed:\n{msg}")
 
 
-def _node_eval(script: str) -> str:
-    """Run ``script`` under node and return its stdout."""
-    node = shutil.which("node")
-    if node is None:
-        pytest.skip("node is not installed")
-
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tmp:
-        tmp.write(script)
-        tmp_path = tmp.name
-
-    try:
-        result = subprocess.run(  # noqa: S603
-            [node, tmp_path],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
-
-    if result.returncode != 0:
-        msg = result.stderr.strip() or result.stdout.strip()
-        raise AssertionError(f"node failed:\n{msg}")
-    return result.stdout.strip()
-
-
 @pytest.mark.parametrize("js_path", _JS_FILES, ids=lambda p: p.name)
 def test_static_js_has_no_python_template_artifacts(js_path: Path) -> None:
     content = js_path.read_text(encoding="utf-8")
@@ -118,27 +91,6 @@ def test_static_js_has_no_double_escaped_sequences(js_path: Path) -> None:
     assert not offenders, f"{js_path.name} has double-escaped sequences:\n" + "\n".join(offenders)
 
 
-def test_layout_comparison_overlay_scales_gt_to_coco_dimensions() -> None:
-    """GT layout boxes are COCO [x, y, w, h]; the drawn rect must keep w/h."""
-    overlay_js = (_STATIC_DIR / "bbox_overlay.js").read_text(encoding="utf-8")
-    harness = """
-const strokes = [];
-const ctx = {
-  save() {}, restore() {}, setLineDash() {}, fillRect() {},
-  measureText() { return { width: 0 }; },
-  strokeRect(x, y, w, h) { strokes.push([x, y, w, h]); },
-  set lineWidth(v) {}, set strokeStyle(v) {}, set fillStyle(v) {}, set font(v) {},
-};
-window.BboxOverlay.drawLayoutComparisonOverlay(
-  ctx, [{ bbox: [100, 50, 200, 80] }], [], [], 0.5,
-  { showGT: true, showA: false, showB: false },
-);
-console.log(JSON.stringify(strokes));
-"""
-    drawn = json.loads(_node_eval("const window = globalThis;\n" + overlay_js + harness))
-    assert drawn == [[50.0, 25.0, 100.0, 40.0]]
-
-
 def test_detailed_report_css_keeps_narrow_viewport_rules() -> None:
     css = (_STATIC_DIR / "detailed_report.css").read_text(encoding="utf-8")
     assert "@media (max-width: 768px)" in css
@@ -153,7 +105,6 @@ def test_detailed_report_css_includes_collapsible_and_output_panel_styles() -> N
         ".detail-collapsible-body.open",
         ".detail-collapsible-toggle.open .chevron",
         ".output-columns",
-        ".output-view-btn.active",
     ):
         assert selector in css, f"detailed_report.css is missing {selector!r}"
 
@@ -238,8 +189,6 @@ function esc(value) {
   return String(value ?? '');
 }
 window.BboxOverlay = {
-  drawLayoutPredictions() {},
-  drawLayoutComparisonOverlay() {},
   drawExtractGroundingOverlay() {},
   drawExtractComparisonOverlay() {},
   syncCanvasToImage() {},

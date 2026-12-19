@@ -945,35 +945,6 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.output-view-toggle {
-  display: inline-flex;
-  gap: 2px;
-  background: var(--border);
-  border-radius: var(--radius-sm);
-  padding: 2px;
-  margin-left: auto;
-}
-
-.output-view-btn {
-  font-family: var(--font-body);
-  font-size: 0.68rem;
-  font-weight: 600;
-  padding: 3px 10px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
-  cursor: pointer;
-  text-transform: none;
-  letter-spacing: 0;
-  transition: all 0.12s;
-}
-
-.output-view-btn.active {
-  background: var(--card);
-  color: var(--fg);
-  box-shadow: var(--shadow-sm);
-}
 
 .output-copy-btn {
   font-family: var(--font-body);
@@ -1038,87 +1009,6 @@ body {
   font-style: italic;
 }
 
-.output-panel-body.rendered-md {
-  font-family: var(--font-body);
-  white-space: normal;
-}
-
-.output-panel-body.rendered-md table {
-  border-collapse: collapse;
-  width: 100%;
-  margin: 12px 0;
-  font-size: 0.8rem;
-}
-
-.output-panel-body.rendered-md th,
-.output-panel-body.rendered-md td {
-  border: 1px solid var(--border);
-  padding: 6px 10px;
-  text-align: left;
-}
-
-.output-panel-body.rendered-md th {
-  background: var(--cream);
-  font-weight: 600;
-}
-
-.output-panel-body.rendered-md pre {
-  background: var(--cream);
-  padding: 10px;
-  border-radius: var(--radius-sm);
-  overflow-x: auto;
-  font-size: 0.78rem;
-}
-
-.output-panel-body.rendered-md code {
-  font-family: var(--font-mono);
-  font-size: 0.85em;
-  background: var(--cream);
-  padding: 1px 4px;
-  border-radius: 3px;
-}
-
-.output-panel-body.rendered-md pre code {
-  background: none;
-  padding: 0;
-}
-
-.output-panel-body.rendered-md h1,
-.output-panel-body.rendered-md h2,
-.output-panel-body.rendered-md h3,
-.output-panel-body.rendered-md h4,
-.output-panel-body.rendered-md h5,
-.output-panel-body.rendered-md h6 {
-  margin: 16px 0 8px;
-  font-family: var(--font-heading);
-}
-
-.output-panel-body.rendered-md p {
-  margin: 8px 0;
-}
-
-.output-panel-body.rendered-md ul,
-.output-panel-body.rendered-md ol {
-  margin: 8px 0;
-  padding-left: 24px;
-}
-
-.output-panel-body.rendered-md blockquote {
-  border-left: 3px solid var(--border);
-  margin: 8px 0;
-  padding: 4px 12px;
-  color: var(--muted);
-}
-
-.output-panel-body.rendered-md img {
-  max-width: 100%;
-}
-
-.output-panel-body.rendered-md hr {
-  border: none;
-  border-top: 1px solid var(--border);
-  margin: 16px 0;
-}
 
 .output-empty {
   color: var(--muted-light);

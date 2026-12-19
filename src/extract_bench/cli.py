@@ -230,31 +230,9 @@ class BenchCLI:
         """
         return self.data.status(data_dir=data_dir, test=test, dataset=dataset)
 
-    def pipelines(
-        self,
-        extract: bool = False,
-        parse: bool = False,
-        layout: bool = False,
-        all: bool = False,  # noqa: A002 - CLI flag name is `--all`
-    ) -> None:
-        """List available pipelines (extraction pipelines by default).
-
-        The parse and layout-detection pipelines inherited from ParseBench are
-        still registered and runnable by name; they are hidden here so the
-        default listing shows the extraction roster this benchmark scores.
-
-        Args:
-            extract: Show extraction pipelines (default when no flag is given)
-            parse: Show document-parsing pipelines
-            layout: Show layout-detection pipelines
-            all: Show every registered pipeline
-
-        Example:
-            extract-bench pipelines
-            extract-bench pipelines --parse
-            extract-bench pipelines --all
-        """
-        return self.inference.list_pipelines(extract=extract, parse=parse, layout=layout, all=all)
+    def pipelines(self) -> None:
+        """List the registered extraction pipelines."""
+        return self.inference.list_pipelines()
 
     def compare(
         self,

@@ -29,7 +29,6 @@ def run_mock_cli(tmp_path, name, seed, cases, concurrent=1, **kwargs):
     with (
         patch("extract_bench.inference.cli.get_pipeline", return_value=spec),
         patch("extract_bench.inference.cli.load_test_cases", return_value=cases),
-        patch("extract_bench.inference.cli._detect_product_type", return_value=ProductType.EXTRACT),
         patch("extract_bench.inference.cli.create_provider", return_value=object()),
         patch("extract_bench.inference.cli.InferenceRunner", RecordingRunner),
     ):

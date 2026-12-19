@@ -9,20 +9,9 @@ interpretation — orientation, un-pivoting, column-role assignment, type
 coercion, "is this a total row" — is deliberately left to Layer 2 (the
 dynamic mapper).
 
-Design lineage
---------------
-This is a deliberately simplified port of the table-parsing structures in
-the parse metrics (``evaluation/metrics/parse/table_parsing.py``):
-``ResolvedGrid`` / ``ResolvedCell`` below mirror the bench's grid resolver
-(span-resolved physical grid with per-cell provenance). Everything the
-bench file does *beyond* that — Hungarian column alignment, record
-matching, title-row stripping, header promotion / demotion, cell
-normalization (currency/comma/sup-sub) — is *scoring* concern and is
-intentionally NOT ported. (A naive header-keyed records view existed
-here once too, but generated scripts work from the raw grid, so it was
-removed rather than risk presenting record semantics the scripts don't
-use.) We keep cell text as raw strings (whitespace-collapsed, ``<br>``
--> space) with no value coercion.
+The grid resolver follows ParseBench's span expansion and retains cell
+provenance. Cell values remain strings with collapsed whitespace and
+line breaks in place of ``<br>`` tags.
 
 One faithful output
 -------------------

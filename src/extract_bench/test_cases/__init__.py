@@ -7,7 +7,6 @@ from extract_bench.test_cases.schema import (
     ExtractFieldBbox,
     ExtractFieldTestRule,
     ExtractTestCase,
-    ParseTestCase,
     TestCase,
 )
 
@@ -16,7 +15,6 @@ __all__ = [
     "ExtractFieldBbox",
     "ExtractFieldTestRule",
     "ExtractTestCase",
-    "ParseTestCase",
     "TestCase",
     "filter_verified_test_rules",
     "is_verified_rule",
