@@ -22,7 +22,7 @@ def vendor_url() -> Iterator[Callable[..., str]]:
                 def do_POST(self) -> None:
                     handle(self)
 
-                do_GET = do_POST
+                do_GET = do_POST  # noqa: N815 - BaseHTTPRequestHandler dispatches by HTTP verb.
 
                 def log_message(self, *_args: object) -> None:
                     pass

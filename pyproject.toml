@@ -125,6 +125,7 @@ target-version = "py312"
 select = [
     # Style and naming
     "E",  # pycodestyle errors
+    "N",  # pep8-naming
     "W",  # pycodestyle warnings
 
     # Static analysis, imports and typing

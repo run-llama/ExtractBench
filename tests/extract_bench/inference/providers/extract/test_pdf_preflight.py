@@ -62,7 +62,7 @@ def test_pdf_that_cannot_meet_documented_byte_limit_is_never_uploaded(compressib
         fit_input({}, compressible_pdf, send, pdf_max_bytes=1)
 
 
-class _SizeRejection(Exception):
+class _SizeRejectionError(Exception):
     status_code = 400
 
 
@@ -81,10 +81,10 @@ def test_pdf_retries_once_for_byte_rejection_on_full_document_routes(
 
     def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
         sent.append(path)
-        raise _SizeRejection(message)
+        raise _SizeRejectionError(message)
 
     source_bytes = compressible_pdf.stat().st_size
-    with pytest.raises(_SizeRejection, match=message):
+    with pytest.raises(_SizeRejectionError, match=message):
         fit_input(
             {},
             compressible_pdf,
@@ -103,9 +103,9 @@ def test_pdf_byte_rejection_after_page_reduction_keeps_the_reduced_input(compres
     def send(schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
         sent.append(path.name)
         if path == compressible_pdf:
-            raise _SizeRejection("Document contains too many pages")
-        raise _SizeRejection("File size exceeds the allowed limit")
+            raise _SizeRejectionError("Document contains too many pages")
+        raise _SizeRejectionError("File size exceeds the allowed limit")
 
-    with pytest.raises(_SizeRejection, match="File size exceeds"):
+    with pytest.raises(_SizeRejectionError, match="File size exceeds"):
         fit_input({}, compressible_pdf, send, retry_pdf_compression=True)
     assert sent == ["original.pdf", "first-1.pdf"]

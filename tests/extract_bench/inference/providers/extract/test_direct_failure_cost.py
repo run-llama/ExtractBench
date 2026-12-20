@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace as NS
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -33,7 +33,7 @@ from extract_bench.inference.providers.extract.kimi_extract import KimiExtractPr
 from extract_bench.inference.providers.extract.openai_responses import OpenAIResponsesExtractProvider
 
 
-def _use_response(provider: Any, response: NS, chat_stream: Any) -> Mock:
+def _use_response(provider: Any, response: SimpleNamespace, chat_stream: Any) -> Mock:
     api = Mock(
         return_value=chat_stream(response)
         if isinstance(
@@ -41,11 +41,11 @@ def _use_response(provider: Any, response: NS, chat_stream: Any) -> Mock:
         )
         else response
     )
-    provider._client = NS(
-        messages=NS(create=api),
-        responses=NS(create=api),
-        models=NS(generate_content=api),
-        chat=NS(completions=NS(create=api)),
+    provider._client = SimpleNamespace(
+        messages=SimpleNamespace(create=api),
+        responses=SimpleNamespace(create=api),
+        models=SimpleNamespace(generate_content=api),
+        chat=SimpleNamespace(completions=SimpleNamespace(create=api)),
     )
     provider._build_file_blocks = lambda path: []
     return api
@@ -84,14 +84,14 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(
 ) -> None:
     provider = provider_class("test", {"api_key": "test"})
     content = '{"first":"retained","second":'
-    response = NS(
+    response = SimpleNamespace(
         stop_reason="max_tokens",
-        content=[NS(type="text", text=content)],
+        content=[SimpleNamespace(type="text", text=content)],
         output_text=content,
         text=content,
-        incomplete_details=NS(reason="max_output_tokens"),
-        choices=[NS(finish_reason="length", message=NS(content=content))],
-        candidates=[NS(finish_reason="MAX_TOKENS")],
+        incomplete_details=SimpleNamespace(reason="max_output_tokens"),
+        choices=[SimpleNamespace(finish_reason="length", message=SimpleNamespace(content=content))],
+        candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")],
         usage=None,
         usage_metadata=None,
     )
@@ -123,17 +123,17 @@ def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
     chat_stream: Any,
 ) -> None:
     provider = provider_class("test", {"api_key": "test", "input_price_per_1m": 1, "output_price_per_1m": 1})
-    response = NS(
+    response = SimpleNamespace(
         id="sdk-response",
         response_id="sdk-response",
         stop_reason="max_tokens",
         output_text="not json",
         text="not json",
-        choices=[NS(finish_reason="stop", message=NS(content="not json"))],
-        candidates=[NS(finish_reason="MAX_TOKENS")],
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="not json"))],
+        candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")],
         usage=None
         if reported_tokens is None
-        else NS(
+        else SimpleNamespace(
             input_tokens=reported_tokens,
             prompt_tokens=reported_tokens,
             output_tokens=0,
@@ -142,7 +142,7 @@ def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
         ),
         usage_metadata=None
         if reported_tokens is None
-        else NS(prompt_token_count=reported_tokens, candidates_token_count=0),
+        else SimpleNamespace(prompt_token_count=reported_tokens, candidates_token_count=0),
     )
     api = _use_response(provider, response, chat_stream)
     events = []
@@ -267,11 +267,11 @@ def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(counters: dict
         "gemini_extract",
         {"api_key": "test", "input_price_per_1m": 1, "output_price_per_1m": 1},
     )
-    response = NS(
+    response = SimpleNamespace(
         usage_metadata=types.GenerateContentResponseUsageMetadata.model_validate(counters),
-        candidates=[NS(finish_reason="MAX_TOKENS")],
+        candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")],
     )
-    provider._client = NS(models=NS(generate_content=Mock(return_value=response)))
+    provider._client = SimpleNamespace(models=SimpleNamespace(generate_content=Mock(return_value=response)))
     with pytest.raises(ProviderError) as failure:
         provider._call_api({"type": "object"}, document_text="document")
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
@@ -294,8 +294,8 @@ def test_empty_parse_retains_bill_before_any_extraction_starts(
     from extract_bench.schemas.product import ProductType
 
     parse_provider = Mock()
-    parse_provider.run_inference.return_value = NS(raw_output={COST_USD: parse_cost})
-    parse_provider.normalize.return_value = NS(
+    parse_provider.run_inference.return_value = SimpleNamespace(raw_output={COST_USD: parse_cost})
+    parse_provider.normalize.return_value = SimpleNamespace(
         output=ParseOutput(
             task_type="parse",
             example_id="test",
@@ -315,7 +315,9 @@ def test_empty_parse_retains_bill_before_any_extraction_starts(
 
 def test_deepseek_scores_wrong_keys_from_first_completion(chat_stream) -> None:
     provider = DeepSeekOneshotExtractProvider("test", {"api_key": "test"})
-    response = NS(choices=[NS(finish_reason="stop", message=NS(content='{"type":"json_object"}'))])
+    response = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"type":"json_object"}'))]
+    )
     api = _use_response(provider, response, chat_stream)
     raw = _request(
         DeepSeekOneshotExtractProvider, provider, {"type": "object", "properties": {"amount": {"type": "number"}}}
