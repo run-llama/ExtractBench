@@ -128,6 +128,7 @@ select = [
     "W",  # pycodestyle warnings
 
     # Static analysis, imports and typing
+    "A",  # flake8-builtins
     "F",  # Pyflakes
     "I",  # isort
 
@@ -151,6 +152,10 @@ select = [
 "src/extract_bench/analysis/comparison_report.py" = ["E501"]
 # StrEnum migration deferred to keep this vendored metric module byte-stable.
 "src/extract_bench/evaluation/metrics/extract/test_types.py" = ["UP042"]
+
+[tool.ruff.lint.flake8-builtins]
+# Provider billing uses credits as a unit. Python's interactive credits() prints acknowledgments.
+builtins-ignorelist = ["credits"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["extract_bench"]

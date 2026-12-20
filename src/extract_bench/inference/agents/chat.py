@@ -412,7 +412,7 @@ def serving(gateway: Gateway) -> Generator[None]:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - BaseHTTPRequestHandler signature
         # No request paths, headers or diagnostic bodies in logs.
         return
 
