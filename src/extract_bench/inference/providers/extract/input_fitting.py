@@ -27,7 +27,7 @@ _PAGE_MARKER = re.compile(r"(?m)^<!-- Page [0-9]+ -->$")
 _PAGE_LIMIT = re.compile(
     r"(?:at most|maximum of|up to|more than|limit of) (\d+) (?:image|page)"
     r"|limit the number of images per conversation to (\d+)",
-    re.I,
+    re.IGNORECASE,
 )
 _SIZE_ERROR = re.compile(
     r"context[_ ](?:length|window|limit)|maximum (?:model|sequence) length|too many (?:tokens|images|pages)"
@@ -37,15 +37,15 @@ _SIZE_ERROR = re.compile(
     r"|prompt exceeds max length|image tokens exceed the request limit|request body: length limit exceeded"
     r"|file urls cannot be larger than|longer than the maximum|request entity too large|(?:page|image) limit exceeded"
     r"|(?:document|pdf) (?:has|contains) (?:too many|more than) [0-9]* ?pages",
-    re.I,
+    re.IGNORECASE,
 )
 _PDF_BYTE_SIZE_ERROR = re.compile(
     r"\b(?:file|payload|request(?: body| entity)?) (?:is )?too large\b"
     r"|\b(?:file|payload|request|pdf|document) size\b.{0,80}\bexceed(?:s|ed)?\b"
     r"|\bfile urls? cannot be larger than\b|\brequest body: length limit exceeded\b",
-    re.I,
+    re.IGNORECASE,
 )
-_CONTENT_LIMIT = re.compile(r"\b(?:tokens?|context[_ ](?:length|window|limit)|pages?|images?)\b", re.I)
+_CONTENT_LIMIT = re.compile(r"\b(?:tokens?|context[_ ](?:length|window|limit)|pages?|images?)\b", re.IGNORECASE)
 
 
 def _status(exc: Exception) -> int | None:
@@ -267,7 +267,7 @@ def fit_input[Source: (Path, str, list[str])](
                 match = _PAGE_LIMIT.search(str(exc))
                 limit = int(match[1] or match[2]) if match is not None else None
                 if limit is None and re.search(
-                    r"too many (?:images|pages)|(?:page|image) limit exceeded", str(exc), re.I
+                    r"too many (?:images|pages)|(?:page|image) limit exceeded", str(exc), re.IGNORECASE
                 ):
                     limit = 0  # Count limit with no explicit maximum. Keep the usual page fraction.
                 # A page limit cannot be solved by pruning the schema or resizing images.

@@ -167,7 +167,7 @@ SUPPORTED_NORMALIZERS: frozenset[str] = frozenset(
 # One optional terminal punctuation char, not a whole run: "item 5." forgives
 # the dot, but "item 5;,,." stays distinct from "item 5".
 _TERMINAL_PUNCT_RE = re.compile(r"\s*[.,;:]\s*$")
-_PUNCT_SPACING_RE = re.compile(r"\s*([,.;:])\s*", re.U)
+_PUNCT_SPACING_RE = re.compile(r"\s*([,.;:])\s*", re.UNICODE)
 _NON_DIGIT_RE = re.compile(r"\D+")
 _DIGIT_RE = re.compile(r"\d")
 # Capture the month and day, then check the full ordinal against the calendar days.

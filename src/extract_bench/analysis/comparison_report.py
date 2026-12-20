@@ -117,8 +117,7 @@ def _embed_input_files(
         elif base_for_rel and input_file.startswith(base_for_rel):
             # String-based relative path (for CI paths that don't exist locally)
             rel_path = input_file[len(base_for_rel) :]
-            if rel_path.startswith("/"):
-                rel_path = rel_path[1:]
+            rel_path = rel_path.removeprefix("/")
             result["input_file_rel"] = rel_path
 
         # Embed images as base64 (not PDFs — they're too large, use PDF.js instead)

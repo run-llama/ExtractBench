@@ -745,7 +745,7 @@ class InferenceRunner:
         if self.pipeline.provider_name not in LOCAL_ARTIFACT_PROVIDER_NAMES:
             return source_file_path
 
-        staged_suffix = source_file_path.suffix if source_file_path.suffix else ".pdf"
+        staged_suffix = source_file_path.suffix if len(source_file_path.suffix) > 0 else ".pdf"
         staged_path = self.output_dir / f"{example_id}{staged_suffix}"
         staged_path.parent.mkdir(parents=True, exist_ok=True)
         source_resolved = source_file_path.resolve()

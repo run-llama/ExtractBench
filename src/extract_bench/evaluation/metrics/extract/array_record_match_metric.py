@@ -35,8 +35,8 @@ from extract_bench.schemas.evaluation import MetricValue
 # residual skip.
 _MAX_RESIDUAL_ASSIGNMENT_CELLS = 100_000_000
 
-_PUNCT_RE = re.compile(r"[^\w\s]", re.U)
-_WS_RE = re.compile(r"\s+", re.U)
+_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
+_WS_RE = re.compile(r"\s+", re.UNICODE)
 _TYPOGRAPHIC_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 # Sign variants used in printed numeric cells. Match the whole number so ranges
 # and identifiers keep their punctuation, and preserve the remaining number text.
