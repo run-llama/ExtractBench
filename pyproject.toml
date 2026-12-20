@@ -147,10 +147,6 @@ select = [
     "UP",  # pyupgrade
 ]
 
-ignore = [
-    "PYI025",  # Keep collections.abc.Set consistent with Mapping and Sequence.
-]
-
 [tool.ruff.lint.per-file-ignores]
 "src/extract_bench/analysis/detailed_report.py" = ["E501", "E402"]
 "src/extract_bench/analysis/comparison_report.py" = ["E501"]
