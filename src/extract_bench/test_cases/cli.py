@@ -17,7 +17,12 @@ _FORMATS = ("text", "json")
 class DatasetCLI:
     """Commands that gate a test-case tree before it ships."""
 
-    def lint(self, test_cases_dir: str, format: str = "text", allow_legacy_rules: bool = False) -> int:
+    def lint(
+        self,
+        test_cases_dir: str,
+        format: str = "text",  # noqa: A002 - Fire exposes this as --format.
+        allow_legacy_rules: bool = False,
+    ) -> int:
         """Lint every extract ``*.test.json`` under a directory; exit 1 on any finding.
 
         Sidecars without ``data_schema``
