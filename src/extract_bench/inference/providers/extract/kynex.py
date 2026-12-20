@@ -136,7 +136,11 @@ def _ensure_harness() -> tuple[Path, Path]:
 
 
 async def _extract_async(
-    source: Path, schema: dict[str, Any], timeout: float, repo: Path, python: Path
+    source: Path,
+    schema: dict[str, Any],
+    subprocess_timeout_s: float,
+    repo: Path,
+    python: Path,
 ) -> dict[str, Any]:
     """Run one extraction in the managed harness environment."""
 
@@ -168,7 +172,7 @@ async def _extract_async(
                     check=False,
                     text=True,
                     cwd=str(repo),
-                    timeout=timeout,
+                    timeout=subprocess_timeout_s,
                     env=env,
                 )
             except subprocess.TimeoutExpired as exc:

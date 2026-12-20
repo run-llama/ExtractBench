@@ -1626,19 +1626,16 @@ class InferenceRunner:
         :param recursive: Whether to search recursively in subdirectories
         :return: Summary of the run
         """
-        pdf_dir = Path(pdf_directory)
-        if not pdf_dir.exists():
-            raise ValueError(f"PDF directory does not exist: {pdf_directory}")
 
-        # Find all PDFs
-        if recursive:
-            all_pdfs = list(pdf_dir.rglob(pattern))
-        else:
-            all_pdfs = list(pdf_dir.glob(pattern))
+        def discover_pdfs() -> list[Path]:
+            pdf_dir = Path(pdf_directory)
+            if not pdf_dir.exists():
+                raise ValueError(f"PDF directory does not exist: {pdf_directory}")
+            matches = pdf_dir.rglob(pattern) if recursive else pdf_dir.glob(pattern)
+            return sorted(matches)
 
-        all_pdfs.sort()
-
-        if not all_pdfs:
+        all_pdfs = await asyncio.to_thread(discover_pdfs)
+        if len(all_pdfs) == 0:
             raise ValueError(f"No PDFs found matching pattern '{pattern}' in {pdf_directory}")
 
         return await self.run_files(all_pdfs, product_type)
@@ -2188,9 +2185,8 @@ class InferenceRunner:
             },
             "summary": summary.to_dict(),
         }
-        # Store test_cases_dir if provided
-        if test_cases_dir:
-            metadata["test_cases_dir"] = str(test_cases_dir.resolve())
+        if test_cases_dir is not None:
+            metadata["test_cases_dir"] = str(await asyncio.to_thread(test_cases_dir.resolve))
         # Store tags if provided
         if self.tags:
             metadata["tags"] = self.tags

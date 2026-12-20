@@ -209,7 +209,10 @@ def test_outer_timeout_waits_for_retrieval_after_inference_completes(
 
     timed_out = False
 
-    async def timeout_at_retrieval(awaitable: Any, timeout: float) -> Any:
+    async def timeout_at_retrieval(
+        awaitable: Any,
+        timeout: float,  # noqa: ASYNC109 - Must accept asyncio.wait_for's timeout keyword.
+    ) -> Any:
         nonlocal timed_out
         if timed_out:
             return await wait_for(awaitable, timeout=timeout)

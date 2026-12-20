@@ -132,6 +132,7 @@ select = [
     "I",  # isort
 
     # Common pitfalls and control flow
+    "ASYNC",  # flake8-async
     "B",  # flake8-bugbear
     "PLE",  # Pylint errors
 
