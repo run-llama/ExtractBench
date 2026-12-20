@@ -555,7 +555,7 @@ class ExtendProvider(Provider):
         :raises ProviderError: For any upload errors
         """
         try:
-            with open(file_path, "rb") as f:
+            with Path(file_path).open("rb") as f:
                 upload_response = self._client.files.upload(file=f, request_options=self._request_options())
 
             # API 2025-04-21 wraps the file; API 2026-02-09 returns it directly.

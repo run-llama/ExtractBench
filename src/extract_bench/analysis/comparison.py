@@ -78,7 +78,7 @@ class PipelineComparison:
         if not eval_report_path.exists():
             return None
         try:
-            with open(eval_report_path) as f:
+            with eval_report_path.open(encoding="utf-8") as f:
                 data = json.load(f)
             return EvaluationSummary.model_validate(data)
         except Exception:

@@ -36,7 +36,7 @@ def _get_file_data_url(file_path: Path) -> str | None:
         mime_type = mime_types.get(suffix, "application/octet-stream")
 
         # Read file and encode
-        with open(file_path, "rb") as f:
+        with file_path.open("rb") as f:
             file_data = f.read()
             encoded = base64.b64encode(file_data).decode("utf-8")
             return f"data:{mime_type};base64,{encoded}"
@@ -179,7 +179,7 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
         return html_content
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(output_path, "w") as f:
+    with output_path.open("w", encoding="utf-8") as f:
         f.write(html_content)
     return output_path
 

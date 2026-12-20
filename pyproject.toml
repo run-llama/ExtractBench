@@ -143,6 +143,7 @@ select = [
     "C4",  # flake8-comprehensions
 
     # Modern Python and the standard library
+    "PTH",  # flake8-use-pathlib
     "UP",  # pyupgrade
 ]
 

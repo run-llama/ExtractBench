@@ -23,7 +23,7 @@ def load_evaluation_report(pipeline_path: Path) -> dict | None:
     if not report_file.exists():
         return None
     try:
-        with open(report_file) as f:
+        with report_file.open(encoding="utf-8") as f:
             return json.load(f)  # type: ignore[no-any-return]
     except Exception:
         return None
@@ -89,7 +89,7 @@ def load_test_json_for_overlay(test_cases_dir: Path | None, test_id: str) -> dic
     for path in candidates:
         if path.exists():
             try:
-                with open(path) as f:
+                with path.open(encoding="utf-8") as f:
                     data = json.load(f)
                 return data if isinstance(data, dict) else None
             except Exception:
@@ -103,7 +103,7 @@ def load_inference_result(pipeline_path: Path, test_id: str) -> dict | None:
     for result_path in inference_result_candidate_paths(pipeline_path, test_id):
         if result_path.exists():
             try:
-                with open(result_path) as f:
+                with result_path.open(encoding="utf-8") as f:
                     return json.load(f)  # type: ignore[no-any-return]
             except Exception:
                 return None
@@ -111,7 +111,7 @@ def load_inference_result(pipeline_path: Path, test_id: str) -> dict | None:
     # Fallback: search by basename only (slashes in test_id break rglob globs).
     for result_file in pipeline_path.rglob(f"{basename}.result.json"):
         try:
-            with open(result_file) as f:
+            with result_file.open(encoding="utf-8") as f:
                 return json.load(f)  # type: ignore[no-any-return]
         except Exception:
             return None
