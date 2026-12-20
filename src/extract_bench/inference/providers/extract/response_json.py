@@ -96,7 +96,7 @@ def salvage_truncated_json(text: str, max_trims: int = 512) -> Any | None:
         # If dropping the dangling key emptied the last element (now a bare
         # opener) and it was a later array/object element (preceded by a comma),
         # drop that element rather than emit a phantom {} / [].
-        if c.endswith("{") or c.endswith("["):
+        if c.endswith(("{", "[")):
             head = c[:-1].rstrip()
             if head.endswith(","):
                 c = head[:-1].rstrip()

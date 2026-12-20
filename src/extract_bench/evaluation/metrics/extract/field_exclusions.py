@@ -29,9 +29,7 @@ def _has_scored_content(node: Mapping[str, Any]) -> bool:
 
 
 def _retained_path(path: str, removed: Collection[str]) -> bool:
-    return not any(
-        path == prefix or path.startswith(prefix + ".") or path.startswith(prefix + "[]") for prefix in removed
-    )
+    return not any(path == prefix or path.startswith((prefix + ".", prefix + "[]")) for prefix in removed)
 
 
 def project_evaluation_fields(
