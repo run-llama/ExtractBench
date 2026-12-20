@@ -10,7 +10,7 @@ from extract_bench.evaluation.metrics.extract.list_unwrap import (
 from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
 
 
-def _rule(field_path: str, value: str | int | float | bool | None = "x") -> ExtractFieldTestRule:
+def _rule(field_path: str, value: str | float | bool | None = "x") -> ExtractFieldTestRule:
     return ExtractFieldTestRule(field_path=field_path, evidence=[FieldEvidence(value=value)])
 
 
