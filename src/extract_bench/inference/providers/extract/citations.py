@@ -568,7 +568,7 @@ def _landingai_v2_words(text: str) -> list[str]:
     return _LANDINGAI_V2_WORD.findall(_LANDINGAI_V2_HTML_TAG.sub(" ", text).casefold())
 
 
-def _landingai_v2_number_digits(value: int | float) -> str:
+def _landingai_v2_number_digits(value: float) -> str:
     if isinstance(value, float):
         if not math.isfinite(value):
             return ""
@@ -682,7 +682,7 @@ def _landingai_v2_union_bbox(boxes: list[list[float]]) -> list[float]:
     return [x1, y1, x2 - x1, y2 - y1]
 
 
-def _landingai_v2_number_pattern(value: int | float) -> str | None:
+def _landingai_v2_number_pattern(value: float) -> str | None:
     """Regex for a number as it may be printed: optional thousands separators, optional trailing
     decimal zeros ("1,003,418", "5.780"). Numbers with fewer than three digits are too ambiguous."""
     text = str(value)

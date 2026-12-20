@@ -5,6 +5,7 @@ import json
 from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Self
 
 import pytest
 
@@ -174,7 +175,7 @@ def test_missing_request_ids_do_not_merge_separate_extraction_charges(monkeypatc
     class Client:
         base_url = "https://unused.invalid"
 
-        async def __aenter__(self) -> "Client":
+        async def __aenter__(self) -> Self:
             return self
 
         async def __aexit__(self, *args: object) -> None:

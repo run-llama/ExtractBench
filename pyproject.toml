@@ -130,6 +130,7 @@ select = [
     # Static analysis, imports and typing
     "F",  # Pyflakes
     "I",  # isort
+    "PYI",  # flake8-pyi
 
     # Common pitfalls and control flow
     "B",  # flake8-bugbear

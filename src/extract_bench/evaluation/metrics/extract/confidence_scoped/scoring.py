@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import unwrap_value
@@ -176,7 +177,7 @@ def build_confidence_field_rows(
 
 def augrc_groups(
     value_cells: Sequence[ValueCell],
-    emitted_paths: Set[str],
+    emitted_paths: AbstractSet[str],
     signals: Mapping[str, tuple[float, FieldCitation]],
     pred_prefix: str,
     expected_output: Any,

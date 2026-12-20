@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Set
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -141,7 +141,7 @@ def _revision_is_stale(data_dir: Path, revision: str | None, dataset: str = "ext
     return remote is not None and remote != local
 
 
-def _prune_orphans(data_dir: Path, keep: Set[Path], dataset: str = "extractbench") -> list[Path]:
+def _prune_orphans(data_dir: Path, keep: AbstractSet[Path], dataset: str = "extractbench") -> list[Path]:
     """Delete reconstructed sidecars (and their PDFs) no longer in the dataset."""
     removed = []
     for split in (*dataset_config(dataset).splits, *(LEGACY_PRO_SPLITS if dataset == "pro" else ())):
