@@ -154,8 +154,8 @@ select = [
 "src/extract_bench/evaluation/metrics/extract/test_types.py" = ["UP042"]
 
 [tool.ruff.lint.flake8-builtins]
-# Provider billing uses credits as a unit. Python's interactive credits() prints acknowledgments.
-builtins-ignorelist = ["credits"]
+# Interactive helpers added by Python's site module.
+ignorelist = ["copyright", "credits", "exit", "help", "license", "quit"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["extract_bench"]
