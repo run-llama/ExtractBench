@@ -564,11 +564,10 @@ class ReductoExtractProvider(Provider):
                     f"Transient error during extraction: {e}",
                     debug_payload=debug_payload,
                 ) from e
-            else:
-                raise ProviderPermanentError(
-                    f"Error during extraction: {e}",
-                    debug_payload=debug_payload,
-                ) from e
+            raise ProviderPermanentError(
+                f"Error during extraction: {e}",
+                debug_payload=debug_payload,
+            ) from e
         finally:
             client.close()
 

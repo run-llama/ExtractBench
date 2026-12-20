@@ -210,16 +210,15 @@ class AnalysisCLI:
                             generated.append(cat_dir.name)
                     print(f"\n✓ Generated reports for: {', '.join(generated)}")
                     return 0
-                else:
-                    print(
-                        f"Error: Evaluation report not found: {summary_json_path}",
-                        file=sys.stderr,
-                    )
-                    print(
-                        "  No per-category reports found either. Run evaluation first.",
-                        file=sys.stderr,
-                    )
-                    return 1
+                print(
+                    f"Error: Evaluation report not found: {summary_json_path}",
+                    file=sys.stderr,
+                )
+                print(
+                    "  No per-category reports found either. Run evaluation first.",
+                    file=sys.stderr,
+                )
+                return 1
 
             print(f"Loading evaluation summary from: {summary_json_path}")
             with open(summary_json_path) as f:

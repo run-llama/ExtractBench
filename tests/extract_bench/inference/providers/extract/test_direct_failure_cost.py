@@ -58,12 +58,11 @@ def _request(provider_class: type[Provider], provider: Any, schema: dict[str, An
         OpenAIResponsesExtractProvider,
     ):
         return provider._call_api(schema, document_text="document")
-    elif provider_class is KimiExtractProvider:
+    if provider_class is KimiExtractProvider:
         return provider._call_api(schema, [])
-    elif provider_class in (GLMExtractProvider, DeepSeekExtractProvider):
+    if provider_class in (GLMExtractProvider, DeepSeekExtractProvider):
         return provider._call_api(schema, "document")
-    else:
-        return provider._call_api(schema, Path("unused.pdf"))
+    return provider._call_api(schema, Path("unused.pdf"))
 
 
 @pytest.mark.parametrize(

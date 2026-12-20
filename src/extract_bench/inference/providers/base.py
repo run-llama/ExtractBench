@@ -214,7 +214,7 @@ class Provider(ABC):
         usage is missing -- re-pricing a usage-less artifact would overwrite a real
         number with a zero.
         """
-        return None
+        return
 
     def cancel(self, example_id: str) -> bool:
         """
