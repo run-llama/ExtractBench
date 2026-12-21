@@ -614,7 +614,7 @@ class EvaluationRunner:
                 # batch at a time: a stalled pool is torn down and whatever it did
                 # not finish is re-submitted to a fresh one, so a hung document
                 # costs its own evaluation and nothing else's.
-                TaskEntry = tuple[tuple[Any, ...], str, str, int]
+                type TaskEntry = tuple[tuple[Any, ...], str, str, int]
                 pending_tasks: list[TaskEntry] = [
                     (task, task_pipeline, label, 0)
                     for task, task_pipeline, label in zip(worker_tasks, task_pipelines, task_labels, strict=True)

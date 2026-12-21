@@ -94,7 +94,7 @@ def _billing_credits(metadata: Mapping[str, Any] | None) -> float | None:
     return _coerce_nonnegative(metadata.get("credit_usage"))
 
 
-class _JobFailed(Exception):
+class _JobFailedError(Exception):
     """A v2 job reached a terminal non-success state."""
 
     def __init__(self, stage: str, job_id: str, status: str, code: str | None, message: str | None):
@@ -184,7 +184,7 @@ class LandingAIADEV2ExtractProvider(Provider):
                 return payload
             if status in ("failed", "cancelled"):
                 error = getattr(job, "error", None)
-                raise _JobFailed(
+                raise _JobFailedError(
                     stage,
                     job_id,
                     str(status),
@@ -311,7 +311,7 @@ class LandingAIADEV2ExtractProvider(Provider):
             if error.status_code in (408, 502, 503, 504):
                 return ProviderTransientError(f"Transient LandingAI error: {error}", debug_payload=debug_payload)
             return ProviderPermanentError(f"LandingAI request rejected: {error}", debug_payload=debug_payload)
-        if isinstance(error, _JobFailed):
+        if isinstance(error, _JobFailedError):
             if error.stage == "extract" and (error.code or "").lower() == "timeout":
                 # The service stopped the extract job at its own time limit. A retry would re-parse,
                 # pay again and hit the same limit, so the document fails now.
