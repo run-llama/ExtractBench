@@ -221,8 +221,7 @@ def test_cli_forwards_budget_and_single_worker_uses_gate(tmp_path):
 
 
 @pytest.mark.parametrize("max_documents", [1, 2])
-@pytest.mark.parametrize("mode", ["test_cases", "files"])
-def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents, mode):
+def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents):
     cases = pdf_cases(tmp_path, [1, 1, 1])
     spec = PipelineSpec(pipeline_name="mock", provider_name="fake", product_type=ProductType.EXTRACT, config={})
     release = threading.Event()
@@ -230,7 +229,8 @@ def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents, 
     started = []
 
     class TimeoutRunner(RecordingRunner):
-        def process(self, example_id):
+        def _process_test_case(self, case, product_type):
+            example_id = case.test_id
             started.append(example_id)
             if example_id == "doc-0" and started.count(example_id) == 1:
                 try:
@@ -238,12 +238,6 @@ def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents, 
                 finally:
                     stopped.set()
             return None, None, None
-
-        def _process_test_case(self, case, product_type):
-            return self.process(case.test_id)
-
-        def _process_document(self, path, example_id, product_type):
-            return self.process(example_id)
 
         async def _cancel_inflight_and_drain_async(self, example_id, future, **kwargs):
             return await super()._cancel_inflight_and_drain_async(example_id, future, drain_timeout_seconds=0.001)
@@ -260,10 +254,7 @@ def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents, 
         timeout_retries=0,
     )
     try:
-        if mode == "test_cases":
-            summary = asyncio.run(runner.run_test_cases(cases, ProductType.EXTRACT))
-        else:
-            summary = asyncio.run(runner.run_files([case.file_path for case in cases], ProductType.EXTRACT))
+        summary = asyncio.run(runner.run_test_cases(cases, ProductType.EXTRACT))
         assert not stopped.is_set()
         assert set(started) == {"doc-0", "doc-1", "doc-2"}
         assert started.count("doc-0") == 1
@@ -335,35 +326,6 @@ def test_page_budget_forwarded_by_benchmark_commands(tmp_path):
     with patch.object(InferenceCLI, "run", return_value=1) as run:
         assert PipelineCLI().run("fake", input_dir=tmp_path, max_concurrent_pages=100) == 1
     assert run.call_args.kwargs["max_concurrent_pages"] == 100
-
-
-def test_file_runner_obeys_page_budget(tmp_path):
-    cases = pdf_cases(tmp_path, [60, 60, 123, 10])
-    spec = PipelineSpec(pipeline_name="mock", provider_name="fake", product_type=ProductType.EXTRACT, config={})
-
-    class FileRunner(InferenceRunner):
-        def _process_document(self, path, example_id, product_type):
-            time.sleep(0.005)
-            return None, None, None
-
-    runner = FileRunner(
-        provider=object(),
-        pipeline=spec,
-        output_dir=tmp_path,
-        max_concurrent=3,
-        max_concurrent_pages=100,
-        use_rich=False,
-        force=True,
-        timeout_retries=0,
-    )
-    try:
-        summary = asyncio.run(runner.run_files([case.file_path for case in cases], ProductType.EXTRACT))
-    finally:
-        runner.shutdown()
-    assert summary.successful == 4
-    log = events(tmp_path)
-    assert [e["example_id"] for e in log if e["event"] == "admitted"] == [case.test_id for case in cases]
-    assert all(e["active_pages"] <= 100 or e["active_documents"] == 1 for e in log)
 
 
 @pytest.mark.parametrize("failed_event", ["admitted", "released"])

@@ -135,6 +135,7 @@ select = [
     "PYI",  # flake8-pyi
 
     # Common pitfalls and control flow
+    "ASYNC",  # flake8-async
     "B",  # flake8-bugbear
     "PIE",  # flake8-pie
     "PLE",  # Pylint errors
