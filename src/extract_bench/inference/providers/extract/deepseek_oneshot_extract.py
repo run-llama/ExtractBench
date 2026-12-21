@@ -1,124 +1,118 @@
-"""DeepSeek one-shot structured extraction provider.
+"""Direct DeepSeek Flash with native document parsing or rendered pages."""
 
-DeepSeek-V4.1-Flash (served as ``deepseek-flash``) extraction over the source
-document, through DeepSeek's OpenAI-compatible chat completions endpoint. Its
-image input accepts JPEG/PNG/GIF/WebP only -- there is no PDF content block --
-so the PDF is rasterized once and every page image rides in a single request.
-
-Structured output is ``response_format={"type": "json_object"}`` with the target
-JSON schema in the prompt, the same approach as the z.ai GLM one-shot this
-subclasses. DeepSeek has no strict ``json_schema`` response format, so the
-schema is guidance rather than an enforced grammar; the prompt already names
-JSON, which DeepSeek's JSON mode requires.
-
-Thinking is on by default and is switched off here with
-``thinking={"type": "disabled"}``, which the OpenAI SDK carries in
-``extra_body``. Non-thinking mode is what makes this a genuine one-shot: the
-model answers with the JSON directly instead of spending the ``max_tokens``
-budget on a chain of thought first.
-"""
-
-from __future__ import annotations
-
-import os
+import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from openai import APIError
+from openai.types import FilePurpose
+
+from extract_bench.inference.cost_accounting import record_response_cost
 from extract_bench.inference.cost_contract import (
-    USAGE,
+    COMPLETE,
+    COST_ACCOUNTING,
+    COST_USD,
+    EXTRACT_COST_USD,
+    KNOWN_COST_USD,
+    PARSE_COST_USD,
 )
-from extract_bench.inference.providers.base import (
-    ProviderConfigError,
-)
-from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS
-from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
+from extract_bench.inference.limits import execution_budget
+from extract_bench.inference.providers.base import ProviderConfigError, ProviderError, ProviderPermanentError
+from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider, _extraction_error
+from extract_bench.inference.providers.extract.direct_model_utils import page_count
+from extract_bench.inference.providers.extract.input_fitting import fit_input
 from extract_bench.inference.providers.registry import register_provider
-from extract_bench.utils.model_prices import DEEPSEEK_FLASH_PEAK
+from extract_bench.schemas.pipeline_io import InferenceRequest
+from extract_bench.utils.model_prices import DEEPSEEK_BASE_URL, DEEPSEEK_FLASH_MODEL, DEEPSEEK_FLASH_PEAK
 
-_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
-
-# DeepSeek peak pricing: USD per million tokens (input cache miss, input cache
-# hit, output). Off-peak rates are half of these; peak is used so the benchmark
-# cost does not swing with the hour a run happens to start.
-# Source: https://api-docs.deepseek.com/quick_start/pricing
-_DEEPSEEK_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "deepseek-flash": DEEPSEEK_FLASH_PEAK,
-}
+# https://api-docs.deepseek.com/quick_start/pricing/ (USD per 1,000 pages)
+_PARSE_PER_1K = 0.225
+_PURPOSE = "rich_layout_recognition"
+_logger = logging.getLogger(__name__)
 
 
 @register_provider("deepseek_oneshot_extract")
-class DeepSeekOneshotExtractProvider(GLMZaiExtractProvider):
-    """One-shot DeepSeek-V4.1-Flash extraction over rendered page images."""
-
-    DEFAULT_MODEL = "deepseek-flash"
-    # Non-thinking mode defaults to 8K when the request omits max_tokens.
-    # https://api-docs.deepseek.com/api/create-chat-completion/
+class DeepSeekOneshotExtractProvider(ChatExtractProvider):
+    DEFAULT_MODEL = DEEPSEEK_FLASH_MODEL
     DEFAULT_MAX_TOKENS = 393_216
+    BASE_URL = f"{DEEPSEEK_BASE_URL}/v1"
+    API_KEY_ENV = "DEEPSEEK_API_KEY"
+    RATES = {DEFAULT_MODEL: DEEPSEEK_FLASH_PEAK}
+    PRICING_BASIS = "deepseek_flash_peak"
+    LABEL = "deepseek"
+    PAGE_DPI: int | None = 150
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
-        cfg = dict(base_config or {})
-        api_key = cfg.get("api_key") or os.getenv("DEEPSEEK_API_KEY")
-        if not api_key:
-            raise ProviderConfigError(
-                "DeepSeek API key is required. Set DEEPSEEK_API_KEY or pass api_key in base_config."
-            )
-        cfg["api_key"] = api_key
-        cfg.setdefault("model", self.DEFAULT_MODEL)
-        cfg.setdefault("base_url", _DEEPSEEK_BASE_URL)
-        super().__init__(provider_name, cfg)
-
-        self._dpi = int(self.base_config.get("dpi", 150))
-        max_pages_cfg = self.base_config.get("max_pages")
-        self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
-
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
+        super().__init__(provider_name, base_config)
         thinking = self.base_config.get("thinking", "disabled")
         if thinking not in ("enabled", "disabled"):
             raise ProviderConfigError(f"Invalid thinking '{thinking}'. Must be 'enabled' or 'disabled'.")
         self._thinking: str = thinking
 
-    @staticmethod
-    def _pricing_for_model(model: str) -> tuple[float, float, float]:
-        matches = [
-            (prefix, rates) for prefix, rates in _DEEPSEEK_EXTRACT_PRICING_PER_M.items() if model.startswith(prefix)
-        ]
-        return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0, 0.0)
-
     def _extra_request_kwargs(self) -> dict[str, Any]:
-        return {
-            "extra_body": {"thinking": {"type": self._thinking}},
-            "stream_options": STREAM_USAGE_OPTIONS,
-        }
+        return {**super()._extra_request_kwargs(), "extra_body": {"thinking": {"type": self._thinking}}}
 
-    @staticmethod
-    def _extract_usage(response: Any) -> dict[str, int]:
-        # DeepSeek reports the cache split as its own ``prompt_cache_hit_tokens``
-        # alongside the OpenAI-compatible ``prompt_tokens_details.cached_tokens``
-        # the base class reads. Prefer the native field when present so the
-        # cache-hit credit in _estimate_cost_usd is applied on either shape.
-        usage_dict = GLMZaiExtractProvider._extract_usage(response)
-        usage = getattr(response, USAGE, None)
-        hit = getattr(usage, "prompt_cache_hit_tokens", None) if usage is not None else None
-        if hit is not None:
-            usage_dict["cached_input_tokens"] = int(hit or 0)
-        return usage_dict
+    def _cached_tokens(self, usage: Any) -> int:
+        hit = getattr(usage, "prompt_cache_hit_tokens", None)
+        return super()._cached_tokens(usage) if hit is None else int(hit)
 
-    def _call_api(self, schema: dict[str, Any], source_path: Path | list[str], compact: bool = False) -> dict[str, Any]:
-        result = super()._call_api(schema, source_path, compact)
-        result["_config"].update(
-            {
-                "provider": "deepseek",
-                "input_mode": "page_images",
-                "dpi": self._dpi,
-                "max_pages": self._max_pages,
-                "thinking": self._thinking,
-            }
+    def _settings(self, cap: int | None) -> dict[str, Any]:
+        return {**super()._settings(cap), "thinking": self._thinking}
+
+
+@register_provider("deepseek_pdf_extract")
+class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
+    """Upload the PDF once. Output fitting reuses its ID and its paid parse."""
+
+    BASE_URL = DEEPSEEK_BASE_URL
+    PAGE_DPI = None
+
+    def _extract(self, request: InferenceRequest, path: Path, schema: dict[str, Any]) -> dict[str, Any]:
+        if path.suffix.lower() != ".pdf":
+            return super()._extract(request, path, schema)
+        return fit_input(
+            schema, path, self._upload_and_extract, pdf_max_bytes=100 * 1024 * 1024, fit_rejected_input=False
         )
-        return result
 
-    def _pricing_snapshot(self) -> dict[str, Any]:
-        return {
-            "pricing_basis": "deepseek_flash_peak",
-            "input_price_per_1m": self._input_price_per_1m,
-            "cached_input_price_per_1m": self._cached_input_price_per_1m,
-            "output_price_per_1m": self._output_price_per_1m,
-        }
+    def _upload_and_extract(self, schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
+        # https://api-docs.deepseek.com/guides/document_parsing/
+        # A successful upload is billable even when chat subsequently fails.
+        pages = page_count(path)
+        if not 0 < pages <= 1000:
+            raise ProviderPermanentError(f"DeepSeek requires a PDF with 1–1,000 pages, got {pages}")
+        budget = execution_budget()
+        with path.open("rb") as pdf:
+            uploaded = self._client.files.create(
+                file=pdf, purpose=cast(FilePurpose, _PURPOSE), timeout=budget.remaining()
+            )
+        fee = pages * _PARSE_PER_1K / 1000
+        metadata = {"purpose": _PURPOSE, "price_per_1k_pages": _PARSE_PER_1K, "num_pages": pages}
+        try:
+            record_response_cost(fee, {"pages": pages}, component_id=f"{self.provider_name}/parse/{uploaded.id}")
+            raw = self._call_api(schema, {"type": "file", "file_id": uploaded.id}, compact)
+        except Exception as exc:
+            error = exc if isinstance(exc, ProviderError) else _extraction_error(self.provider_name, exc)
+            payload = error.debug_payload or {}
+            charges = payload.get(COST_ACCOUNTING, {})
+            error.debug_payload = {
+                **payload,
+                "parse_metadata": metadata,
+                COST_ACCOUNTING: {
+                    **charges,
+                    KNOWN_COST_USD: fee + (charges.get(KNOWN_COST_USD) or 0),
+                    COMPLETE: charges.get(COMPLETE, False),
+                },
+            }
+            if error is exc:
+                raise
+            raise error from exc
+        finally:
+            try:
+                self._client.files.delete(uploaded.id, timeout=10)
+            except APIError:
+                _logger.warning("DeepSeek file deletion failed", exc_info=True)
+        raw[PARSE_COST_USD] = fee
+        raw[EXTRACT_COST_USD] = raw[COST_USD]
+        raw[COST_USD] = fee + (raw[COST_USD] or 0)
+        raw.update(parse_metadata=metadata, num_pages=pages)
+        return raw

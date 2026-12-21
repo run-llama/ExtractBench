@@ -1,7 +1,7 @@
 """Successful two-stage extraction should retain page markers and both charges."""
 
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -17,17 +17,16 @@ from extract_bench.schemas.product import ProductType
 
 
 @pytest.mark.parametrize(
-    ("module", "provider_class", "provider_name"),
+    ("provider_class", "provider_name"),
     [
-        (deepseek_extract, deepseek_extract.DeepSeekExtractProvider, "deepseek_extract"),
-        (glm_extract, glm_extract.GLMExtractProvider, "glm_extract"),
+        (deepseek_extract.DeepSeekExtractProvider, "deepseek_extract"),
+        (glm_extract.GLMExtractProvider, "glm_extract"),
     ],
     ids=["deepseek", "glm"],
 )
 def test_parsed_text_provider_sends_numbered_pages_and_preserves_both_stage_costs(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    module: ModuleType,
     provider_class: type[deepseek_extract.DeepSeekExtractProvider | glm_extract.GLMExtractProvider],
     provider_name: str,
     chat_stream: Any,
@@ -62,7 +61,7 @@ def test_parsed_text_provider_sends_numbered_pages_and_preserves_both_stage_cost
         )
     )
     client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=complete)))
-    monkeypatch.setattr(module, "OpenAI", Mock(return_value=client))
+    monkeypatch.setattr("extract_bench.inference.providers.extract.chat_extract.OpenAI", Mock(return_value=client))
     config = {"api_key": "offline", "input_price_per_1m": 1.0, "output_price_per_1m": 2.0}
     provider = provider_class(provider_name, config)
     pipeline = PipelineSpec(pipeline_name=provider_name, provider_name=provider_name, product_type=ProductType.EXTRACT)

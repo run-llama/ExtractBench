@@ -24,6 +24,7 @@ from extract_bench.inference.cost_contract import (
 from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import Provider, ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
+from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider
 from extract_bench.inference.providers.extract.deepseek_extract import DeepSeekExtractProvider
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
 from extract_bench.inference.providers.extract.gemini_direct import GeminiDirectExtractProvider
@@ -34,13 +35,7 @@ from extract_bench.inference.providers.extract.openai_responses import OpenAIRes
 
 
 def _use_response(provider: Any, response: SimpleNamespace, chat_stream: Any) -> Mock:
-    api = Mock(
-        return_value=chat_stream(response)
-        if isinstance(
-            provider, (GLMZaiExtractProvider, GLMExtractProvider, DeepSeekExtractProvider, KimiExtractProvider)
-        )
-        else response
-    )
+    api = Mock(return_value=chat_stream(response) if isinstance(provider, ChatExtractProvider) else response)
     provider._client = SimpleNamespace(
         messages=SimpleNamespace(create=api),
         responses=SimpleNamespace(create=api),

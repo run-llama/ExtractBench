@@ -18,7 +18,7 @@ from pypdf import PdfReader, PdfWriter
 
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
-from extract_bench.inference.providers.extract import glm_zai_extract
+from extract_bench.inference.providers.extract import chat_extract
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider, GLMZaiExtractProvider
 from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
@@ -139,7 +139,7 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
         monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
-        monkeypatch.setattr(glm_zai_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
+        monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
         pipeline = get_pipeline(f"mistral_5_{variant}_extract_oneshot_structured_output_file")
         provider = create_provider(pipeline)
         raw = provider.run_inference(
@@ -199,7 +199,7 @@ def test_mistral_retries_size_rejection_with_the_full_compressed_pdf(
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
         monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
-        monkeypatch.setattr(glm_zai_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
+        monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
         pipeline = get_pipeline("mistral_5_flash_extract_oneshot_structured_output_file")
         provider = create_provider(pipeline)
         with pytest.raises(ProviderPermanentError, match="Document too large"):
@@ -295,3 +295,106 @@ def test_malformed_event_after_answer_delta_preserves_partial_json() -> None:
     assert result["data"] == {"first": "complete"}
     assert result["finish_reason"] == "stream_interrupted"
     assert result["stream_error"] is not None
+
+
+@pytest.mark.parametrize("outcome", ["success", "invalid", "missing_usage", "rejected"])
+def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    outcome: str,
+) -> None:
+    pdf = tmp_path / "report.pdf"
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_blank_page(width=72, height=72)
+    writer.write(pdf)
+    calls: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        calls.append(f"{request.method} {request.url.path}")
+        if request.url.path == "/files":
+            assert request.content.index(b"rich_layout_recognition") < request.content.index(pdf.read_bytes())
+            return httpx.Response(
+                200, json={"id": "file-api-test", "object": "file", "purpose": "rich_layout_recognition"}
+            )
+        if request.method == "DELETE":
+            return httpx.Response(200, json={"id": "file-api-test", "deleted": True, "object": "file"})
+        body = json.loads(request.content)
+        assert body["messages"][1]["content"][0] == {"type": "file", "file_id": "file-api-test"}
+        assert body["thinking"] == {"type": "disabled"}
+        if len(calls) == 2:
+            error = (
+                "maximum context length is 400000 tokens. However, you requested 403216 tokens "
+                "(10000 in the messages, 393216 in the completion)"
+            )
+            return httpx.Response(400, json={"error": {"message": error}})
+        assert body["max_tokens"] == 390000
+        if outcome == "rejected":
+            return httpx.Response(400, json={"error": {"message": "file rejected"}})
+        usage = (
+            None
+            if outcome == "missing_usage"
+            else {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}
+        )
+        answer = "invalid" if outcome == "invalid" else '{"amount":42}'
+        event = _event({"index": 0, "delta": {"content": answer}, "finish_reason": "stop"}, usage)
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=event + b"data: [DONE]\n\n")
+
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "test")
+    pipeline = get_pipeline("deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file")
+    request = InferenceRequest.model_validate(
+        {
+            "example_id": "report",
+            "source_file_path": str(pdf),
+            "product_type": ProductType.EXTRACT,
+            "schema_override": {"type": "object", "properties": {"amount": {"type": "integer"}}},
+        }
+    )
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=client, **kwargs))
+        provider = create_provider(pipeline)
+        if outcome in ("invalid", "rejected"):
+            with pytest.raises(ProviderPermanentError) as failure:
+                provider.run_inference(pipeline, request)
+            assert failure.value.debug_payload is not None
+            cost = failure.value.debug_payload["cost_accounting"]
+            assert cost["known_cost_usd"] == pytest.approx(0.00135 if outcome == "invalid" else 0.00045)
+            assert cost["complete"] is (outcome == "invalid")
+        else:
+            raw = provider.run_inference(pipeline, request).raw_output
+            assert raw["data"] == {"amount": 42}
+            assert raw["parse_cost_usd"] == pytest.approx(0.00045)
+            assert raw["cost_usd"] == pytest.approx(0.00045 if outcome == "missing_usage" else 0.00135)
+            assert raw["_cost_complete"] is (outcome == "success")
+    assert calls == ["POST /files", "POST /chat/completions", "POST /chat/completions", "DELETE /files/file-api-test"]
+
+
+@pytest.mark.parametrize("provider_class", [KimiExtractProvider, VLLMExtractProvider])
+def test_page_image_route_keeps_jpeg_media_type(
+    tmp_path: Path, provider_class: type[chat_extract.ChatExtractProvider], chat_stream: Any
+) -> None:
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    image = tmp_path / "input.jpg"
+    image.write_bytes(b"\xff\xd8\xff\xd9")
+    provider = provider_class(
+        "test", {"server_url": "http://unused", "api_key": "fixture", "model": "accounts/fireworks/models/kimi-k3"}
+    )
+    answer = SimpleNamespace(
+        choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))], usage=None
+    )
+    api = Mock(return_value=chat_stream(answer))
+    provider._client.chat.completions.create = api
+    pipeline = get_pipeline("kimi_k3_extract_oneshot_structured_output_file")
+    request = InferenceRequest.model_validate(
+        {
+            "example_id": "image",
+            "source_file_path": str(image),
+            "product_type": ProductType.EXTRACT,
+            "schema_override": {"type": "object"},
+        }
+    )
+    provider.run_inference(pipeline, request)
+    url = api.call_args.kwargs["messages"][1]["content"][0]["image_url"]["url"]
+    assert url == "data:image/jpeg;base64," + base64.b64encode(image.read_bytes()).decode()

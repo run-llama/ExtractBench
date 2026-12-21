@@ -29,9 +29,11 @@ uv run extract-bench run <pipeline_name>
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
 | `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY` and the `openai` extra. |
-| `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | one-shot vision (rasterized pages), json_object mode, thinking off; uses `DEEPSEEK_API_KEY` |
+| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with thinking off. Requires `DEEPSEEK_API_KEY` and the `openai` extra. |
+| `glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file` | GLM (DeepInfra) | Rasterized pages, JSON object mode. Requires `DEEPINFRA_API_KEY`. |
+| `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | Historical page-image baseline, JSON object mode, thinking off. Uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
-| `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
+| `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract using `FIREWORKS_API_KEY` |
 | `kimi_k3_extract_oneshot_structured_output_file` | Kimi K3 (Fireworks) | one-shot vision (rasterized pages), json_object mode; uses `FIREWORKS_API_KEY` |
 | `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
 | `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
@@ -89,6 +91,21 @@ uv run extract-bench run <pipeline_name>
 
 ### Direct model API conventions
 
+For a new direct model pipeline, use the provider's documented PDF input for that model and endpoint.
+Submit the complete PDF inline or upload it and reference the file in the model request. Prefer a mode
+that retains figures and layout. Include upload, provider-side parsing and inference in the document
+deadline, latency and cost. Record known parsing charges even if generation fails.
+
+If the deployment has no supported PDF input, render pages for a vision model. Record the rendering
+resolution. A separate service that returns text for the client to insert in a prompt is a two-stage
+pipeline. Give changed input representations distinct pipeline names and keep published routes reproducible.
+Never switch representations silently after a rejection.
+
+DeepSeek Flash's native PDF route uses the [Files API](https://api-docs.deepseek.com/guides/files_api/)
+for up to 1,000 pages and 100 MiB. It sends the returned file ID to Chat Completions and requests deletion
+afterward. [Parsing](https://api-docs.deepseek.com/quick_start/pricing/) costs $0.225 per 1,000 pages
+in addition to token charges. The model alias `deepseek-flash` can change over time.
+
 Use a versioned model ID when the API exposes one. Record the serving endpoint, reasoning settings,
 input representation, and pricing basis so a result can be reproduced. Use the provider's available output
 window. Leave the token cap unset when the server uses the available window, or request its documented
@@ -115,7 +132,7 @@ cp .env.example .env
 
 ### Oversized PDF preflight
 
-Mistral and Gemini losslessly compress PDFs over 50 MB before upload. First-party OpenAI Responses
+DeepSeek native PDF uses lossless compression above 100 MiB. Mistral and Gemini do so above 50 MB. First-party OpenAI Responses
 does so at 50 MB or above. An explicit byte-size rejection on the original PDF can trigger one
 compression retry, including on OpenAI-compatible gateways. Compression and verification count
 toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)

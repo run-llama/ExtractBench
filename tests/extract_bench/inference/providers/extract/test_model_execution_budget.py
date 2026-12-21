@@ -90,7 +90,7 @@ def test_vllm_recovery_cannot_restart_budget(
         )
 
     client.chat.completions.create.side_effect = generate
-    monkeypatch.setattr(vllm_extract, "OpenAI", lambda **kwargs: client)
+    monkeypatch.setattr("extract_bench.inference.providers.extract.chat_extract.OpenAI", lambda **kwargs: client)
     provider = vllm_extract.VLLMExtractProvider(
         "vllm_extract",
         {"server_url": "http://unused", "model": "test", "max_tokens": 512},
