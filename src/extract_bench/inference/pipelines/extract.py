@@ -786,12 +786,15 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             )
         )
 
-    # Kimi K3 one-shot vision extract via Fireworks. Unlike the self-hosted vLLM
-    # one-shots above, Kimi is a hosted cloud VLM on Fireworks' OpenAI-compatible
-    # API (kimi_extract provider). Pages are rasterized and sent as images in one
-    # call; output is json_object because Kimi does not honor json_schema guided
-    # decoding on Fireworks, and Fireworks rejects PDF file inputs.
-    # Fireworks fits the output budget to the remaining context after tokenization.
+    # Moonshot's file-extract returns text for a second stage. Use page images
+    # for one-shot vision on both deployments, with distinct credentials and budgets.
+    register_fn(
+        _pipeline_spec(
+            pipeline_name="kimi_k3_moonshot_extract_oneshot_structured_output_file",
+            provider_name="kimi_moonshot_extract",
+            config={"model": "kimi-k3", "reasoning_effort": "max", "additional_properties_false": True},
+        )
+    )
     register_fn(
         _pipeline_spec(
             pipeline_name="kimi_k3_extract_oneshot_structured_output_file",

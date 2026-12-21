@@ -70,6 +70,7 @@ class ChatExtractProvider(Provider):
 
     DEFAULT_MODEL: str
     DEFAULT_MAX_TOKENS: int | None = None
+    TOKEN_LIMIT_PARAM = "max_tokens"
     DEFAULT_TEMPERATURE: float | None = 0
     BASE_URL: str
     API_KEY_ENV: str
@@ -179,8 +180,9 @@ class ChatExtractProvider(Provider):
             kwargs["temperature"] = self._temperature
         if self._reasoning_effort:
             kwargs["reasoning_effort"] = self._reasoning_effort
+        limit_param = self.TOKEN_LIMIT_PARAM
         if self._max_tokens is not None:
-            kwargs["max_tokens"] = self._max_tokens
+            kwargs[limit_param] = self._max_tokens
         budget = execution_budget()
         kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
         try:
@@ -194,9 +196,9 @@ class ChatExtractProvider(Provider):
             # For a lower-bound prompt count, only the server knows the exact remainder.
             tokens, exact = remaining
             if exact:
-                kwargs["max_tokens"] = tokens
+                kwargs[limit_param] = tokens
             else:
-                del kwargs["max_tokens"]
+                del kwargs[limit_param]
             kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
             response = read_chat_stream(self._client, budget, **kwargs)
         usage = self._extract_usage(response)
@@ -217,15 +219,15 @@ class ChatExtractProvider(Provider):
             )
         return {
             **(
-                {"max_tokens_fitted": kwargs["max_tokens"]}
-                if "max_tokens" in kwargs and kwargs["max_tokens"] != self._max_tokens
+                {"max_tokens_fitted": kwargs[limit_param]}
+                if limit_param in kwargs and kwargs[limit_param] != self._max_tokens
                 else {}
             ),
             **accounting,
             **parsed,
             "model": self._model,
             USAGE: usage,
-            "_config": self._settings(kwargs.get("max_tokens")),
+            "_config": self._settings(kwargs.get(limit_param)),
         }
 
     def _answer(self, content: str) -> str:

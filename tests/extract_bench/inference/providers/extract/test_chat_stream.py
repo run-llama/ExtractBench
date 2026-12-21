@@ -41,6 +41,32 @@ def _event(choice: dict[str, Any] | None, usage: dict[str, Any] | None = None) -
     return f"data: {json.dumps(chunk)}\n\n".encode()
 
 
+def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FIREWORKS_API_KEY", "fireworks-only")
+    monkeypatch.setenv("MOONSHOT_API_KEY", "moonshot-only")
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url == "https://api.moonshot.ai/v1/chat/completions"
+        assert request.headers["Authorization"] == "Bearer moonshot-only"
+        body = json.loads(request.content)
+        assert body["max_completion_tokens"] == 1_048_576
+        assert "max_tokens" not in body
+        assert "temperature" not in body
+        event = _event({"index": 0, "delta": {"content": '{"amount":42}'}, "finish_reason": "stop"})
+        usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 500}}
+        stream = event + _event(None, usage) + b"data: [DONE]\n\n"
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=stream)
+
+    pipeline = get_pipeline("kimi_k3_moonshot_extract_oneshot_structured_output_file")
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=client, **kwargs))
+        provider = create_provider(pipeline)
+        assert isinstance(provider, chat_extract.ChatExtractProvider)
+        result = provider._call_api({}, ["cGFnZQ=="])
+    assert result["cost_usd"] == pytest.approx(0.00315)
+    assert result["_config"]["max_tokens"] == 1_048_576
+
+
 @pytest.mark.parametrize(
     ("provider_class", "usage_on_finish"),
     [
@@ -371,7 +397,10 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
 
 @pytest.mark.parametrize("provider_class", [KimiExtractProvider, VLLMExtractProvider])
 def test_page_image_route_keeps_jpeg_media_type(
-    tmp_path: Path, provider_class: type[chat_extract.ChatExtractProvider], chat_stream: Any
+    tmp_path: Path,
+    provider_class: type[chat_extract.ChatExtractProvider],
+    chat_stream: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from types import SimpleNamespace
     from unittest.mock import Mock
@@ -385,7 +414,7 @@ def test_page_image_route_keeps_jpeg_media_type(
         choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))], usage=None
     )
     api = Mock(return_value=chat_stream(answer))
-    provider._client.chat.completions.create = api
+    monkeypatch.setattr(provider._client.chat.completions, "create", api)
     pipeline = get_pipeline("kimi_k3_extract_oneshot_structured_output_file")
     request = InferenceRequest.model_validate(
         {
