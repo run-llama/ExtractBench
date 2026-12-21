@@ -96,8 +96,7 @@ class PulseExtractProvider(Provider):
         if not isinstance(raw_base_url, str) or not raw_base_url.strip():
             raise ProviderConfigError("Pulse base URL must be a non-empty string")
         self._api_base_url = raw_base_url.strip().rstrip("/")
-        if self._api_base_url.endswith("/extract"):
-            self._api_base_url = self._api_base_url[: -len("/extract")]
+        self._api_base_url = self._api_base_url.removesuffix("/extract")
 
         self._model: str = self.base_config.get("model", "ultra-2")
         self._pages: str | None = self.base_config.get("pages")

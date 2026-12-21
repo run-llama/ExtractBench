@@ -38,7 +38,7 @@ def read_ranked_rows(path: Path) -> list[dict[str, str]]:
 
 
 def fmt(v: str) -> str:
-    return v if v else "—"
+    return v if len(v) > 0 else "—"
 
 
 def fmt_cost(v: str) -> str:

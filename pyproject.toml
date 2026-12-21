@@ -145,6 +145,7 @@ select = [
 
     # Simplifications
     "C4",  # flake8-comprehensions
+    "FURB",  # refurb
 
     # Modern Python and the standard library
     "UP",  # pyupgrade
