@@ -5,7 +5,7 @@ from collections.abc import Coroutine, Mapping
 from functools import cached_property
 from typing import Any
 
-from extract_bench.inference.cost_contract import CostInfo
+from extract_bench.inference.cost_contract import CostInfo, cost_info, with_costs
 from extract_bench.inference.limits import DEFAULT_POLL_INTERVAL_S
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
@@ -203,8 +203,8 @@ class Provider(ABC):
 
     def repriced_output(self, raw_output: Mapping[str, object]) -> dict[str, object]:
         """Return a shallow copy with the provider's revised costs and rates."""
-        costs = self.recompute_cost(CostInfo.from_output(raw_output))
-        return costs.apply_to(raw_output)
+        costs = self.recompute_cost(cost_info(raw_output))
+        return with_costs(raw_output, costs)
 
     def cancel(self, example_id: str) -> bool:
         """

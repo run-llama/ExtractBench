@@ -1,20 +1,19 @@
 """Serialized billing keys and the cost snapshot used for repricing."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Self, cast
+from typing import Final, NotRequired, TypedDict, cast
 
 COST_COMPONENT_EVENT = "cost.component"
 COST_ATTEMPT_EVENT = "cost.attempt"
 VENDOR_USAGE_EVENT = "vendor.usage"
 COMPONENT_ID = "component_id"
-COST_USD = "cost_usd"
+COST_USD: Final = "cost_usd"
 COST_IS_ESTIMATE = "cost_is_estimate"
 COST_SOURCE = "cost_source"
 KNOWN_COST_USD = "known_cost_usd"
 COMPLETE = "complete"
-USAGE = "usage"
-RAW_COST_COMPLETE = "_cost_complete"
+USAGE: Final = "usage"
+RAW_COST_COMPLETE: Final = "_cost_complete"
 COST_ACCOUNTING = "cost_accounting"
 ATTEMPT_ACCOUNTING = "_attempt_accounting"
 ATTEMPTS = "attempts"
@@ -24,56 +23,62 @@ COST_COMPLETE = "cost_complete"
 COMPONENTS = "components"
 OUTCOME = "outcome"
 ORDINAL = "ordinal"
-COST_PER_PAGE_USD = "cost_per_page_usd"
+COST_PER_PAGE_USD: Final = "cost_per_page_usd"
 RAW_COST_USAGE_OBSERVED = "_cost_usage_observed"
 VENDOR_LOGS_EVENT = "vendor.logs"
 REPORTED_CALLS = "reported_calls"
 UNREPORTED_CALLS = "unreported_calls"
-PARSE_COST_USD = "parse_cost_usd"
-EXTRACT_COST_USD = "extract_cost_usd"
+PARSE_COST_USD: Final = "parse_cost_usd"
+EXTRACT_COST_USD: Final = "extract_cost_usd"
 PARSE_JOB_ID = "parse_job_id"
 PROVIDER = "provider"
 MODEL = "model"
 
 
-@dataclass
-class CostInfo:
-    """Isolate repricing from predictions, traces and the original billing record.
-
-    Only include recorded charges in fields so missing and null amounts stay
-    distinct. config_rates updates the rates stored alongside inference settings
-    in OpenAI's _config.
-    """
+class CostInfo(TypedDict):
+    """Pricing inputs and recorded charges. An absent cost differs from an explicit null."""
 
     usage: Mapping[str, int] | None
     num_pages: int
     parse_cost_usd: float | None
     usage_observed: bool
     has_proxy: bool
-    fields: dict[str, object]
-    config_rates: dict[str, float] = field(default_factory=dict)
+    cost_usd: NotRequired[float | None]
+    cost_per_page_usd: NotRequired[float | None]
+    extract_cost_usd: NotRequired[float | None]
+    _cost_complete: NotRequired[bool]
+    pricing: NotRequired[Mapping[str, float]]
+    input_price_per_1m: NotRequired[float]
+    output_price_per_1m: NotRequired[float]
 
-    @classmethod
-    def from_output(cls, raw_output: Mapping[str, object]) -> Self:
-        usage = raw_output.get(USAGE)
-        pages = raw_output.get("num_pages")
-        fields = {
-            key: raw_output[key]
-            for key in (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, RAW_COST_COMPLETE)
-            if key in raw_output
-        }
-        return cls(
-            usage=usage.copy() if isinstance(usage, dict) else None,
-            num_pages=cast(int, pages) if pages is not None else 0,
-            parse_cost_usd=cast(float | None, raw_output.get(PARSE_COST_USD)),
-            usage_observed=raw_output.get(RAW_COST_USAGE_OBSERVED) is not False,
-            has_proxy="proxy" in raw_output,
-            fields=fields,
-        )
 
-    def apply_to(self, raw_output: Mapping[str, object]) -> dict[str, object]:
-        output = {**raw_output, **self.fields}
-        config = raw_output.get("_config")
-        if len(self.config_rates) > 0 and isinstance(config, dict):
-            output["_config"] = {**config, **self.config_rates}
-        return output
+_CHARGES = (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, RAW_COST_COMPLETE)
+_CONFIG_RATES = ("input_price_per_1m", "output_price_per_1m")
+
+
+def cost_info(raw_output: Mapping[str, object]) -> CostInfo:
+    """Give the provider a fresh snapshot without prediction or trace data."""
+    usage = raw_output.get(USAGE)
+    pages = raw_output.get("num_pages")
+    return cast(
+        CostInfo,
+        {
+            **{key: raw_output[key] for key in _CHARGES if key in raw_output},
+            USAGE: usage.copy() if isinstance(usage, dict) else None,
+            "num_pages": pages if pages is not None else 0,
+            PARSE_COST_USD: raw_output.get(PARSE_COST_USD),
+            "usage_observed": raw_output.get(RAW_COST_USAGE_OBSERVED) is not False,
+            "has_proxy": "proxy" in raw_output,
+        },
+    )
+
+
+def with_costs(raw_output: Mapping[str, object], costs: CostInfo) -> dict[str, object]:
+    """Write back only charges and rates. OpenAI stores its rates inside _config."""
+    output = dict(raw_output)
+    output.update((key, value) for key, value in costs.items() if key in _CHARGES or key == "pricing")
+    config = raw_output.get("_config")
+    rates = {key: value for key, value in costs.items() if key in _CONFIG_RATES}
+    if len(rates) > 0 and isinstance(config, dict):
+        output["_config"] = {**config, **rates}
+    return output

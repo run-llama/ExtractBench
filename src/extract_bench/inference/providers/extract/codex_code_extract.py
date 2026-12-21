@@ -461,19 +461,19 @@ class CodexCodeExtractProvider(CodingAgentProvider):
 
     def recompute_cost(self, costs: CostInfo) -> CostInfo:
         """Only legacy CLI estimates with an unambiguous price can be reconstructed from aggregates."""
-        usage = costs.usage
+        usage = costs[USAGE]
         if (
-            costs.has_proxy
-            or not costs.usage_observed
+            costs["has_proxy"]
+            or not costs["usage_observed"]
             or usage is None
             or not valid_cli_counts(usage)
             or not cli_comparable(self._plan, usage)
         ):
             return costs
         estimate = self._estimate_cost_usd(usage)
-        costs.fields[COST_USD] = estimate
-        costs.fields[COST_PER_PAGE_USD] = estimate / costs.num_pages if costs.num_pages != 0 else None
-        costs.fields["pricing"] = {f"{key}_price_per_1m": rate for key, rate in self._plan.rates.items()}
+        costs[COST_USD] = estimate
+        costs[COST_PER_PAGE_USD] = estimate / costs["num_pages"] if costs["num_pages"] != 0 else None
+        costs["pricing"] = {f"{key}_price_per_1m": rate for key, rate in self._plan.rates.items()}
         return costs
 
     def _usage_accounting(self, lines: list[str]) -> tuple[dict[str, int], bool, bool]:

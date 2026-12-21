@@ -378,14 +378,14 @@ class OpenAIResponsesExtractProvider(Provider):
     # -- Provider interface -------------------------------------------------
 
     def recompute_cost(self, costs: CostInfo) -> CostInfo:
-        usage = costs.usage
+        usage = costs[USAGE]
         # Older artifacts without usage retain their recorded price. An observed
         # response without token counts can only contribute the parse charge.
         if usage is None:
             return costs
         if "input_tokens" not in usage and "output_tokens" not in usage:
-            costs.fields[COST_USD] = costs.parse_cost_usd
-            costs.fields[RAW_COST_COMPLETE] = False
+            costs[COST_USD] = costs[PARSE_COST_USD]
+            costs[RAW_COST_COMPLETE] = False
             return costs
 
         input_tokens = usage.get("input_tokens")
@@ -396,16 +396,14 @@ class OpenAIResponsesExtractProvider(Provider):
             in_tok / 1_000_000 * self._input_price_per_1m + out_tok / 1_000_000 * self._output_price_per_1m
         )
         cost_usd = extract_cost_usd
-        if costs.parse_cost_usd is not None:
-            costs.fields[EXTRACT_COST_USD] = extract_cost_usd
-            cost_usd += float(costs.parse_cost_usd)
-        costs.fields[COST_USD] = cost_usd
-        if costs.num_pages > 0:
-            costs.fields[COST_PER_PAGE_USD] = cost_usd / costs.num_pages
-        costs.config_rates = {
-            "input_price_per_1m": self._input_price_per_1m,
-            "output_price_per_1m": self._output_price_per_1m,
-        }
+        if costs[PARSE_COST_USD] is not None:
+            costs[EXTRACT_COST_USD] = extract_cost_usd
+            cost_usd += float(costs[PARSE_COST_USD])
+        costs[COST_USD] = cost_usd
+        if costs["num_pages"] > 0:
+            costs[COST_PER_PAGE_USD] = cost_usd / costs["num_pages"]
+        costs["input_price_per_1m"] = self._input_price_per_1m
+        costs["output_price_per_1m"] = self._output_price_per_1m
         return costs
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
