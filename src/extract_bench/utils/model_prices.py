@@ -54,11 +54,6 @@ DEEPSEEK_PEAK_PER_M = {
     FIREWORKS_DEEPSEEK_V4_FLASH_MODEL: (0.21, 0.045, 0.42),
     FIREWORKS_DEEPSEEK_V4_PRO_MODEL: (1.74, 0.15, 3.48),
 }
-DEEPSEEK_EXTRACT_PRICING_PER_M = {
-    **DEEPSEEK_PEAK_PER_M,
-    DEEPSEEK_LEGACY_FLASH: (0.14, 0.0028, 0.28),
-    "deepseek-v4-pro": (0.435, 0.003625, 0.87),
-}
 
 
 # Anthropic pricing, USD per 1M tokens: (input, output, cache read, 5m cache write).

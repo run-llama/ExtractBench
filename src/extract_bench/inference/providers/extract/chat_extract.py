@@ -17,7 +17,6 @@ from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
     EXTRACT_COST_USD,
-    PARSE_COST_USD,
     USAGE,
 )
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, ExecutionBudget, execution_budget
@@ -44,7 +43,6 @@ from extract_bench.inference.providers.extract.input_fitting import (
     prompt_schema,
     render_pages,
 )
-from extract_bench.inference.providers.extract.parsed_text_source import create_parse_text_source
 from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -57,12 +55,12 @@ _CONTEXT_OVERFLOW = re.compile(
 )
 
 
-type Source = Path | list[str] | str | dict[str, str]
+type Source = Path | list[str] | dict[str, str]
 type Rates = tuple[float, float, float]
 
 
 class ChatExtractProvider(Provider):
-    """The source is a file, rendered pages, parsed text or an uploaded file reference.
+    """The source is a file, rendered pages or an uploaded file reference.
 
     Each deployment specifies its input representation up front. Fitting can reduce
     the configured input on rejection, but cannot switch to a different pipeline.
@@ -125,7 +123,7 @@ class ChatExtractProvider(Provider):
         data = base64.b64encode(source_path.read_bytes()).decode("ascii")
         return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{data}"}}
 
-    def _build_file_blocks(self, source: Path | list[str] | dict[str, str]) -> list[dict[str, Any]]:
+    def _build_file_blocks(self, source: Source) -> list[dict[str, Any]]:
         if isinstance(source, Path):
             return [self._build_file_block(source)]
         if isinstance(source, dict):
@@ -147,16 +145,6 @@ class ChatExtractProvider(Provider):
     def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
         return {"type": "json_object"}
 
-    def _user_content(self, schema: dict[str, Any], source: Source, compact: bool) -> str | list[dict[str, Any]]:
-        if isinstance(source, str):
-            return (
-                "Extract every field from the parsed document text according to the JSON schema.\n\n"
-                f"Document text:\n{source}\n\nJSON schema:\n{prompt_schema(schema, compact)}\n\n"
-                "Return only one valid JSON object. Do not wrap it in markdown fences.\n\n"
-                f"{self._user_instruction}"
-            )
-        return [*self._build_file_blocks(source), {"type": "text", "text": self._build_prompt(schema, compact)}]
-
     def _context_headroom(
         self, error: Exception, messages: list[dict[str, Any]], budget: ExecutionBudget
     ) -> tuple[int, bool] | None:
@@ -167,11 +155,12 @@ class ChatExtractProvider(Provider):
         return (int(counts[1]) - int(counts[2]), True) if counts is not None else None
 
     def _call_api(self, schema: dict[str, Any], source: Source, compact: bool = False) -> dict[str, Any]:
+        content = [*self._build_file_blocks(source), {"type": "text", "text": self._build_prompt(schema, compact)}]
         kwargs: dict[str, Any] = {
             "model": self._model,
             "messages": [
                 {"role": "system", "content": self._system_prompt},
-                {"role": "user", "content": self._user_content(schema, source, compact)},
+                {"role": "user", "content": content},
             ],
             "response_format": self._response_format(schema),
             **self._extra_request_kwargs(),
@@ -355,59 +344,8 @@ def _extraction_error(name: str, exc: Exception) -> ProviderError:
     return error(f"Error during {name} extraction: {exc}")
 
 
-class FireworksUsage:
-    """Fireworks reports cached tokens in either native or OpenAI usage fields."""
-
-    def _cached_tokens(self, usage: Any) -> int:
-        cached_input_tokens = getattr(usage, "prompt_cache_hit_tokens", None) or 0
-        for details_name in ("prompt_tokens_details", "input_tokens_details"):
-            details = getattr(usage, details_name, None)
-            if details is None:
-                continue
-            cached_input_tokens = (
-                getattr(details, "cached_tokens", None)
-                or getattr(details, "cached_input_tokens", None)
-                or cached_input_tokens
-            )
-        return int(cached_input_tokens)
-
-
-class ParsedChatProvider(FireworksUsage, ChatExtractProvider):
-    """Explicit two-stage pipelines reuse a single parse across size rejections."""
-
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
-        super().__init__(provider_name, base_config)
-        if self.base_config.get("input_mode", "parsed_text") != "parsed_text":
-            raise ProviderConfigError(f"{provider_name} requires parsed_text")
-        self._parse_text_source = create_parse_text_source(self.base_config.get("parse_source"))
-
-    def _settings(self, cap: int | None) -> dict[str, Any]:
-        return {
-            **super()._settings(cap),
-            "input_mode": "parsed_text",
-            "parse_source": self.base_config.get("parse_source") or {},
-        }
-
-    def _extract(self, request: InferenceRequest, path: Path, schema: dict[str, Any]) -> dict[str, Any]:
-        doc = self._parse_text_source.parse(request)
-        try:
-            raw = fit_input(schema, doc.text, self._call_api, inline_schema=True)
-        except ProviderError as error:
-            doc.add_error_cost(error)
-            raise
-        except Exception as exc:
-            failure = _extraction_error(self.provider_name, exc)
-            doc.add_error_cost(failure)
-            raise failure from exc
-        raw[EXTRACT_COST_USD] = raw[COST_USD]
-        raw[PARSE_COST_USD] = doc.parse_cost_usd
-        raw[COST_USD] = doc.add_extract_cost(raw)
-        raw.update(num_pages=doc.num_pages, parse_metadata=doc.metadata, parsed_text=doc.text)
-        return raw
-
-
 class PageImageChatProvider(ChatExtractProvider):
-    """The vLLM and Fireworks Kimi registrations use the same page-specific prompt."""
+    """The vLLM and Moonshot Kimi registrations use the same page-specific prompt."""
 
     PAGE_DPI = 150
 

@@ -20,8 +20,8 @@ from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import chat_extract
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
-from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider, GLMZaiExtractProvider
-from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
+from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
+from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
 from extract_bench.inference.providers.extract.vllm_extract import VLLMExtractProvider
 from extract_bench.inference.providers.registry import create_provider
 from extract_bench.schemas.extract_output import ExtractOutput
@@ -42,7 +42,6 @@ def _event(choice: dict[str, Any] | None, usage: dict[str, Any] | None = None) -
 
 
 def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("FIREWORKS_API_KEY", "fireworks-only")
     monkeypatch.setenv("MOONSHOT_API_KEY", "moonshot-only")
 
     def handle(request: httpx.Request) -> httpx.Response:
@@ -70,14 +69,13 @@ def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytes
 @pytest.mark.parametrize(
     ("provider_class", "usage_on_finish"),
     [
-        (KimiExtractProvider, False),
+        (KimiMoonshotExtractProvider, False),
         (DeepSeekOneshotExtractProvider, True),
         (GLMZaiExtractProvider, True),
-        (GLMDeepInfraExtractProvider, False),
     ],
 )
 def test_streamed_length_stop_keeps_json_values_reasoning_and_terminal_usage(
-    provider_class: type[KimiExtractProvider | DeepSeekOneshotExtractProvider | GLMZaiExtractProvider],
+    provider_class: type[KimiMoonshotExtractProvider | DeepSeekOneshotExtractProvider | GLMZaiExtractProvider],
     usage_on_finish: bool,
 ) -> None:
     requests: list[dict[str, Any]] = []
@@ -289,7 +287,7 @@ def test_stream_timeout_before_generation_preserves_retryable_connection_error()
     def handle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=_TimedOutBeforeOutput())
 
-    provider = KimiExtractProvider("test", {"api_key": "test"})
+    provider = KimiMoonshotExtractProvider("test", {"api_key": "test"})
     provider._client.close()
     with OpenAI(
         base_url="https://mock.invalid/v1",
@@ -308,7 +306,7 @@ def test_malformed_event_after_answer_delta_preserves_partial_json() -> None:
             200, headers={"Content-Type": "text/event-stream"}, content=content + b"data: {bad event}\n\n"
         )
 
-    provider = KimiExtractProvider("test", {"api_key": "test"})
+    provider = KimiMoonshotExtractProvider("test", {"api_key": "test"})
     provider._client.close()
     with OpenAI(
         base_url="https://mock.invalid/v1",
@@ -395,7 +393,7 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
     assert calls == ["POST /files", "POST /chat/completions", "POST /chat/completions", "DELETE /files/file-api-test"]
 
 
-@pytest.mark.parametrize("provider_class", [KimiExtractProvider, VLLMExtractProvider])
+@pytest.mark.parametrize("provider_class", [KimiMoonshotExtractProvider, VLLMExtractProvider])
 def test_page_image_route_keeps_jpeg_media_type(
     tmp_path: Path,
     provider_class: type[chat_extract.ChatExtractProvider],
@@ -407,15 +405,13 @@ def test_page_image_route_keeps_jpeg_media_type(
 
     image = tmp_path / "input.jpg"
     image.write_bytes(b"\xff\xd8\xff\xd9")
-    provider = provider_class(
-        "test", {"server_url": "http://unused", "api_key": "fixture", "model": "accounts/fireworks/models/kimi-k3"}
-    )
+    provider = provider_class("test", {"server_url": "http://unused", "api_key": "fixture", "model": "kimi-k3"})
     answer = SimpleNamespace(
         choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content="{}"))], usage=None
     )
     api = Mock(return_value=chat_stream(answer))
     monkeypatch.setattr(provider._client.chat.completions, "create", api)
-    pipeline = get_pipeline("kimi_k3_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline("kimi_k3_moonshot_extract_oneshot_structured_output_file")
     request = InferenceRequest.model_validate(
         {
             "example_id": "image",

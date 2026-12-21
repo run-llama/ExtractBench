@@ -18,8 +18,9 @@ pytest.importorskip("openai", reason="runners extra required")
 from PIL import Image
 
 from extract_bench.inference.pipelines import get_pipeline
-from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider
+from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
 from extract_bench.schemas.pipeline_io import InferenceRequest
+from extract_bench.schemas.product import ProductType
 
 
 def test_pdf_rasterization_preserves_every_page_in_order(
@@ -27,7 +28,7 @@ def test_pdf_rasterization_preserves_every_page_in_order(
     tmp_path: Path,
     chat_stream: Any,
 ) -> None:
-    provider = GLMDeepInfraExtractProvider("glm_deepinfra_extract", {"api_key": "k", "dpi": 144})
+    provider = KimiMoonshotExtractProvider("kimi_moonshot_extract", {"api_key": "k", "dpi": 144})
     pdf = tmp_path / "document.pdf"
     pdf.write_bytes(b"%PDF-fake")
     calls: list[tuple[str, int]] = []
@@ -46,11 +47,14 @@ def test_pdf_rasterization_preserves_every_page_in_order(
             )
         )
     )
-    provider._client.chat.completions.create = api
+    monkeypatch.setattr(provider._client.chat.completions, "create", api)
     provider.run_inference(
-        get_pipeline("glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file"),
+        get_pipeline("kimi_k3_moonshot_extract_oneshot_structured_output_file"),
         InferenceRequest(
-            example_id="doc", source_file_path=str(pdf), product_type="extract", schema_override={"type": "object"}
+            example_id="doc",
+            source_file_path=str(pdf),
+            product_type=ProductType.EXTRACT,
+            schema_override={"type": "object"},
         ),
     )
     blocks = api.call_args.kwargs["messages"][1]["content"][:-1]
@@ -67,8 +71,12 @@ def test_pdf_rasterization_preserves_every_page_in_order(
     assert pixels == [(255, 255, 255), (0, 0, 0)]
 
 
-def test_chat_request_includes_image_and_schema_and_decodes_json(tmp_path: Path, chat_stream: Any) -> None:
-    provider = GLMDeepInfraExtractProvider("glm_deepinfra_extract", {"api_key": "k"})
+def test_chat_request_includes_image_and_schema_and_decodes_json(
+    tmp_path: Path,
+    chat_stream: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = KimiMoonshotExtractProvider("kimi_moonshot_extract", {"api_key": "k"})
     image = tmp_path / "document.png"
     Image.new("RGB", (4, 4), "white").save(image)
     calls: list[dict[str, Any]] = []
@@ -92,7 +100,7 @@ def test_chat_request_includes_image_and_schema_and_decodes_json(tmp_path: Path,
             )
         )
 
-    provider._client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=fake_create)))
+    monkeypatch.setattr(provider._client.chat.completions, "create", fake_create)
     result = provider._call_api(
         {"type": "object", "properties": {"invoice_number": {"type": "string"}}},
         image,

@@ -213,23 +213,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             )
         )
 
-    # GLM-5.3-Flash served by DeepInfra: rasterize the document once, then send
-    # every page image in one OpenAI-compatible Chat Completions request.
-    # Structured output uses response_format=json_object with the schema in the
-    # prompt. A separate pipeline from the z.ai row above so the two vendors'
-    # numbers stay distinguishable (``DEEPINFRA_API_KEY``).
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file",
-            provider_name="glm_deepinfra_extract",
-            config={
-                "model": "zai-org/GLM-5.3-Flash",
-                "additional_properties_false": True,
-                "dpi": 150,
-            },
-        )
-    )
-
     # =========================================================================
     # Two-stage baselines (LlamaParse agentic markdown -> text extract)
     # =========================================================================
@@ -274,22 +257,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 },
             )
         )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text",
-            provider_name="deepseek_extract",
-            config={
-                "model": "accounts/fireworks/models/deepseek-v4-pro",
-                "base_url": "https://api.fireworks.ai/inference/v1",
-                "input_mode": "parsed_text",
-                "thinking_type": "disabled",
-                # Fireworks fits the requested output to the remaining 1M context.
-                "max_tokens": 1_048_576,
-                "max_cost_usd": 5.00,
-            },
-        )
-    )
 
     # =========================================================================
     # Coding agents driving extraction (agentic CLI loops)
@@ -786,23 +753,12 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             )
         )
 
-    # Moonshot's file-extract returns text for a second stage. Use page images
-    # for one-shot vision on both deployments, with distinct credentials and budgets.
+    # Moonshot's file-extract returns text for a second stage. Use page images for one-shot vision.
     register_fn(
         _pipeline_spec(
             pipeline_name="kimi_k3_moonshot_extract_oneshot_structured_output_file",
             provider_name="kimi_moonshot_extract",
             config={"model": "kimi-k3", "reasoning_effort": "max", "additional_properties_false": True},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="kimi_k3_extract_oneshot_structured_output_file",
-            provider_name="kimi_extract",
-            config={
-                "model": "accounts/fireworks/models/kimi-k3",
-                "additional_properties_false": True,
-            },
         )
     )
 

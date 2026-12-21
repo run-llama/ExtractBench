@@ -25,12 +25,10 @@ from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import Provider, ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
 from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider
-from extract_bench.inference.providers.extract.deepseek_extract import DeepSeekExtractProvider
 from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
 from extract_bench.inference.providers.extract.gemini_direct import GeminiDirectExtractProvider
-from extract_bench.inference.providers.extract.glm_extract import GLMExtractProvider
-from extract_bench.inference.providers.extract.glm_zai_extract import GLMDeepInfraExtractProvider, GLMZaiExtractProvider
-from extract_bench.inference.providers.extract.kimi_extract import KimiExtractProvider
+from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
+from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
 from extract_bench.inference.providers.extract.openai_responses import OpenAIResponsesExtractProvider
 
 
@@ -46,17 +44,12 @@ def _use_response(provider: Any, response: SimpleNamespace, chat_stream: Any) ->
     return api
 
 
-def _request(provider_class: type[Provider], provider: Any, schema: dict[str, Any]) -> dict[str, Any]:
-    if provider_class in (
-        AnthropicDirectExtractProvider,
-        GeminiDirectExtractProvider,
-        OpenAIResponsesExtractProvider,
+def _request(provider: Provider, schema: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(
+        provider, (AnthropicDirectExtractProvider, GeminiDirectExtractProvider, OpenAIResponsesExtractProvider)
     ):
         return provider._call_api(schema, document_text="document")
-    if provider_class is KimiExtractProvider:
-        return provider._call_api(schema, [])
-    if provider_class in (GLMExtractProvider, DeepSeekExtractProvider):
-        return provider._call_api(schema, "document")
+    assert isinstance(provider, ChatExtractProvider)
     return provider._call_api(schema, Path("unused.pdf"))
 
 
@@ -67,10 +60,7 @@ def _request(provider_class: type[Provider], provider: Any, schema: dict[str, An
         GeminiDirectExtractProvider,
         OpenAIResponsesExtractProvider,
         GLMZaiExtractProvider,
-        GLMDeepInfraExtractProvider,
         DeepSeekOneshotExtractProvider,
-        GLMExtractProvider,
-        DeepSeekExtractProvider,
     ],
 )
 def test_truncated_answer_keeps_completed_fields_from_one_call(
@@ -90,7 +80,7 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(
         usage_metadata=None,
     )
     api = _use_response(provider, response, chat_stream)
-    result = _request(provider_class, provider, {"type": "object", "properties": {"first": {"type": "string"}}})
+    result = _request(provider, {"type": "object", "properties": {"first": {"type": "string"}}})
     assert result["data"] == {"first": "retained"}
     assert result["truncated"] and result["json_repaired"]
     assert api.call_count == 1
@@ -103,11 +93,8 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(
         GeminiDirectExtractProvider,
         OpenAIResponsesExtractProvider,
         GLMZaiExtractProvider,
-        GLMDeepInfraExtractProvider,
         DeepSeekOneshotExtractProvider,
-        KimiExtractProvider,
-        GLMExtractProvider,
-        DeepSeekExtractProvider,
+        KimiMoonshotExtractProvider,
     ],
 )
 @pytest.mark.parametrize("reported_tokens", [None, 0, 120])
@@ -143,8 +130,9 @@ def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
     schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
     with bind_provider_event_sink(lambda event, payload: events.append((event, payload))):
         with pytest.raises(ProviderError) as failure:
-            _request(provider_class, provider, schema)
+            _request(provider, schema)
     assert api.call_count == 1
+    assert failure.value.debug_payload is not None
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
     components = [payload for event, payload in events if event == COST_COMPONENT_EVENT]
     assert len(components) == 1
@@ -229,6 +217,7 @@ def test_collaboration_retains_failed_stage_bill_and_marks_unknown_stage_incompl
         if both_fail:
             with pytest.raises(ProviderError) as failure:
                 provider.run_inference(pipeline, request)
+            assert failure.value.debug_payload is not None
             snapshot = failure.value.debug_payload[COST_ACCOUNTING]
         else:
             raw = provider.run_inference(pipeline, request).raw_output
@@ -247,6 +236,7 @@ def test_parsed_text_keeps_partial_charge_when_extract_has_no_usage(parse_cost: 
     parsed = ParsedDocumentText(text="document", num_pages=1, parse_cost_usd=parse_cost)
     error = ProviderPermanentError("network failure")
     parsed.add_error_cost(error)
+    assert error.debug_payload is not None
     assert error.debug_payload[COST_ACCOUNTING] == {KNOWN_COST_USD: parse_cost, COMPLETE: False}
     raw: dict[str, Any] = {COST_USD: None, RAW_COST_COMPLETE: False}
     assert parsed.add_extract_cost(raw) == parse_cost
@@ -254,7 +244,10 @@ def test_parsed_text_keeps_partial_charge_when_extract_has_no_usage(parse_cost: 
 
 
 @pytest.mark.parametrize("counters", [{}, {"prompt_token_count": 120}, {"candidates_token_count": 120}])
-def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(counters: dict[str, int]) -> None:
+def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(
+    counters: dict[str, int],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from google.genai import types
 
     provider = GeminiDirectExtractProvider(
@@ -265,9 +258,10 @@ def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(counters: dict
         usage_metadata=types.GenerateContentResponseUsageMetadata.model_validate(counters),
         candidates=[SimpleNamespace(finish_reason="MAX_TOKENS")],
     )
-    provider._client = SimpleNamespace(models=SimpleNamespace(generate_content=Mock(return_value=response)))
+    monkeypatch.setattr(provider._client.models, "generate_content", Mock(return_value=response))
     with pytest.raises(ProviderError) as failure:
         provider._call_api({"type": "object"}, document_text="document")
+    assert failure.value.debug_payload is not None
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
     assert snapshot[COMPLETE] is False
     if len(counters) == 0:
@@ -302,6 +296,7 @@ def test_empty_parse_retains_bill_before_any_extraction_starts(
     request = InferenceRequest(example_id="test", source_file_path="unused.pdf", product_type=ProductType.EXTRACT)
     with pytest.raises(ProviderError, match="no text") as failure:
         LlamaParseTextSource().parse(request)
+    assert failure.value.debug_payload is not None
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
     assert snapshot[KNOWN_COST_USD] == parse_cost
     assert snapshot[COMPLETE] is (parse_cost is not None)
@@ -313,8 +308,6 @@ def test_deepseek_scores_wrong_keys_from_first_completion(chat_stream) -> None:
         choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"type":"json_object"}'))]
     )
     api = _use_response(provider, response, chat_stream)
-    raw = _request(
-        DeepSeekOneshotExtractProvider, provider, {"type": "object", "properties": {"amount": {"type": "number"}}}
-    )
+    raw = _request(provider, {"type": "object", "properties": {"amount": {"type": "number"}}})
     assert raw["data"] == {"type": "json_object"}
     assert api.call_count == 1
