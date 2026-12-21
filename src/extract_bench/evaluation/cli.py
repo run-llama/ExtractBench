@@ -96,7 +96,7 @@ class EvaluationCLI:
             for metadata_path in metadata_paths:
                 if metadata_path.exists():
                     try:
-                        with open(metadata_path) as f:
+                        with metadata_path.open(encoding="utf-8") as f:
                             metadata = json.load(f)
                         # Infer test_cases_dir
                         if test_cases_dir is None and "test_cases_dir" in metadata:

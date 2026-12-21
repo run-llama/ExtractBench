@@ -3,6 +3,7 @@
 import os
 import sys
 import webbrowser
+from pathlib import Path
 
 
 def open_browser(url: str) -> None:
@@ -30,7 +31,7 @@ def open_browser(url: str) -> None:
         return
 
     try:
-        with open(os.devnull, "w") as devnull:
+        with Path(os.devnull).open("wb") as devnull:
             os.dup2(devnull.fileno(), 2)
             _open_quietly(url)
     finally:

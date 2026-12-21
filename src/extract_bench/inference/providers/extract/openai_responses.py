@@ -260,7 +260,7 @@ class OpenAIResponsesExtractProvider(Provider):
         ext = source_path.suffix.lower()
         if ext in _IMAGE_EXTENSIONS:
             mime = _IMAGE_EXTENSIONS[ext]
-            with open(source_path, "rb") as f:
+            with source_path.open("rb") as f:
                 b64 = base64.standard_b64encode(f.read()).decode("utf-8")
             content: list[dict[str, Any]] = [
                 {

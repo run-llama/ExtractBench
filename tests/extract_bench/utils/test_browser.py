@@ -10,6 +10,7 @@ it must always be undone, even when the open fails.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -25,7 +26,7 @@ def _fd2_identity() -> tuple[int, int]:
 def _open_fd_count() -> int:
     """Number of open fds, or -1 where the platform does not expose them."""
     try:
-        return len(os.listdir("/dev/fd"))
+        return sum(1 for _ in Path("/dev/fd").iterdir())
     except OSError:
         return -1
 

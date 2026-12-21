@@ -150,6 +150,7 @@ select = [
     "FURB",  # refurb
 
     # Modern Python and the standard library
+    "PTH",  # flake8-use-pathlib
     "UP",  # pyupgrade
 ]
 

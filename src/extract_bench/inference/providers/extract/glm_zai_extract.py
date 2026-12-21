@@ -156,7 +156,7 @@ class GLMZaiExtractProvider(Provider):
 
     def _build_file_block(self, source_path: Path) -> dict[str, Any]:
         ext = source_path.suffix.lower()
-        with open(source_path, "rb") as f:
+        with source_path.open("rb") as f:
             b64 = base64.standard_b64encode(f.read()).decode("utf-8")
         if ext in IMAGE_EXTENSIONS:
             mime = IMAGE_EXTENSIONS[ext]

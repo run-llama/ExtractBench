@@ -328,7 +328,7 @@ class EvaluationRunner:
         :return: InferenceResult or None if loading fails
         """
         try:
-            with open(result_path) as f:
+            with result_path.open(encoding="utf-8") as f:
                 data = json.load(f)
         except (OSError, ValueError):
             return None
