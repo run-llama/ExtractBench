@@ -51,6 +51,7 @@ from extract_bench.inference.cost_contract import (
     PARSE_COST_USD,
     RAW_COST_COMPLETE,
     USAGE,
+    CostInfo,
 )
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import (
@@ -340,84 +341,72 @@ class OpenAIResponsesExtractProvider(Provider):
         if out_details is not None:
             reasoning_tokens = getattr(out_details, "reasoning_tokens", None)
 
-        raw_output: dict[str, Any] = {
-            "model": self._model,
-            USAGE: {
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cached_input_tokens": cached_input_tokens,
-                "reasoning_tokens": reasoning_tokens,
-                "total_tokens": getattr(usage, "total_tokens", None),
-            },
-            "_config": {
-                "additional_properties_false": self._additional_properties_false,
-                "strict": self._strict,
-                "input_price_per_1m": self._input_price_per_1m,
-                "output_price_per_1m": self._output_price_per_1m,
-            },
+        counts = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cached_input_tokens": cached_input_tokens,
+            "reasoning_tokens": reasoning_tokens,
+            "total_tokens": getattr(usage, "total_tokens", None),
         }
-        raw_output[USAGE] = {key: value for key, value in raw_output[USAGE].items() if value is not None}
-        self.recompute_cost(raw_output)
+        reported = {key: value for key, value in counts.items() if value is not None}
+        raw_output: dict[str, Any] = self.repriced_output(
+            {
+                "model": self._model,
+                USAGE: reported,
+                "_config": {
+                    "additional_properties_false": self._additional_properties_false,
+                    "strict": self._strict,
+                    "input_price_per_1m": self._input_price_per_1m,
+                    "output_price_per_1m": self._output_price_per_1m,
+                },
+            },
+        )
         response_id = getattr(resp, "id", None)
         raw_output.update(
             record_response_cost(
                 raw_output.get(COST_USD),
-                raw_output[USAGE],
-                complete="input_tokens" in raw_output[USAGE] and "output_tokens" in raw_output[USAGE],
+                reported,
+                complete="input_tokens" in reported and "output_tokens" in reported,
                 component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
             )
         )
         with preserve_cost_on_error(raw_output):
             reason = getattr(getattr(resp, "incomplete_details", None), "reason", None)
-            raw_output.update(parse_model_json(resp.output_text or "", reason, usage=raw_output[USAGE]))
+            raw_output.update(parse_model_json(resp.output_text or "", reason, usage=reported))
         return raw_output
 
     # -- Provider interface -------------------------------------------------
 
-    def recompute_cost(self, raw_output: dict[str, Any]) -> None:
-        """(Re)derive the cost keys from the usage the API reported.
-
-        Everything here is derived from ``raw_output`` and the current pricing
-        table, never from a live call, so it can run again on a saved
-        ``.raw.json``: correcting a rate and re-running
-        ``extract-bench inference renormalize --force`` re-prices an existing run
-        instead of requiring the (expensive) inference again. Values the API
-        itself reported -- usage, parse-stage cost, page count -- are left alone.
-
-        A raw artifact with no ``usage`` at all predates token accounting;
-        re-pricing it would overwrite whatever cost it does carry with a zero,
-        so leave it.
-        """
-        usage = raw_output.get(USAGE)
-        if not isinstance(usage, dict):
-            return
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        usage = costs.usage
+        # Older artifacts without usage retain their recorded price. An observed
+        # response without token counts can only contribute the parse charge.
+        if usage is None:
+            return costs
         if "input_tokens" not in usage and "output_tokens" not in usage:
-            raw_output[COST_USD] = raw_output.get(PARSE_COST_USD)
-            raw_output[RAW_COST_COMPLETE] = False
-            return
+            costs.fields[COST_USD] = costs.parse_cost_usd
+            costs.fields[RAW_COST_COMPLETE] = False
+            return costs
 
-        in_tok = usage.get("input_tokens") or 0
-        out_tok = usage.get("output_tokens") or 0
+        input_tokens = usage.get("input_tokens")
+        output_tokens = usage.get("output_tokens")
+        in_tok = input_tokens if input_tokens is not None else 0
+        out_tok = output_tokens if output_tokens is not None else 0
         extract_cost_usd = (
             in_tok / 1_000_000 * self._input_price_per_1m + out_tok / 1_000_000 * self._output_price_per_1m
         )
         cost_usd = extract_cost_usd
-        parse_cost_usd = raw_output.get(PARSE_COST_USD)
-        if parse_cost_usd is not None:
-            raw_output[EXTRACT_COST_USD] = extract_cost_usd
-            cost_usd += float(parse_cost_usd)
-        raw_output[COST_USD] = cost_usd
-
-        num_pages = raw_output.get("num_pages") or 0
-        if num_pages > 0:
-            raw_output[COST_PER_PAGE_USD] = cost_usd / num_pages
-
-        # Keep the recorded rates in step with the cost they explain, so a report
-        # never shows a figure computed at one rate beside a different one.
-        config = raw_output.get("_config")
-        if isinstance(config, dict):
-            config["input_price_per_1m"] = self._input_price_per_1m
-            config["output_price_per_1m"] = self._output_price_per_1m
+        if costs.parse_cost_usd is not None:
+            costs.fields[EXTRACT_COST_USD] = extract_cost_usd
+            cost_usd += float(costs.parse_cost_usd)
+        costs.fields[COST_USD] = cost_usd
+        if costs.num_pages > 0:
+            costs.fields[COST_PER_PAGE_USD] = cost_usd / costs.num_pages
+        costs.config_rates = {
+            "input_price_per_1m": self._input_price_per_1m,
+            "output_price_per_1m": self._output_price_per_1m,
+        }
+        return costs
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
@@ -478,7 +467,7 @@ class OpenAIResponsesExtractProvider(Provider):
         raw_output["num_pages"] = num_pages
         # Cost tracking — keys read by evaluation/stats.py, derived from usage so
         # a saved run can be re-priced.
-        self.recompute_cost(raw_output)
+        raw_output = self.repriced_output(raw_output)
         if parsed_doc is not None:
             raw_output[RAW_COST_COMPLETE] = (
                 raw_output.get(RAW_COST_COMPLETE, True)

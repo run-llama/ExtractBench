@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,9 +15,10 @@ from openai import APIStatusError
 
 from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA
 from extract_bench.evaluation.stats import build_operational_stats
+from extract_bench.inference import renormalize
 from extract_bench.inference.providers.extract import openai_responses
 from extract_bench.schemas.pipeline import PipelineSpec
-from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
+from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
 
 
@@ -227,7 +229,10 @@ def test_openai_responses_parsed_text_mode_sends_text_and_totals_parse_cost(
     assert raw.raw_output["_config"]["input_mode"] == "parsed_text"
 
 
-def test_recompute_cost_reprices_a_saved_run_from_its_recorded_usage(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_recompute_cost_reprices_a_saved_run_from_its_recorded_usage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     """A stale run must be fixable by re-normalizing, not only by re-running inference.
 
     The GPT-5.6 one-shot pipelines ran while their model had no pricing row and
@@ -269,10 +274,12 @@ def test_recompute_cost_reprices_a_saved_run_from_its_recorded_usage(monkeypatch
         latency_in_ms=30_000,
     )
 
-    # recompute_cost is the generic seam the renormalize path calls for every
-    # provider; it re-prices in place from the recorded usage.
-    provider.recompute_cost(raw_result.raw_output)
-    result = provider.normalize(raw_result)
+    monkeypatch.setattr(renormalize, "get_pipeline", lambda name: pipeline)
+    monkeypatch.setattr(renormalize, "create_provider", lambda spec: provider)
+    raw_file = tmp_path / "example-1.raw.json"
+    raw_file.write_text(raw_result.model_dump_json(), encoding="utf-8")
+    assert renormalize.renormalize_results(tmp_path, pipeline.pipeline_name) == 0
+    result = InferenceResult.model_validate_json((tmp_path / "example-1.result.json").read_bytes())
 
     expected = (20_000 * 2.00 + 1_000 * 12.00) / 1_000_000
     assert result.raw_output["cost_usd"] == pytest.approx(expected)
@@ -291,26 +298,30 @@ def test_recompute_cost_leaves_cost_alone_when_a_raw_artifact_has_no_usage(monke
     provider = openai_responses.OpenAIResponsesExtractProvider(
         "openai_extract", {"api_key": "test-key", "model": "gpt-5.6-terra"}
     )
-    pipeline = PipelineSpec(
-        pipeline_name="openai_gpt_5_6_terra_extract_oneshot_structured_output_file",
-        provider_name="openai_extract",
-        product_type=ProductType.EXTRACT,
-        config={"model": "gpt-5.6-terra"},
-    )
-    raw_result = RawInferenceResult(
-        request=InferenceRequest(
-            example_id="example-1",
-            source_file_path="/nonexistent/invoice.pdf",
-            product_type=ProductType.EXTRACT,
-        ),
-        pipeline=pipeline,
-        pipeline_name=pipeline.pipeline_name,
-        product_type=ProductType.EXTRACT,
-        raw_output={"data": {}, "cost_usd": 1.23},
-        started_at=datetime(2026, 8, 19, 12, 0, 0),
-        completed_at=datetime(2026, 8, 19, 12, 0, 30),
-        latency_in_ms=30_000,
-    )
+    raw = {"data": {}, "cost_usd": 1.23}
+    assert provider.repriced_output(raw) == {"data": {}, "cost_usd": 1.23}
 
-    provider.recompute_cost(raw_result.raw_output)
-    assert provider.normalize(raw_result).raw_output["cost_usd"] == 1.23
+
+def test_repricing_preserves_original_cost_and_nested_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(openai_responses, "OpenAI", lambda **kwargs: SimpleNamespace())
+    provider = openai_responses.OpenAIResponsesExtractProvider(
+        "openai_extract",
+        {"api_key": "test-key", "model": "gpt-5.6-terra"},
+    )
+    raw = {
+        "usage": {"input_tokens": 1_000_000, "output_tokens": 0},
+        "parse_cost_usd": 1.5,
+        "cost_usd": 1.5,
+        "_config": {"input_mode": "parsed_text", "input_price_per_1m": 0.0},
+    }
+    original = deepcopy(raw)
+    repriced = provider.repriced_output(raw)
+    assert raw == original
+    assert repriced["extract_cost_usd"] == 2.0
+    assert repriced["cost_usd"] == 3.5
+    assert repriced["_config"] == {
+        "input_mode": "parsed_text",
+        "input_price_per_1m": 2.0,
+        "output_price_per_1m": 12.0,
+    }
+    assert provider.repriced_output(repriced) == repriced
