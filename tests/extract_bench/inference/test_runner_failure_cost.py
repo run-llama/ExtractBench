@@ -83,6 +83,18 @@ class _Provider(Provider):
         )
 
 
+def _document_case(tmp_path: Path) -> ExtractTestCase:
+    source = tmp_path / "doc.pdf"
+    source.write_bytes(b"pdf")
+    return ExtractTestCase(
+        test_id="doc",
+        group="g",
+        file_path=source,
+        schema={"type": "object"},
+        expected_output={},
+    )
+
+
 def _runner(tmp_path: Path, responses: list[Callable[[], dict[str, Any]]]) -> InferenceRunner:
     return InferenceRunner(
         provider=_Provider(responses),
@@ -109,10 +121,9 @@ def test_retry_cost_includes_failed_attempt_without_assuming_unknown_bill_is_zer
         )
 
     runner = _runner(tmp_path, [fail, lambda: {COST_USD: 3.0}])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        raw, normalized, error = runner._process_document(source, "doc", ProductType.EXTRACT)
+        raw, normalized, error = runner._process_test_case(case, ProductType.EXTRACT)
         assert error is None
         assert raw is not None and normalized is not None
         known = 3.0 + (failed_bill or 0)
@@ -247,18 +258,14 @@ def test_failure_report_retains_known_cost_and_distinguishes_unbilled_from_free(
         )
 
     runner = _runner(tmp_path, [fail])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        runner._process_document(source, "doc", ProductType.EXTRACT)
+        runner._process_test_case(case, ProductType.EXTRACT)
         summary = RunSummary(errors=[{"example_id": "doc", "error": "failed"}])
         runner._attach_error_costs(summary)
         (runner.output_dir / "_errors.json").write_text(json.dumps(summary.errors), encoding="utf-8")
         evaluator = EvaluationRunner(output_dir=runner.output_dir)
         entries = evaluator._load_inference_errors(runner.output_dir, pipeline_name=None)
-        case = ExtractTestCase(
-            test_id="doc", group="g", file_path=source, schema={"type": "object"}, expected_output={}
-        )
         results = evaluator._synthesize_failure_results(
             failure_entries=entries,
             evaluated_result_keys=set(),
@@ -293,10 +300,9 @@ def test_contradictory_final_bill_preserves_charges_without_retry(
         return {COST_USD: 1}
 
     runner = _runner(tmp_path, [contradictory_bill, contradictory_bill])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        raw, normalized, error = runner._process_document(source, "doc", ProductType.EXTRACT)
+        raw, normalized, error = runner._process_test_case(case, ProductType.EXTRACT)
         assert raw is None and normalized is None
         assert error is not None and "below recorded component charges" in error[0]
         assert calls == 1
@@ -320,10 +326,9 @@ def test_cancelled_worker_preserves_stage_charge_before_it_returns(tmp_path: Pat
         raise ProviderPermanentError("cancelled")
 
     runner.provider.responses = iter([cancel_during_call])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        _, _, error = runner._process_document(source, "doc", ProductType.EXTRACT)
+        _, _, error = runner._process_test_case(case, ProductType.EXTRACT)
         assert error is not None
         assert runner._cost_snapshot("doc")[ATTEMPTS][0][OUTCOME] == "cancelled"
     finally:
@@ -356,8 +361,7 @@ def test_restarted_runner_keeps_paid_attempts_and_does_not_complete_interrupted_
     tmp_path: Path,
     crashed: bool,
 ) -> None:
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     checkpoint: str | None = None
     cost_path = tmp_path / "cost_test/doc.cost.json"
 
@@ -373,7 +377,7 @@ def test_restarted_runner_keeps_paid_attempts_and_does_not_complete_interrupted_
 
     runner = _runner(tmp_path, [first_attempt])
     try:
-        runner._process_document(source, "doc", ProductType.EXTRACT)
+        runner._process_test_case(case, ProductType.EXTRACT)
     finally:
         runner.shutdown()
     if crashed:
@@ -382,7 +386,7 @@ def test_restarted_runner_keeps_paid_attempts_and_does_not_complete_interrupted_
         cost_path.write_text(checkpoint, encoding="utf-8")
     restarted = _runner(tmp_path, [lambda: {COST_USD: 3}])
     try:
-        raw, _, error = restarted._process_document(source, "doc", ProductType.EXTRACT)
+        raw, _, error = restarted._process_test_case(case, ProductType.EXTRACT)
         assert error is None and raw is not None
         assert raw.raw_output[COST_USD] == 5
         assert raw.raw_output[RAW_COST_COMPLETE] is (not crashed)
@@ -415,10 +419,9 @@ def test_cancellation_hook_costs_are_captured_from_controller_thread(
         emit_provider_event(COST_ATTEMPT_EVENT, **{KNOWN_COST_USD: 6 if contradictory else 7, COMPLETE: True})
 
     runner.provider.cancel = cancel
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        future = runner._submit_attempt(runner._process_document, source, "doc", ProductType.EXTRACT)
+        future = runner._submit_attempt(runner._process_test_case, case, ProductType.EXTRACT)
         assert started.wait(timeout=10)
         runner._signal_cancel_and_cancel_future("doc", future)
         saved = json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8"))
@@ -526,10 +529,9 @@ def test_retained_prediction_and_bill_survive_execution_cancellation_and_resume(
 @pytest.mark.parametrize("content", ["{", "{}", '{"known_cost_usd": 2, "cost_complete": "yes"}'])
 def test_malformed_cost_sidecar_preserves_prediction_and_failure_rows(tmp_path: Path, content: str) -> None:
     runner = _runner(tmp_path, [lambda: {COST_USD: 2}])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        runner._process_document(source, "doc", ProductType.EXTRACT)
+        runner._process_test_case(case, ProductType.EXTRACT)
         (runner.output_dir / "doc.cost.json").write_text(content, encoding="utf-8")
         evaluator = EvaluationRunner(output_dir=runner.output_dir)
         with pytest.warns(UserWarning, match="Unable to read cost accounting"):
@@ -555,10 +557,9 @@ def test_revised_component_bill_replaces_estimate_without_poisoning_completeness
         return {COST_USD: 1}
 
     runner = _runner(tmp_path, [revised_bill])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        raw, _, error = runner._process_document(source, "doc", ProductType.EXTRACT)
+        raw, _, error = runner._process_test_case(case, ProductType.EXTRACT)
         assert error is None and raw is not None
         assert raw.raw_output[COST_USD] == 1
         assert raw.raw_output[RAW_COST_COMPLETE] is True
@@ -584,10 +585,9 @@ def test_unpriced_usage_survives_later_failure_without_inventing_a_zero_bill(tmp
         raise ProviderPermanentError("later API call failed")
 
     runner = _runner(tmp_path, [failed])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        runner._process_document(source, "doc", ProductType.EXTRACT)
+        runner._process_test_case(case, ProductType.EXTRACT)
         accounting = json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8"))
         component = accounting[ATTEMPTS][0][COMPONENTS]["codegen"]
         assert component == {
@@ -627,10 +627,9 @@ def test_partial_component_coverage_survives_usage_order_and_terminal_failure(
         )
 
     runner = _runner(tmp_path, [failed])
-    source = tmp_path / "doc.pdf"
-    source.write_bytes(b"pdf")
+    case = _document_case(tmp_path)
     try:
-        runner._process_document(source, "doc", ProductType.EXTRACT)
+        runner._process_test_case(case, ProductType.EXTRACT)
         accounting = runner._cost_snapshot("doc")
         assert accounting[KNOWN_COST_USD] == (3 if resolved_bill else 2)
         assert accounting[COST_COMPLETE] is resolved_bill

@@ -11,6 +11,7 @@ from extract_bench.inference.runner import DEFAULT_TIMEOUT_RETRIES, InferenceRun
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
 from extract_bench.schemas.product import ProductType
+from extract_bench.test_cases.schema import ExtractTestCase
 
 
 @pytest.mark.parametrize("provider_name", ["claude_code_extract", "codex_code_extract"])
@@ -34,16 +35,25 @@ def test_a_coding_agent_document_gets_one_run_and_is_never_restarted(
 
     monkeypatch.setattr(provider, "run_inference", overloaded)
     source = tmp_path / "doc.pdf"
-    source.write_text("dummy-pdf")
+    source.write_bytes(b"dummy-pdf")
+    case = ExtractTestCase(
+        test_id="doc",
+        group="",
+        file_path=source,
+        schema={"type": "object"},
+        expected_output={},
+    )
     runner = InferenceRunner(
         provider=provider, pipeline=pipeline, output_dir=tmp_path / "output", max_concurrent=1, use_rich=False
     )
 
-    _, _, error_info = runner._process_document(source, "doc", ProductType.EXTRACT)
+    try:
+        _, _, error_info = runner._process_test_case(case, ProductType.EXTRACT)
+    finally:
+        runner.shutdown()
 
     assert calls == ["doc"]
     assert error_info is not None and error_info[2] == "ProviderTransientError"
-    runner.shutdown()
 
 
 def test_timed_out_files_are_not_retried_by_default() -> None:

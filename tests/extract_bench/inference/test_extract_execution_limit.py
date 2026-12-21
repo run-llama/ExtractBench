@@ -182,11 +182,9 @@ def test_closed_async_loop_does_not_skip_provider_cancellation(tmp_path: Path) -
         runner.shutdown()
 
 
-@pytest.mark.parametrize("test_cases", [False, True])
 def test_outer_timeout_waits_for_retrieval_after_inference_completes(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    test_cases: bool,
 ) -> None:
     import asyncio
     from typing import Any
@@ -224,19 +222,14 @@ def test_outer_timeout_waits_for_retrieval_after_inference_completes(
     monkeypatch.setattr(asyncio, "wait_for", timeout_at_retrieval)
 
     async def run() -> None:
-        if test_cases:
-            case = ExtractTestCase(
-                test_id="doc", group="", file_path=tmp_path / "doc.pdf", schema={}, expected_output={}
-            )
-            await runner._process_test_case_with_semaphore(asyncio.Semaphore(1), case, ProductType.EXTRACT, summary)
-        else:
-            await runner._process_with_semaphore(
-                asyncio.Semaphore(1),
-                tmp_path / "doc.pdf",
-                "doc",
-                ProductType.EXTRACT,
-                summary,
-            )
+        case = ExtractTestCase(
+            test_id="doc",
+            group="",
+            file_path=tmp_path / "doc.pdf",
+            schema={},
+            expected_output={},
+        )
+        await runner._process_test_case_with_semaphore(asyncio.Semaphore(1), case, ProductType.EXTRACT, summary)
 
     try:
         asyncio.run(run())

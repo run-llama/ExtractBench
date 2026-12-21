@@ -153,28 +153,6 @@ def test_sync_test_cases_prints_skip_and_ok_when_use_rich_false(
         runner.shutdown()
 
 
-def test_sync_files_starts_rich_progress_in_tty(tmp_path: Path) -> None:
-    pdf = tmp_path / "sample.pdf"
-    pdf.write_bytes(b"%PDF-1.4\n")
-    runner = InferenceRunner(
-        provider=_FakeProvider(),
-        pipeline=_pipeline(),
-        output_dir=tmp_path / "files_out",
-        max_concurrent=1,
-        use_rich=True,
-    )
-    console = Console(force_terminal=True, record=True, width=120)
-    runner.console = console
-    try:
-        summary = runner._run_files_sync([pdf], ProductType.EXTRACT, lambda p: p.stem)
-        assert summary.successful == 1
-        rendered = console.export_text()
-        assert "100%" in rendered
-        assert "1/1" in rendered
-    finally:
-        runner.shutdown()
-
-
 def test_sync_progress_context_stops_cleanly_on_keyboard_interrupt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
