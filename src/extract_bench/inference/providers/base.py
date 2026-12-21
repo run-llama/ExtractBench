@@ -192,7 +192,7 @@ class Provider(ABC):
         """
         raise NotImplementedError("Subclasses must implement this method")
 
-    def recompute_cost(self, raw_output: dict[str, Any]) -> None:
+    def recompute_cost(self, raw_output: dict[str, Any]) -> None:  # noqa: B027
         """Re-derive the cost fields in ``raw_output`` from the usage it already
         records, using this provider's current pricing.
 
@@ -214,7 +214,7 @@ class Provider(ABC):
         usage is missing -- re-pricing a usage-less artifact would overwrite a real
         number with a zero.
         """
-        return
+        pass
 
     def cancel(self, example_id: str) -> bool:
         """
