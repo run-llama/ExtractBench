@@ -3,36 +3,36 @@
 from collections.abc import Mapping
 from typing import Final, NotRequired, TypedDict, cast
 
-COST_COMPONENT_EVENT = "cost.component"
-COST_ATTEMPT_EVENT = "cost.attempt"
-VENDOR_USAGE_EVENT = "vendor.usage"
-COMPONENT_ID = "component_id"
+COST_COMPONENT_EVENT: Final = "cost.component"
+COST_ATTEMPT_EVENT: Final = "cost.attempt"
+VENDOR_USAGE_EVENT: Final = "vendor.usage"
+COMPONENT_ID: Final = "component_id"
 COST_USD: Final = "cost_usd"
-COST_IS_ESTIMATE = "cost_is_estimate"
-COST_SOURCE = "cost_source"
-KNOWN_COST_USD = "known_cost_usd"
-COMPLETE = "complete"
+COST_IS_ESTIMATE: Final = "cost_is_estimate"
+COST_SOURCE: Final = "cost_source"
+KNOWN_COST_USD: Final = "known_cost_usd"
+COMPLETE: Final = "complete"
 USAGE: Final = "usage"
 RAW_COST_COMPLETE: Final = "_cost_complete"
-COST_ACCOUNTING = "cost_accounting"
-ATTEMPT_ACCOUNTING = "_attempt_accounting"
-ATTEMPTS = "attempts"
-TOTAL_COST_USD = "total_cost_usd"
-SUCCESSFUL_ATTEMPT_COST_USD = "successful_attempt_cost_usd"
-COST_COMPLETE = "cost_complete"
-COMPONENTS = "components"
-OUTCOME = "outcome"
-ORDINAL = "ordinal"
+COST_ACCOUNTING: Final = "cost_accounting"
+ATTEMPT_ACCOUNTING: Final = "_attempt_accounting"
+ATTEMPTS: Final = "attempts"
+TOTAL_COST_USD: Final = "total_cost_usd"
+SUCCESSFUL_ATTEMPT_COST_USD: Final = "successful_attempt_cost_usd"
+COST_COMPLETE: Final = "cost_complete"
+COMPONENTS: Final = "components"
+OUTCOME: Final = "outcome"
+ORDINAL: Final = "ordinal"
 COST_PER_PAGE_USD: Final = "cost_per_page_usd"
-RAW_COST_USAGE_OBSERVED = "_cost_usage_observed"
-VENDOR_LOGS_EVENT = "vendor.logs"
-REPORTED_CALLS = "reported_calls"
-UNREPORTED_CALLS = "unreported_calls"
+RAW_COST_USAGE_OBSERVED: Final = "_cost_usage_observed"
+VENDOR_LOGS_EVENT: Final = "vendor.logs"
+REPORTED_CALLS: Final = "reported_calls"
+UNREPORTED_CALLS: Final = "unreported_calls"
 PARSE_COST_USD: Final = "parse_cost_usd"
 EXTRACT_COST_USD: Final = "extract_cost_usd"
-PARSE_JOB_ID = "parse_job_id"
-PROVIDER = "provider"
-MODEL = "model"
+PARSE_JOB_ID: Final = "parse_job_id"
+PROVIDER: Final = "provider"
+MODEL: Final = "model"
 
 
 class CostInfo(TypedDict):
@@ -52,8 +52,8 @@ class CostInfo(TypedDict):
     output_price_per_1m: NotRequired[float]
 
 
-_CHARGES = (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, RAW_COST_COMPLETE)
-_CONFIG_RATES = ("input_price_per_1m", "output_price_per_1m")
+_CHARGES: Final = (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, RAW_COST_COMPLETE)
+_CONFIG_RATES: Final = ("input_price_per_1m", "output_price_per_1m")
 
 
 def cost_info(raw_output: Mapping[str, object]) -> CostInfo:
