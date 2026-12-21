@@ -136,6 +136,7 @@ select = [
 
     # Common pitfalls and control flow
     "B",  # flake8-bugbear
+    "PIE",  # flake8-pie
     "PLE",  # Pylint errors
     "RET",  # flake8-return
 
@@ -149,6 +150,10 @@ select = [
 
     # Modern Python and the standard library
     "UP",  # pyupgrade
+]
+
+ignore = [
+    "PIE790",  # Allow an explicit pass even when a docstring is present.
 ]
 
 [tool.ruff.lint.per-file-ignores]

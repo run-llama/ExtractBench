@@ -59,7 +59,7 @@ def test_cancelled_parseur_retains_latest_document(monkeypatch: pytest.MonkeyPat
 
 def test_rejected_codegen_retains_parse_cost_and_agent_usage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provider = table_codegen_extract.TableCodegenExtractProvider("table_codegen_extract", {"api_key": "offline"})
-    document = SimpleNamespace(tables=lambda: [1], to_pages=lambda: [])
+    document = SimpleNamespace(tables=lambda: [1], to_pages=list)
     monkeypatch.setattr(provider, "_parse_agentic", lambda request: (document, 1.25, 1, "parse-1"))
     usage = {"input": 1000, "output": 100, "reported_calls": 1, "unreported_calls": 1}
     monkeypatch.setattr(
