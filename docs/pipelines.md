@@ -47,6 +47,7 @@ uv run extract-bench run <pipeline_name>
 | `pi_extract_hy4_vision_evidence` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
 | `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#coding-agent-setup) |
 | `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#coding-agent-setup) |
+| `codebuddy_extract_hy4_evidence` | CodeBuddy Code | Tencent Hy4 on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
 | `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.191.1 (v1.2) | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
 | `reducto_extract` / `reducto_deep_extract` | Reducto | Standard / Deep Extract, with citations and numerical confidence |
 | `extend_extract` | Extend Performance + Review Agent | latest stable model, Review Agent scores, line/property citations; async API 2026-02-09 |
