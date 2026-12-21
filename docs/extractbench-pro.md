@@ -70,6 +70,7 @@ Pro has no `--test` subset. To try a pipeline on a smaller slice, run a single c
 |---------------|------------------|
 | `claude_code_extract_opus_5_5_evidence` | Claude Code Opus 5.5 |
 | `claude_code_extract_sonnet_5_5_evidence` | Claude Code Sonnet 5.5 |
+| `codebuddy_extract_hy4_evidence` | CodeBuddy Code (Tencent Hy4) |
 | `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code (Tencent Hy4 Flash) |
 | `codex_code_extract_gpt_6_1_sol_low_evidence` | Codex GPT-6.1 Sol |
 | `codex_code_extract_gpt_6_astra_xhigh_evidence` | Codex GPT-6 Astra |
@@ -98,7 +99,7 @@ Costs use each provider's official list price. For 2,622 pages, [Datalab’s ext
 |---|---:|---|
 | LlamaExtract | $26 – $301 | Cost Effective ~$26, Agentic ~$82, Agentic Plus ~$197, Agentic Plus (Max Effort) ~$301 |
 | Specialized APIs | $5 – $315 | Datalab Fast ~$5, Datalab Balanced ~$20, Datalab Accurate ~$39, Reducto Deep ~$157, Extend Operator ~$202, PageIndex Page Extract 2 Pro ~$262 ($315 with boxes), Pulse Effort ~$265 |
-| Coding agents | $8 – $471 | CodeBuddy Code ~$8, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
+| Coding agents | $8 – $471 | CodeBuddy Code (Hy4 Flash) ~$8, Codex GPT-6.1 Sol ~$60, Claude Code Sonnet 5.5 ~$114, Claude Code Opus 5.5 ~$247, Codex GPT-6 Astra ~$471 |
 
 The leaderboard reports the unweighted mean of each document's cost divided by its page count, pooling documents across challenges for the overall mean. Per-system rates are in [leaderboard-pro.csv](../leaderboard-pro.csv) (`Cost_Per_Page`, in dollars per page). The optional `Grounding_Added_Cost_Per_Page` and `Confidence_Added_Cost_Per_Page` columns use the [same cost conventions as ExtractBench](extractbench.md#optional-feature-costs).
 
