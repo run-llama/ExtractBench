@@ -1,10 +1,11 @@
 import asyncio
 import concurrent.futures
 from abc import ABC, abstractmethod
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
 from functools import cached_property
 from typing import Any
 
+from extract_bench.inference.cost_contract import CostInfo, cost_info, with_costs
 from extract_bench.inference.limits import DEFAULT_POLL_INTERVAL_S
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
@@ -192,29 +193,18 @@ class Provider(ABC):
         """
         raise NotImplementedError("Subclasses must implement this method")
 
-    def recompute_cost(self, raw_output: dict[str, Any]) -> None:
-        """Re-derive the cost fields in ``raw_output`` from the usage it already
-        records, using this provider's current pricing.
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        """Reprice a fresh cost snapshot from recorded usage, without calling the API.
 
-        This is the single generic seam the re-normalization path calls for every
-        provider (see ``inference/renormalize.py``), so correcting a pricing table
-        and re-running ``extract-bench inference renormalize`` re-prices saved runs
-        with no fresh (expensive) inference. The call site never names a provider.
-
-        What is irreducibly provider-specific is the rate card -- only this
-        provider knows what it charges for a cached token, a cache write, a tool
-        container, or a long-context tier -- so the base implementation is a no-op
-        and a provider that can re-price overrides this one method. A provider
-        whose cost came from an upstream credits field (not tokens we hold) simply
-        does not override it and keeps what it recorded.
-
-        Contract for overrides: mutate ``raw_output`` in place, derive everything
-        from what is already there (so it works on a saved ``.raw.json``), be
-        idempotent, and never call the API. Leave cost untouched when the recorded
-        usage is missing -- re-pricing a usage-less artifact would overwrite a real
-        number with a zero.
+        Overrides may update and return this snapshot. Repricing must be
+        idempotent and preserve recorded costs when usage is unavailable.
         """
-        return None
+        return costs
+
+    def repriced_output(self, raw_output: Mapping[str, object]) -> dict[str, object]:
+        """Return a shallow copy with the provider's revised costs and rates."""
+        costs = self.recompute_cost(cost_info(raw_output))
+        return with_costs(raw_output, costs)
 
     def cancel(self, example_id: str) -> bool:
         """

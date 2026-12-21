@@ -214,18 +214,17 @@ class PipelineCLI:
                     group=group,
                     open_report=open_report,
                 )
-            else:
-                # Multi-group mode: per-category evaluation + aggregation dashboard
-                return self._run_multi_group_evaluation(
-                    omniextractbench=omniextractbench,
-                    auxiliary_metrics=auxiliary_metrics,
-                    pipeline_output_dir=pipeline_output_dir,
-                    input_path=input_path,
-                    pipeline_name=pipeline,
-                    verbose=verbose,
-                    force=force,
-                    open_report=open_report,
-                )
+            # Multi-group mode: per-category evaluation + aggregation dashboard
+            return self._run_multi_group_evaluation(
+                omniextractbench=omniextractbench,
+                auxiliary_metrics=auxiliary_metrics,
+                pipeline_output_dir=pipeline_output_dir,
+                input_path=input_path,
+                pipeline_name=pipeline,
+                verbose=verbose,
+                force=force,
+                open_report=open_report,
+            )
 
         except KeyboardInterrupt:
             print("\n\nInterrupted by user", file=sys.stderr)

@@ -328,11 +328,10 @@ def _adapt_result_from_extend(
         if path in primitive_array_paths:
             # Unwrap the "value" from each object
             return [item.get("value") if isinstance(item, dict) else item for item in data]
-        else:
-            # Recurse into array items
-            return [
-                _adapt_result_from_extend(item, primitive_array_paths, renamed_props, f"{path}[items]") for item in data
-            ]
+        # Recurse into array items
+        return [
+            _adapt_result_from_extend(item, primitive_array_paths, renamed_props, f"{path}[items]") for item in data
+        ]
 
     return data
 
@@ -539,12 +538,11 @@ class ExtendProvider(Provider):
 
         if status_code == 429:
             raise ProviderRateLimitError(f"Rate limit exceeded during {context}: {error_body}")
-        elif status_code in (502, 503, 504):
+        if status_code in (502, 503, 504):
             raise ProviderTransientError(f"Transient error during {context}: {status_code} - {error_body}")
-        elif status_code and status_code >= 400:
+        if status_code is not None and status_code >= 400:
             raise ProviderPermanentError(f"Error during {context}: {status_code} - {error_body}")
-        else:
-            raise ProviderPermanentError(f"API error during {context}: {error_body}")
+        raise ProviderPermanentError(f"API error during {context}: {error_body}")
 
     def _upload_file(self, file_path: str) -> str:
         """
@@ -760,9 +758,9 @@ class ExtendProvider(Provider):
         """
         if hasattr(run_response, "model_dump"):
             return cast(dict[str, Any], run_response.model_dump())
-        elif hasattr(run_response, "dict"):
+        if hasattr(run_response, "dict"):
             return cast(dict[str, Any], run_response.dict())
-        elif isinstance(run_response, dict):
+        if isinstance(run_response, dict):
             return run_response
         # Try to extract attributes manually
         result: dict[str, Any] = {}

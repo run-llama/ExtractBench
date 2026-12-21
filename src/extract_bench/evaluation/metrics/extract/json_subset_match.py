@@ -571,7 +571,7 @@ def _compute_score_with_weight(
 
         return (agg_score, max(total_weight, 1))
 
-    elif isinstance(expected, list):
+    if isinstance(expected, list):
         if not isinstance(actual, list):
             # actual is missing the key entirely (or wrong type). Score 0
             # with weight equal to expected's full leaf count, recursively.
@@ -767,7 +767,7 @@ def _compute_score_with_weight(
 
         return (agg_score, max(total_weight, 1))
 
-    elif isinstance(expected, str):
+    if isinstance(expected, str):
         if not isinstance(actual, str):
             return (0.0, 1)
 
@@ -786,7 +786,7 @@ def _compute_score_with_weight(
         score = result.score if hasattr(result, "score") else 0.0
         return (score, 1)
 
-    elif isinstance(expected, (int, float)):
+    if isinstance(expected, (int, float)):
         # Nullable numeric fields treat 0 / 0.0 and None as equivalent — the
         # semantic on financial extraction ground truth is that null means
         # "not present on this row" and there is no meaningful distinction
@@ -805,7 +805,7 @@ def _compute_score_with_weight(
         score = result.score if hasattr(result, "score") else 0.0
         return (score, 1)
 
-    elif expected is None:
+    if expected is None:
         if actual is None:
             return (1.0, 1)
         # Same nullable-numeric gate for the None-expected direction: 0/0.0
@@ -819,9 +819,8 @@ def _compute_score_with_weight(
             return (1.0, 1)
         return (0.0, 1)
 
-    else:
-        # Type mismatch or unsupported type
-        return (0.0, 1)
+    # Type mismatch or unsupported type
+    return (0.0, 1)
 
 
 def json_subset_match_score(

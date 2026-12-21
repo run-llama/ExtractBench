@@ -19,6 +19,7 @@ from extract_bench.inference.cost_contract import (
     COST_USD,
     RAW_COST_USAGE_OBSERVED,
     USAGE,
+    CostInfo,
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
@@ -458,30 +459,28 @@ class CodexCodeExtractProvider(CodingAgentProvider):
                 pass
         return payload
 
-    def recompute_cost(self, raw_output: dict[str, Any]) -> None:
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
         """Only legacy CLI estimates with an unambiguous price can be reconstructed from aggregates."""
-        usage = raw_output.get(USAGE)
+        usage = costs[USAGE]
         if (
-            "proxy" in raw_output
-            or raw_output.get(RAW_COST_USAGE_OBSERVED) is False
-            or not isinstance(usage, dict)
+            costs["has_proxy"]
+            or not costs["usage_observed"]
+            or usage is None
             or not valid_cli_counts(usage)
             or not cli_comparable(self._plan, usage)
         ):
-            return
+            return costs
         estimate = self._estimate_cost_usd(usage)
-        pages = raw_output.get("num_pages", 0)
-        raw_output.update(
-            cost_usd=estimate,
-            cost_per_page_usd=estimate / pages if pages else None,
-            pricing={f"{key}_price_per_1m": rate for key, rate in self._plan.rates.items()},
-        )
+        costs[COST_USD] = estimate
+        costs[COST_PER_PAGE_USD] = estimate / costs["num_pages"] if costs["num_pages"] != 0 else None
+        costs["pricing"] = {f"{key}_price_per_1m": rate for key, rate in self._plan.rates.items()}
+        return costs
 
     def _usage_accounting(self, lines: list[str]) -> tuple[dict[str, int], bool, bool]:
         """Token sums, whether billable usage was observed, and whether every call reported it."""
         return codex_usage_accounting(self._json_events(lines))
 
-    def _estimate_cost_usd(self, usage: dict[str, int]) -> float:
+    def _estimate_cost_usd(self, usage: Mapping[str, int]) -> float:
         return cli_estimate(self._plan, usage)
 
     def _config_snapshot(self) -> dict[str, Any]:

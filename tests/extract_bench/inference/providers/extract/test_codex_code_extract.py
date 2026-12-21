@@ -265,21 +265,23 @@ def test_recompute_cost_reprices_a_saved_codex_run_from_recorded_usage() -> None
         "cost_per_page_usd": 0.0,
     }
 
-    provider.recompute_cost(raw_output)
+    repriced = provider.repriced_output(raw_output)
 
     expected = provider._estimate_cost_usd(usage)
     assert expected == pytest.approx((18_000 * 4.00 + 2_000 * 0.40 + 1_000 * 20.00) / 1_000_000)
-    assert raw_output["cost_usd"] == pytest.approx(expected)
-    assert raw_output["cost_per_page_usd"] == pytest.approx(expected / 4)
-    assert raw_output["pricing"]["input_price_per_1m"] == 4.00
+    assert repriced["cost_usd"] == pytest.approx(expected)
+    assert repriced["cost_per_page_usd"] == pytest.approx(expected / 4)
+    pricing = repriced["pricing"]
+    assert isinstance(pricing, dict)
+    assert pricing["input_price_per_1m"] == 4.00
+    assert raw_output["cost_per_page_usd"] == 0.0
 
 
 def test_recompute_cost_leaves_codex_cost_alone_without_usage() -> None:
     """Re-pricing an artifact that predates usage accounting would zero a real cost."""
     provider = Provider("codex_code_extract", {"model": "gpt-5.6-sol"})
     raw_output = {"data": {}, "cost_usd": 1.23}
-    provider.recompute_cost(raw_output)
-    assert raw_output["cost_usd"] == 1.23
+    assert provider.repriced_output(raw_output) == {"data": {}, "cost_usd": 1.23}
 
 
 @pytest.mark.parametrize(("vendor", "metered"), [("deepseek", True), ("glm", True), ("glm", False)])
@@ -344,9 +346,11 @@ def test_translated_proxy_bills_upstream_once_even_when_codex_has_no_usage(
     )
     request = _request(str(_png(tmp_path))).model_copy(update={"artifact_dir": str(tmp_path)})
     raw = provider.run_inference(_pipeline(), request).raw_output
-    provider.recompute_cost(raw)
-    assert raw["proxy"]["cli_usd"] is None and raw[RAW_COST_COMPLETE] is metered
-    assert raw[RAW_COST_USAGE_OBSERVED] is metered and raw["proxy"]["requests"] == 1
+    raw = provider.repriced_output(raw)
+    proxy = raw["proxy"]
+    assert isinstance(proxy, dict)
+    assert proxy["cli_usd"] is None and raw[RAW_COST_COMPLETE] is metered
+    assert raw[RAW_COST_USAGE_OBSERVED] is metered and proxy["requests"] == 1
     if metered:
         assert raw[COST_USD] == pytest.approx(0.0003024 if vendor == "deepseek" else 0.001384)
     else:
@@ -535,5 +539,4 @@ def test_renormalization_cannot_replace_a_proxy_bill_or_infer_a_tier_from_turn_t
         {"cost_usd": 3.045, "usage": {"input_tokens": 300000, "output_tokens": 1000}},
         {"cost_usd": 3.045, "proxy": {}, "usage": {"input_tokens": 1, "output_tokens": 1}},
     ]:
-        provider.recompute_cost(raw)
-        assert raw["cost_usd"] == 3.045
+        assert provider.repriced_output(raw)["cost_usd"] == 3.045

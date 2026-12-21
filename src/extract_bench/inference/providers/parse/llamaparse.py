@@ -192,9 +192,7 @@ class LlamaParseProvider(Provider):
 
             client.parsing.wait_for_completion(job_id, timeout=polling_timeout)
             result = client.parsing.get(job_id, expand=expand)
-            payload = result.model_dump(mode="json", by_alias=True)
-
-            return payload
+            return result.model_dump(mode="json", by_alias=True)
 
         except Exception as e:
             # Include job_id in error messages if we got one
