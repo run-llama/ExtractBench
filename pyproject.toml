@@ -132,14 +132,17 @@ select = [
     "A",  # flake8-builtins
     "F",  # Pyflakes
     "I",  # isort
+    "PGH",  # pygrep-hooks
     "PYI",  # flake8-pyi
 
     # Common pitfalls and control flow
     "ASYNC",  # flake8-async
     "B",  # flake8-bugbear
+    "NPY",  # NumPy-specific rules
     "PIE",  # flake8-pie
     "PLE",  # Pylint errors
     "RET",  # flake8-return
+    "T10",  # flake8-debugger
 
     # Logging
     "G",  # flake8-logging-format
