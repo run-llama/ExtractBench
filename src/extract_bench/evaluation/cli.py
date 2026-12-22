@@ -1,6 +1,7 @@
 """Command-line interface for running evaluation on inference results."""
 
 import json
+import logging
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,21 @@ from extract_bench.evaluation.score_case import (
     score_extract_prediction,
 )
 from extract_bench.schemas.evaluation import EvaluationSummary
+from extract_bench.utils.metadata import metadata_directory
+
+logger = logging.getLogger(__name__)
+
+
+def _infer_test_cases_dir(root: Path) -> Path | None:
+    path = metadata_directory(root / "_metadata.json", "test_cases_dir")
+    if path is not None:
+        return path
+    for subdir in root.iterdir():
+        if subdir.is_dir() and not subdir.name.startswith("_"):
+            path = metadata_directory(subdir / "_metadata.json", "test_cases_dir")
+            if path is not None:
+                return path
+    return None
 
 
 class EvaluationCLI:
@@ -82,33 +98,8 @@ class EvaluationCLI:
                 print(f"Error: Output directory does not exist: {output_dir}", file=sys.stderr)
                 return 1
 
-            # Infer test_cases_dir from metadata if not provided
-            # First try at output_dir level, then search in subdirectories
-            # If a directory has results from multiple product types, it will
-            # pick the first one found. This is unlikely in practice since
-            # pipelines are generally single-product-type.
-            metadata_paths = [output_dir_path / "_metadata.json"]
-            # Also check subdirectories (pipeline folders)
-            for subdir in output_dir_path.iterdir():
-                if subdir.is_dir() and not subdir.name.startswith("_"):
-                    metadata_paths.append(subdir / "_metadata.json")
-
-            for metadata_path in metadata_paths:
-                if metadata_path.exists():
-                    try:
-                        with metadata_path.open(encoding="utf-8") as f:
-                            metadata = json.load(f)
-                        # Infer test_cases_dir
-                        if test_cases_dir is None and "test_cases_dir" in metadata:
-                            candidate = Path(metadata["test_cases_dir"])
-                            if candidate.exists() and candidate.is_dir():
-                                test_cases_dir = candidate
-                        # Stop searching once we found valid metadata for test_cases_dir
-                        if test_cases_dir is not None:
-                            break
-                    except Exception:
-                        pass  # Ignore errors reading metadata, try next file
-
+            if test_cases_dir is None:
+                test_cases_dir = _infer_test_cases_dir(output_dir_path)
             test_cases_dir_path = Path(test_cases_dir) if test_cases_dir else None
             if verbose and not test_cases_dir_path:
                 print(
@@ -204,10 +195,7 @@ class EvaluationCLI:
             print("\n\nInterrupted by user", file=sys.stderr)
             return 130
         except Exception as e:
-            print(f"Unexpected error: {e}", file=sys.stderr)
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("Unexpected error: %s", e)
             return 1
 
     def regenerate_report(
@@ -261,28 +249,10 @@ class EvaluationCLI:
                 )
                 return 1
 
-            summary_data = json.loads(summary_json_path.read_text())
-            summary = EvaluationSummary.model_validate(summary_data)
+            summary = EvaluationSummary.from_file(summary_json_path)
 
-            # Auto-detect test_cases_dir from _metadata.json if not provided
-            metadata_paths = [evaluation_path / "_metadata.json"]
-            for subdir in evaluation_path.iterdir():
-                if subdir.is_dir() and not subdir.name.startswith("_"):
-                    metadata_paths.append(subdir / "_metadata.json")
-
-            for metadata_path in metadata_paths:
-                if metadata_path.exists():
-                    try:
-                        metadata = json.loads(metadata_path.read_text())
-                        if test_cases_dir is None and "test_cases_dir" in metadata:
-                            candidate = Path(metadata["test_cases_dir"])
-                            if candidate.exists() and candidate.is_dir():
-                                test_cases_dir = candidate
-                        if test_cases_dir is not None:
-                            break
-                    except Exception:
-                        pass
-
+            if test_cases_dir is None:
+                test_cases_dir = _infer_test_cases_dir(evaluation_path)
             test_cases_dir_path = Path(test_cases_dir) if test_cases_dir else None
             output_dir_path = Path(output_dir) if output_dir else evaluation_path
             report_dir_path = Path(report_dir) if report_dir else evaluation_path
@@ -328,10 +298,7 @@ class EvaluationCLI:
             return 0
 
         except Exception as e:
-            print(f"Error: {e}", file=sys.stderr)
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("Error: %s", e)
             return 1
 
     def score_case(

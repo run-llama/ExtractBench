@@ -598,7 +598,7 @@ class InferenceRunner:
                     else nullcontext()
                 ):
                     cancel_fn(example_id)
-        except Exception as exc:  # Cancellation still proceeds if the remote hook fails.
+        except Exception as exc:  # noqa: BLE001 - local cancellation must survive any provider hook failure
             print(f"  Warning: provider.cancel({example_id}) raised: {exc}")
         finally:
             future.cancel()
@@ -619,7 +619,7 @@ class InferenceRunner:
             return False
         try:
             future.result(timeout=drain_timeout_seconds)
-        except (concurrent.futures.TimeoutError, concurrent.futures.CancelledError, Exception):
+        except Exception:  # noqa: BLE001 - drain errors must preserve the original timeout
             pass
         return True
 
@@ -635,7 +635,7 @@ class InferenceRunner:
             return False
         try:
             await asyncio.wait_for(asyncio.wrap_future(future), timeout=drain_timeout_seconds)
-        except (TimeoutError, concurrent.futures.CancelledError, asyncio.CancelledError, Exception):
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001 - drain errors must preserve the original timeout
             pass
         return True
 
@@ -871,7 +871,7 @@ class InferenceRunner:
                 self.job_statuses[test_case.test_id].error = error_msg
                 self.job_statuses[test_case.test_id].completed_at = datetime.now()
             return None, None, (error_msg, error_traceback, type(e).__name__)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - retain the raw result and record this document as failed
             import traceback
 
             error_msg = f"Unexpected error: {str(e)}"
@@ -1469,7 +1469,7 @@ class InferenceRunner:
                     for coro in asyncio.as_completed(tasks):
                         try:
                             await coro
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - account for each failed task
                             summary.failed += 1
                             summary.errors.append(
                                 {
@@ -1542,7 +1542,7 @@ class InferenceRunner:
                             f"Successful: {summary.successful}, Failed: {summary.failed}"
                         )
                         last_progress_print = completed_count
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - account for each failed task
                     summary.failed += 1
                     completed_count += 1
                     summary.errors.append(

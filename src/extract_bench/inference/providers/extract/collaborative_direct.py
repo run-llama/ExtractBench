@@ -236,7 +236,7 @@ class CollaborativeDirectExtractProvider(Provider):
         try:
             first_raw = self._run_stage(self._first_stage, request)
             first_raw.raw_output["_collaboration_stage"] = "first"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - retain both stage costs when either provider fails
             first_error = exc
 
         try:
@@ -246,7 +246,7 @@ class CollaborativeDirectExtractProvider(Provider):
                 second_stage = self._second_stage
             second_raw = self._run_stage(second_stage, request)
             second_raw.raw_output["_collaboration_stage"] = "second"
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - retain both stage costs when either provider fails
             second_error = exc
 
         # A stage can fail after returning a bill. Include that bill even when

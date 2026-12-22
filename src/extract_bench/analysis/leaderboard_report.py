@@ -28,11 +28,7 @@ def _load_pipeline_data(pipeline_dir: Path) -> dict[str, Any] | None:
     if not metadata_path.exists():
         return None
 
-    try:
-        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
-    except Exception:
-        return None
-
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     pm = metadata.get("pipeline", {})
     pipeline_name = pm.get("pipeline_name", pipeline_dir.name)
 
@@ -45,10 +41,7 @@ def _load_pipeline_data(pipeline_dir: Path) -> dict[str, Any] | None:
         report_path = subdir / "_evaluation_report.json"
         if not report_path.exists():
             continue
-        try:
-            summary = EvaluationSummary.model_validate(json.loads(report_path.read_text(encoding="utf-8")))
-        except Exception:
-            continue
+        summary = EvaluationSummary.from_file(report_path)
 
         metrics_dict = category_averages(summary.aggregate_metrics)
 

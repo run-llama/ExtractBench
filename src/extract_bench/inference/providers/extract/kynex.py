@@ -239,7 +239,7 @@ class KynexExtractProvider(Provider):
             raise ProviderPermanentError(f"harness extraction timed out after {self._timeout}s") from exc
         except ProviderPermanentError:
             raise
-        except Exception as exc:  # noqa: BLE001 -- report as a document failure
+        except Exception as exc:
             raise ProviderPermanentError(f"harness extraction failed: {exc}") from exc
 
         completed_at = datetime.now()

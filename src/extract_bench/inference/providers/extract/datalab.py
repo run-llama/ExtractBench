@@ -23,6 +23,7 @@ from uuid import uuid4
 from datalab_sdk import AsyncDatalabClient
 from datalab_sdk.models import ExtractOptions
 from pypdf import PdfReader
+from pypdf.errors import DependencyError, PyPdfError
 
 from extract_bench.inference.cost_accounting import record_response_cost
 from extract_bench.inference.cost_contract import (
@@ -367,7 +368,7 @@ class DatalabExtractProvider(Provider):
 def _read_pdf_page_count(pdf_path: str) -> int | None:
     try:
         return len(PdfReader(pdf_path).pages)
-    except Exception:
+    except (OSError, DependencyError, PyPdfError, ValueError):
         return None
 
 

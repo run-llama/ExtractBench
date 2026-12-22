@@ -12,7 +12,7 @@ import threading
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Never, cast
 
 from extend_ai import Extend
 from extend_ai.core.api_error import ApiError
@@ -531,7 +531,7 @@ class ExtendProvider(Provider):
         config_str = json.dumps(config, sort_keys=True)
         return hashlib.sha256(config_str.encode()).hexdigest()[:16]
 
-    def _handle_api_error(self, e: ApiError, context: str) -> None:
+    def _handle_api_error(self, e: ApiError, context: str) -> Never:
         """Convert SDK ApiError to appropriate ProviderError."""
         status_code = getattr(e, "status_code", None)
         error_body = getattr(e, "body", str(e))
@@ -567,7 +567,6 @@ class ExtendProvider(Provider):
 
         except ApiError as e:
             self._handle_api_error(e, "file upload")
-            raise  # Should not reach here, but satisfies type checker
         except ProviderError:
             raise
         except Exception as e:
@@ -648,11 +647,8 @@ class ExtendProvider(Provider):
 
             return None
 
-        except TimeoutError:
-            raise
-        except Exception:
-            # If listing fails, return None and let creation handle it
-            return None
+        except ApiError as exc:
+            self._handle_api_error(exc, "processor lookup")
 
     def _create_processor(self, processor_config: dict[str, Any], config_hash: str) -> str:
         """
@@ -708,7 +704,6 @@ class ExtendProvider(Provider):
                     return existing_id
 
             self._handle_api_error(e, "processor creation")
-            raise  # Should not reach here, but satisfies type checker
         except Exception as e:
             error_str = str(e).lower()
             if any(kw in error_str for kw in ["timeout", "timed out", "connection", "network", "readtimeout"]):
@@ -847,7 +842,6 @@ class ExtendProvider(Provider):
 
         except ApiError as e:
             self._handle_api_error(e, "processor run")
-            raise  # Should not reach here, but satisfies type checker
         except Exception as e:
             error_str = str(e).lower()
             if any(kw in error_str for kw in ["timeout", "timed out", "connection", "network", "readtimeout"]):
@@ -885,7 +879,6 @@ class ExtendProvider(Provider):
             )
         except ApiError as error:
             self._handle_api_error(error, "processor run create")
-            raise
         except Exception as error:
             # An ambiguous POST failure may have created a billed run. Retrying
             # the document would create another one without an id to reconcile.
@@ -988,7 +981,7 @@ class ExtendProvider(Provider):
                     execution[COST_ACCOUNTING] = self._record_run_cost(
                         execution["cancel_response"], config, execution[COST_ACCOUNTING]
                     )
-            except Exception as cancel_error:
+            except Exception as cancel_error:  # noqa: BLE001 - report cancellation without masking the timeout
                 execution["cancel_error"] = str(cancel_error)
                 emit_provider_event(
                     "vendor.cancellation_failed",

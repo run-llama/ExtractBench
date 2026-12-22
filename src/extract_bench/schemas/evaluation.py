@@ -8,11 +8,13 @@ local — this package carries diagnostic-metric fields that parse-bench has no
 notion of, and a harness builds its own result model anyway.
 """
 
+import json
 from datetime import datetime
-from typing import Any
+from pathlib import Path
+from typing import Any, Self
 
 from parse_bench.schemas.evaluation import MetricValue, RunStat
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 __all__ = ["EvaluationResult", "EvaluationSummary", "MetricValue", "RunStat"]
 
@@ -101,3 +103,11 @@ class EvaluationSummary(BaseModel):
             '"p50": ..., "p95": ..., "p99": ..., "count": ..., "unit": ...}'
         ),
     )
+
+    @classmethod
+    def from_file(cls, path: Path) -> Self:
+        """Identify the failed split when reading a run with multiple reports."""
+        try:
+            return cls.model_validate(json.loads(path.read_text(encoding="utf-8")))
+        except (UnicodeDecodeError, json.JSONDecodeError, ValidationError) as exc:
+            raise ValueError(f"Invalid evaluation report at {path}") from exc

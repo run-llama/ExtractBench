@@ -26,15 +26,6 @@ from extract_bench.analysis.report_static_assets import aggregation_report_scrip
 from extract_bench.schemas.evaluation import EvaluationSummary
 
 
-def _load_category_summary(report_json: Path) -> EvaluationSummary | None:
-    """Load an EvaluationSummary from a per-category report JSON."""
-    try:
-        data = json.loads(report_json.read_text(encoding="utf-8"))
-        return EvaluationSummary.model_validate(data)
-    except Exception:
-        return None
-
-
 def _extract_category_data(name: str, summary: EvaluationSummary) -> dict[str, Any]:
     """Extract display data for a single category from its EvaluationSummary."""
     available = category_averages(summary.aggregate_metrics)
@@ -88,10 +79,7 @@ def generate_aggregation_report(
     pipeline_metadata: dict[str, Any] = {}
     metadata_path = pipeline_output_dir / "_metadata.json"
     if metadata_path.exists():
-        try:
-            pipeline_metadata = json.loads(metadata_path.read_text(encoding="utf-8")).get("pipeline", {})
-        except Exception:
-            pass
+        pipeline_metadata = json.loads(metadata_path.read_text(encoding="utf-8")).get("pipeline", {})
 
     if not pipeline_name and pipeline_metadata.get("pipeline_name"):
         pipeline_name = pipeline_metadata["pipeline_name"]
@@ -100,13 +88,12 @@ def generate_aggregation_report(
     per_split_examples: dict[str, list[Any]] = {}
     for group_name in groups:
         report_path = pipeline_output_dir / group_name / "_evaluation_report.json"
-        summary = _load_category_summary(report_path)
-        if summary is not None:
-            cat_data = _extract_category_data(group_name, summary)
-            examples = summary.per_example_results or []
-            per_split_examples[group_name] = list(examples)
-            cat_data["cost"] = summarize_documents(examples).as_dict()
-            categories.append(cat_data)
+        summary = EvaluationSummary.from_file(report_path)
+        cat_data = _extract_category_data(group_name, summary)
+        examples = summary.per_example_results
+        per_split_examples[group_name] = examples
+        cat_data["cost"] = summarize_documents(examples).as_dict()
+        categories.append(cat_data)
 
     total_files = sum(c["files"] for c in categories)
     # Splits are disjoint by construction -- a document's split IS its length

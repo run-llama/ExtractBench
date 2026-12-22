@@ -456,7 +456,7 @@ class ReductoExtractProvider(Provider):
                                 accounting = self._record_cost(
                                     cost_payload, {"deep_extract": deep_extract}, f"reducto/{job_id}"
                                 )
-                    except Exception as cancel_error:
+                    except Exception as cancel_error:  # noqa: BLE001 - preserve the original timeout
                         logging.getLogger(__name__).warning("Reducto job cancellation failed", exc_info=True)
                         emit_provider_event(
                             "vendor.cancellation_failed",
@@ -515,7 +515,7 @@ class ReductoExtractProvider(Provider):
                             value = getattr(result, attr)
                             if not callable(value):
                                 raw_response[attr] = value
-            except Exception:
+            except (TypeError, ValueError):
                 # If model_dump fails, fall back to manual extraction
                 raw_response = {}
                 for attr in ["job_id", "duration", "pdf_url", "studio_link", "usage", "data"]:

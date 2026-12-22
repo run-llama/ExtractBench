@@ -43,7 +43,7 @@ def _open_quietly(url: str) -> None:
     """Open `url`, swallowing any launcher failure."""
     try:
         webbrowser.open(url)
-    except Exception:
+    except Exception:  # noqa: BLE001 - a browser launcher cannot invalidate a completed report
         pass
 
 
