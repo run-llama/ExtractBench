@@ -29,6 +29,14 @@ MESSAGES = "/v1/messages"
 RESPONSES = "/v1/responses"
 
 
+def wire_frame(call: str, kind: str, payload: bytes, elapsed_ms: float, key: str) -> bytes:
+    """Frame one parsed JSON event for a private trace, redacting echoed credentials."""
+    if len(key) > 0 and key.encode() in payload:
+        payload = b'{"redacted":true}'
+    meta = {"request_id": call, "time": datetime.now(UTC).isoformat(), "kind": kind, "elapsed_ms": elapsed_ms}
+    return json.dumps(meta).encode()[:-1] + b',"body":' + payload + b"}\n"
+
+
 def _requests_web(body: dict[str, Any]) -> bool:
     """Reject hosted web tools and CLI web functions before forwarding a model call."""
     if "web_search_options" in body:
@@ -359,13 +367,8 @@ class Gateway(ThreadingHTTPServer):
         """Frame private JSON separately from the accounting journal on the controller pipe."""
         if self.wire is None:
             return
-        # Only parsed model traffic goes into the trace. Never include HTTP headers,
-        # raw error bodies or the credential even if a provider echoes it.
-        if len(self.key) > 0 and self.key.encode() in payload:
-            payload = b'{"redacted":true}'
         with self.lock:
-            meta = {"request_id": call, "time": datetime.now(UTC).isoformat(), "kind": kind, "elapsed_ms": elapsed_ms}
-            line = json.dumps(meta).encode()[:-1] + b',"body":' + payload + b"}\n"
+            line = wire_frame(call, kind, payload, elapsed_ms, self.key)
             self.wire.write((b"@" if self.journal is None else b"") + line)
             self.wire.flush()
 

@@ -8,6 +8,7 @@ import re
 from collections.abc import Mapping
 from contextlib import ExitStack
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +29,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, read_chat_stream
+from extract_bench.inference.providers.extract.chat_stream import STREAM_USAGE_OPTIONS, ChatTrace, read_chat_stream
 from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_SYSTEM_PROMPT,
     DEFAULT_USER_INSTRUCTION,
@@ -155,7 +156,14 @@ class ChatExtractProvider(Provider):
         counts = _CONTEXT_OVERFLOW.search(error.message)
         return (int(counts[1]) - int(counts[2]), True) if counts is not None else None
 
-    def _call_api(self, schema: dict[str, Any], source: Source, compact: bool = False) -> dict[str, Any]:
+    def _call_api(
+        self,
+        schema: dict[str, Any],
+        source: Source,
+        compact: bool = False,
+        *,
+        trace: ChatTrace | None = None,
+    ) -> dict[str, Any]:
         content = [*self._build_file_blocks(source), {"type": "text", "text": self._build_prompt(schema, compact)}]
         kwargs: dict[str, Any] = {
             "model": self._model,
@@ -176,7 +184,7 @@ class ChatExtractProvider(Provider):
         budget = execution_budget()
         kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
         try:
-            response = read_chat_stream(self._client, budget, **kwargs)
+            response = read_chat_stream(self._client, budget, trace=trace, **kwargs)
         except Exception as exc:
             if self._max_tokens is None or not is_size_error(exc):
                 raise
@@ -190,7 +198,7 @@ class ChatExtractProvider(Provider):
             else:
                 del kwargs[limit_param]
             kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
-            response = read_chat_stream(self._client, budget, **kwargs)
+            response = read_chat_stream(self._client, budget, trace=trace, **kwargs)
         usage = self._extract_usage(response)
         cost = self._estimate_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
         accounting = record_response_cost(
@@ -200,6 +208,8 @@ class ChatExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response.id}" if response.id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
+            if trace is not None:
+                trace.save(response, self._client.api_key)
             parsed = parse_model_json(
                 self._answer(response.content),
                 response.finish_reason,
@@ -234,7 +244,7 @@ class ChatExtractProvider(Provider):
             "max_tokens": cap,
             "api_timeout_s": self._api_timeout_s,
             "max_cost_usd": self._max_cost_usd,
-            "pricing_basis": self.PRICING_BASIS,
+            "pricing_basis": self.PRICING_BASIS.format(model=self._model.replace("-", "_").replace(".", "_")),
             "input_price_per_1m": self._input_price_per_1m,
             "cached_input_price_per_1m": self._cached_input_price_per_1m,
             "output_price_per_1m": self._output_price_per_1m,
@@ -280,14 +290,20 @@ class ChatExtractProvider(Provider):
     def _cached_tokens(self, usage: Any) -> int:
         return int(getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None) or 0)
 
-    def _extract(self, path: Path, schema: dict[str, Any], cleanup: ExitStack) -> dict[str, Any]:
+    def _extract(
+        self,
+        path: Path,
+        schema: dict[str, Any],
+        cleanup: ExitStack,
+        trace: ChatTrace | None,
+    ) -> dict[str, Any]:
         if self._dpi is not None and path.suffix.lower() == ".pdf":
             pages = render_pages(path, self._dpi, self._max_pages)
-            return self._call_api_fitting_context(schema, pages)
+            return self._call_api_fitting_context(schema, pages, trace)
         return fit_input(
             schema,
             path,
-            self._call_api,
+            partial(self._call_api, trace=trace),
             inline_schema=True,
             pdf_max_bytes=self._pdf_max_bytes,
             retry_pdf_compression=self._pdf_max_bytes is not None,
@@ -295,8 +311,13 @@ class ChatExtractProvider(Provider):
             fit_rejected_input=self._fit_document,
         )
 
-    def _call_api_fitting_context(self, schema: dict[str, Any], pages: list[str]) -> dict[str, Any]:
-        return fit_input(schema, pages, self._call_api, inline_schema=True)
+    def _call_api_fitting_context(
+        self,
+        schema: dict[str, Any],
+        pages: list[str],
+        trace: ChatTrace | None = None,
+    ) -> dict[str, Any]:
+        return fit_input(schema, pages, partial(self._call_api, trace=trace), inline_schema=True)
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
@@ -310,7 +331,10 @@ class ChatExtractProvider(Provider):
             raise ProviderPermanentError(f"File not found: {path}")
         try:
             with execution_budget().activate(), ExitStack() as cleanup:
-                raw_output = self._extract(path, self._prepare_schema(schema), cleanup)
+                trace = None
+                if self.base_config.get("capture_response", False) and request.artifact_dir is not None:
+                    trace = ChatTrace(Path(request.artifact_dir), request.example_id, cleanup)
+                raw_output = self._extract(path, self._prepare_schema(schema), cleanup, trace)
                 completed_at = datetime.now()
         except ProviderError:
             raise

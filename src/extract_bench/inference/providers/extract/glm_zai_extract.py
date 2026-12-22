@@ -9,11 +9,10 @@ from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_E
 from extract_bench.inference.providers.registry import register_provider
 
 # z.ai list pricing: USD per million tokens (input, cached_input, output).
-# A 50%-off promo (0.075 / 0.015 / 0.25) runs through 2026-09-09; list price is
-# used so the benchmark cost stays stable after it ends.
-# Source: https://docs.z.ai/guides/overview/pricing (verified 2026-08-26)
+# https://docs.z.ai/guides/overview/pricing
 _GLM_ZAI_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     "glm-5.3-flash": (0.15, 0.03, 0.50),
+    "glm-5.4": (1.40, 0.26, 4.40),
 }
 
 
@@ -28,7 +27,7 @@ class GLMZaiExtractProvider(ChatExtractProvider):
     BASE_URL = _ZAI_BASE_URL
     API_KEY_ENV = "GLM_ZAI_API_KEY"
     RATES = _GLM_ZAI_EXTRACT_PRICING_PER_M
-    PRICING_BASIS = "glm_5_3_flash_zai_list"
+    PRICING_BASIS = "{model}_zai_list"
 
     def _extra_request_kwargs(self) -> dict[str, Any]:
         # z.ai returns usage without stream_options.

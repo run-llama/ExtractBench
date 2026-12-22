@@ -21,6 +21,7 @@ from extract_bench.inference.cost_contract import (
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider, _extraction_error
+from extract_bench.inference.providers.extract.chat_stream import ChatTrace
 from extract_bench.inference.providers.extract.direct_model_utils import page_count
 from extract_bench.inference.providers.extract.input_fitting import fit_input
 from extract_bench.inference.providers.registry import register_provider
@@ -68,13 +69,19 @@ class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
     BASE_URL = DEEPSEEK_BASE_URL
     PAGE_DPI = None
 
-    def _extract(self, path: Path, schema: dict[str, Any], cleanup: ExitStack) -> dict[str, Any]:
+    def _extract(
+        self,
+        path: Path,
+        schema: dict[str, Any],
+        cleanup: ExitStack,
+        trace: ChatTrace | None,
+    ) -> dict[str, Any]:
         if path.suffix.lower() != ".pdf":
-            return super()._extract(path, schema, cleanup)
+            return super()._extract(path, schema, cleanup, trace)
         raw = fit_input(
             schema,
             path,
-            partial(self._upload_and_extract, cleanup),
+            partial(self._upload_and_extract, cleanup, trace),
             pdf_max_bytes=100 * 1024 * 1024,
             retry_pdf_compression=True,
             fit_rejected_input=False,
@@ -93,7 +100,12 @@ class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
             _logger.warning("DeepSeek file deletion failed", exc_info=True)
 
     def _upload_and_extract(
-        self, cleanup: ExitStack, schema: dict[str, Any], path: Path, compact: bool
+        self,
+        cleanup: ExitStack,
+        trace: ChatTrace | None,
+        schema: dict[str, Any],
+        path: Path,
+        compact: bool,
     ) -> dict[str, Any]:
         # https://api-docs.deepseek.com/guides/document_parsing/
         # A successful upload is billable even when chat subsequently fails.
@@ -110,7 +122,7 @@ class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
         metadata = {"purpose": _PURPOSE, "price_per_1k_pages": _PARSE_PER_1K, "num_pages": pages}
         try:
             record_response_cost(fee, {"pages": pages}, component_id=f"{self.provider_name}/parse/{uploaded.id}")
-            raw = self._call_api(schema, {"type": "file", "file_id": uploaded.id}, compact)
+            raw = self._call_api(schema, {"type": "file", "file_id": uploaded.id}, compact, trace=trace)
         except Exception as exc:
             error = exc if isinstance(exc, ProviderError) else _extraction_error(self.provider_name, exc)
             payload = error.debug_payload or {}

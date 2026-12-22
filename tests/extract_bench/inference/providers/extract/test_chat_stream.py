@@ -1,6 +1,7 @@
 """Exercise streamed JSON through the real SDK transport and provider parser."""
 
 import base64
+import gzip
 import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -41,6 +42,98 @@ def _event(choice: dict[str, Any] | None, usage: dict[str, Any] | None = None) -
         "usage": usage,
     }
     return f"data: {json.dumps(chunk)}\n\n".encode()
+
+
+@pytest.mark.parametrize(
+    ("model", "answer", "finish", "expected_cost"),
+    [
+        ("glm-5.3-flash", '{"amount":17, "missing":', "length", 0.00014),
+        ("glm-5.4", "not JSON", "stop", 0.00127),
+        ("glm-5.4", '{"amount":17,', None, None),
+    ],
+)
+def test_glm_preserves_stream_before_repair_and_across_attempts(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    model: str,
+    answer: str,
+    finish: str | None,
+    expected_cost: float | None,
+) -> None:
+    from extract_bench.inference.cost_contract import COST_ACCOUNTING, KNOWN_COST_USD
+
+    monkeypatch.setenv("GLM_ZAI_API_KEY", "fixture-zai-key")
+    name = model.replace("-", "_").replace(".", "_")
+    pipeline = get_pipeline(f"{name}_extract_oneshot_structured_output_file")
+    document = tmp_path / "doc.pdf"
+    writer = PdfWriter()
+    writer.add_blank_page(width=100, height=100)
+    writer.write(document)
+    request = InferenceRequest(
+        example_id="medium/doc",
+        source_file_path=str(document),
+        product_type=ProductType.EXTRACT,
+        schema_override={"type": "object"},
+        artifact_dir=str(tmp_path / "traces"),
+    )
+    usage = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_tokens_details": {"cached_tokens": 500}}
+    attempts = iter([(answer, finish), ('{"amount":42}', "stop")])
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        assert req.url == "https://api.z.ai/api/paas/v4/chat/completions"
+        body = json.loads(req.content)
+        assert body["model"] == model and body["stream"] is True
+        assert body["response_format"]["type"] == "json_object"
+        assert "stream_options" not in body
+        if model == "glm-5.4":
+            assert body["reasoning_effort"] == "max" and body["temperature"] == 1
+        else:
+            assert "reasoning_effort" not in body
+        url = body["messages"][1]["content"][0]["file_url"]["url"]
+        assert base64.b64decode(url.split(",")[1]) == document.read_bytes()
+        content, reason = next(attempts)
+        first = _event({"index": 0, "delta": {"reasoning_content": "steps"}, "finish_reason": None})
+        last = _event({"index": 0, "delta": {"content": content}, "finish_reason": reason}, usage if reason else None)
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=first + last)
+
+    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+        monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=client, **kwargs))
+        provider = create_provider(pipeline)
+        if answer == "not JSON":
+            with pytest.raises(ProviderPermanentError, match="non-JSON") as exc:
+                provider.run_inference(pipeline, request)
+            assert exc.value.debug_payload is not None
+            assert exc.value.debug_payload[COST_ACCOUNTING][KNOWN_COST_USD] == pytest.approx(expected_cost)
+        else:
+            raw = provider.run_inference(pipeline, request).raw_output
+            assert raw["data"] == {"amount": 17}
+            if expected_cost is None:
+                assert raw["cost_usd"] is None
+            else:
+                assert raw["cost_usd"] == pytest.approx(expected_cost)
+        retry = provider.run_inference(pipeline, request).raw_output
+        assert retry["data"] == {"amount": 42}
+        assert retry["_config"]["pricing_basis"] == f"{name}_zai_list"
+
+    paths = list((tmp_path / "traces" / "model_responses").glob("*.response.json"))
+    assert len(paths) == 2
+    answers = {}
+    for path in paths:
+        artifact = json.loads(path.read_text(encoding="utf-8"))
+        assert artifact["example_id"] == request.example_id
+        response = artifact["response"]
+        choice = response["choices"][0]
+        message = choice["message"]
+        answers[message["content"]] = choice["finish_reason"]
+        assert message["reasoning_content"] == "steps"
+        wire = path.with_suffix(".wire.jsonl.gz")
+        assert (wire.stat().st_mode | path.stat().st_mode) & 0o077 == 0
+        first, last = [json.loads(line) for line in gzip.decompress(wire.read_bytes()).splitlines()]
+        assert first["request_id"] == last["request_id"] == path.name.split(".")[0]
+        assert first["body"]["choices"][0]["delta"]["reasoning_content"] == "steps"
+        assert last["body"]["choices"][0]["delta"]["content"] == message["content"]
+        assert response["usage"] == last["body"]["usage"]
+    assert answers == {answer: finish or "stream_interrupted", '{"amount":42}': "stop"}
 
 
 def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytest.MonkeyPatch) -> None:
