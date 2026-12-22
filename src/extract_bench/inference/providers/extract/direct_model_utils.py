@@ -8,6 +8,7 @@ from typing import Any
 
 from pypdf import PdfReader
 
+from extract_bench.inference.limits import ExecutionBudget
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult, RawInferenceResult
@@ -36,6 +37,14 @@ DEFAULT_USER_INSTRUCTION = (
     "the document - do not collapse rows or return an empty list when rows are "
     "present."
 )
+
+
+def enforce_response_deadline(budget: ExecutionBudget) -> None:
+    """Raise inside preserve_cost_on_error so a late answer retains its final bill."""
+    try:
+        budget.remaining()
+    except TimeoutError as exc:
+        raise ProviderPermanentError(str(exc)) from exc
 
 
 def add_additional_properties_false(schema: dict[str, Any]) -> dict[str, Any]:

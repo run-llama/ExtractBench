@@ -31,7 +31,7 @@ uv run extract-bench run <pipeline_name>
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
 | `glm_5_4_extract_oneshot_structured_output_file` | GLM (Z.ai) | native PDF, JSON object, [default reasoning effort](https://docs.z.ai/api-reference/llm/chat-completion) (`max`), `GLM_ZAI_API_KEY` |
 | `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY` and the `openai` extra. |
-| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with thinking off. Requires `DEEPSEEK_API_KEY` and the `openai` extra. |
+| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY` and the `openai` extra. |
 | `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | Historical page-image baseline, JSON object mode, thinking off. Uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `kimi_k3_moonshot_extract_oneshot_structured_output_file` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
@@ -121,7 +121,8 @@ Missing usage leaves cost unknown.
 For GLM-5.3 Flash and GLM-5.4, the runner saves each streamed answer in `traces/model_responses/`
 before JSON recovery. Each `*.response.json` contains the example ID and the assembled completion,
 including reasoning when returned. Its `*.response.wire.jsonl.gz` companion contains the original
-stream chunks with timestamps. Keep both private when they contain document data.
+stream chunks with timestamps and the example ID, including when generation times out. Keep both private
+when they contain document data.
 
 Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
 

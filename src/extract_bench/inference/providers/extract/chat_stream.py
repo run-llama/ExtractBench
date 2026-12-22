@@ -58,12 +58,25 @@ class ChatTrace:
         if self.failure is not None:
             return
         try:
+            first = self.wire is None
             if self.wire is None:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
                 self.wire = self.files.enter_context(private_trace(wire_path(self.path)))
                 self.metadata = chunk.model_dump(mode="json", exclude={"choices", "usage"}, exclude_unset=True)
             payload = chunk.model_dump_json(exclude_unset=True).encode()
-            self.wire.write(wire_frame(self.call, "event", payload, (monotonic() - self.started) * 1000, key))
+            self.wire.write(
+                wire_frame(
+                    self.call,
+                    "event",
+                    payload,
+                    (monotonic() - self.started) * 1000,
+                    key,
+                    example_id=self.example_id if first else None,
+                )
+            )
+            if first:
+                # The assembled response may never be written if the worker is interrupted.
+                self.wire.flush()
         except OSError as exc:
             # Drain the paid response so the terminal usage is recorded even on disk failure.
             self.failure = exc
@@ -115,7 +128,6 @@ def read_chat_stream(
             for chunk in stream:
                 if trace is not None:
                     trace.record(chunk, client.api_key)
-                budget.remaining()
                 if response_id is None:
                     response_id = chunk.id or None
                 for choice in chunk.choices:
@@ -146,6 +158,12 @@ def read_chat_stream(
                 # subsequent chunk with no choices.
                 if chunk.usage is not None and (finish_reason is not None or len(chunk.choices) == 0):
                     usage = chunk.usage
+                # The last received frame can contain the bill. Stop reading now and let
+                # the provider enforce the deadline after recording that usage.
+                try:
+                    budget.remaining()
+                except TimeoutError:
+                    break
         except (APIError, httpx.TransportError, JSONDecodeError) as exc:
             if len(content) == 0 and len(reasoning) == 0 and finish_reason is None and usage is None:
                 if isinstance(exc, httpx.TransportError):

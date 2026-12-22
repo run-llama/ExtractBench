@@ -230,8 +230,8 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
 
     # Keep the historical image route reproducible alongside native file parsing.
     for route, provider, options in (
-        ("native_pdf_", "deepseek_pdf_extract", {}),
-        ("", "deepseek_oneshot_extract", {"dpi": 150}),
+        ("native_pdf_", "deepseek_pdf_extract", {"thinking": "enabled"}),
+        ("", "deepseek_oneshot_extract", {"thinking": "disabled", "dpi": 150}),
     ):
         register_fn(
             _pipeline_spec(
@@ -240,7 +240,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 config={
                     "model": "deepseek-flash",
                     "additional_properties_false": True,
-                    "thinking": "disabled",
                     **options,
                 },
             )

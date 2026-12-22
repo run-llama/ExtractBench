@@ -29,11 +29,21 @@ MESSAGES = "/v1/messages"
 RESPONSES = "/v1/responses"
 
 
-def wire_frame(call: str, kind: str, payload: bytes, elapsed_ms: float, key: str) -> bytes:
+def wire_frame(
+    call: str,
+    kind: str,
+    payload: bytes,
+    elapsed_ms: float,
+    key: str,
+    *,
+    example_id: str | None = None,
+) -> bytes:
     """Frame one parsed JSON event for a private trace, redacting echoed credentials."""
     if len(key) > 0 and key.encode() in payload:
         payload = b'{"redacted":true}'
     meta = {"request_id": call, "time": datetime.now(UTC).isoformat(), "kind": kind, "elapsed_ms": elapsed_ms}
+    if example_id is not None:
+        meta["example_id"] = example_id
     return json.dumps(meta).encode()[:-1] + b',"body":' + payload + b"}\n"
 
 

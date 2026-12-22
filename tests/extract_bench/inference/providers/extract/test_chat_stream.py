@@ -18,7 +18,7 @@ pytest.importorskip("openai", reason="runners extra required")
 from openai import APIConnectionError, OpenAI
 from pypdf import PdfReader, PdfWriter
 
-from extract_bench.inference.limits import ExecutionBudget
+from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import chat_extract
@@ -134,6 +134,60 @@ def test_glm_preserves_stream_before_repair_and_across_attempts(
         assert last["body"]["choices"][0]["delta"]["content"] == message["content"]
         assert response["usage"] == last["body"]["usage"]
     assert answers == {answer: finish or "stream_interrupted", '{"amount":42}': "stop"}
+
+
+@pytest.mark.parametrize("terminal_usage", [True, False])
+def test_glm_deadline_retains_trace_identity_and_received_bill_without_accepting_late_answer(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    terminal_usage: bool,
+) -> None:
+    from extract_bench.inference.cost_contract import COST_COMPLETE, TOTAL_COST_USD
+    from extract_bench.inference.runner import InferenceRunner
+
+    monkeypatch.setenv("GLM_ZAI_API_KEY", "fixture-key")
+    pipeline = get_pipeline("glm_5_4_extract_oneshot_structured_output_file")
+    image = tmp_path / "doc.png"
+    image.write_bytes(b"image")
+    request = InferenceRequest(
+        example_id="medium/doc",
+        product_type=ProductType.EXTRACT,
+        source_file_path=str(image),
+        schema_override={"type": "object"},
+    )
+
+    class Body(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            yield _event({"index": 0, "delta": {"content": '{"amount":42}'}, "finish_reason": None})
+            execution_budget().cancel()
+            if terminal_usage:
+                yield _event(None, {"prompt_tokens": 12000, "completion_tokens": 9000, "total_tokens": 21000})
+            else:
+                yield _event({"index": 0, "delta": {"content": " "}, "finish_reason": None})
+            pytest.fail("stream consumed another chunk after the deadline")
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body())
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=client, **kwargs))
+        runner = InferenceRunner(create_provider(pipeline), pipeline, tmp_path, use_rich=False)
+        try:
+            with pytest.raises(ProviderPermanentError, match="deadline exceeded"):
+                runner._run_provider_inference(request)
+        finally:
+            runner.shutdown()
+
+    (wire,) = (tmp_path / "traces" / "model_responses").glob("*.wire.jsonl.gz")
+    first, last = [json.loads(line) for line in gzip.decompress(wire.read_bytes()).splitlines()]
+    assert first["example_id"] == request.example_id
+    assert first["request_id"] == last["request_id"]
+    bill = json.loads((tmp_path / "medium/doc.cost.json").read_bytes())
+    assert bill[COST_COMPLETE] is terminal_usage
+    if terminal_usage:
+        assert bill[TOTAL_COST_USD] == pytest.approx(0.0564)
+    else:
+        assert bill[TOTAL_COST_USD] is None
 
 
 def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -471,7 +525,7 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
             return httpx.Response(200, json={"id": "file-api-test", "deleted": True, "object": "file"})
         body = json.loads(request.content)
         assert body["messages"][1]["content"][0] == {"type": "file", "file_id": "file-api-test"}
-        assert body["thinking"] == {"type": "disabled"}
+        assert body["thinking"] == {"type": "enabled"}
         if len(calls) == 2:
             error = (
                 "maximum context length is 400000 tokens. However, you requested 403216 tokens "

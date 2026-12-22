@@ -35,6 +35,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_USER_INSTRUCTION,
     IMAGE_EXTENSIONS,
     add_additional_properties_false,
+    enforce_response_deadline,
     normalize_extract_result,
     page_count,
 )
@@ -210,6 +211,7 @@ class ChatExtractProvider(Provider):
         with preserve_cost_on_error({**accounting, USAGE: usage}):
             if trace is not None:
                 trace.save(response, self._client.api_key)
+            enforce_response_deadline(budget)
             parsed = parse_model_json(
                 self._answer(response.content),
                 response.finish_reason,

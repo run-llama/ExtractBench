@@ -35,6 +35,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_USER_INSTRUCTION,
     IMAGE_EXTENSIONS,
     add_additional_properties_false,
+    enforce_response_deadline,
     force_all_properties_required,
     normalize_extract_result,
     page_count,
@@ -293,24 +294,44 @@ class AnthropicDirectExtractProvider(Provider):
             else None
         )
 
-    def _stream_message(self, budget: ExecutionBudget, **kwargs: Any) -> tuple[Any, dict[str, Any]]:
+    def _stream_message(self, budget: ExecutionBudget, **kwargs: Any) -> tuple[Any, Exception | None]:
         import anthropic
 
         response = None
-        stream_error = None
         with self._client.messages.stream(**kwargs) as stream:
             try:
                 for _ in stream:
-                    budget.remaining()
                     response = stream.current_message_snapshot
-            except (anthropic.APIError, httpx.TransportError, JSONDecodeError) as exc:
-                if response is None or len(response.content) == 0:
-                    raise
-                stream_error = str(exc) or type(exc).__name__
-        if response is None:
-            raise ProviderTransientError("Anthropic stream closed before message_start")
-        reasoning = "".join(block.thinking for block in response.content if block.type == "thinking")
-        return response, {"reasoning_content": reasoning or None, "stream_error": stream_error}
+                    budget.remaining()
+            except (anthropic.APIError, httpx.TransportError, JSONDecodeError, TimeoutError) as exc:
+                # message_start can carry billable input before any generated content.
+                return response, exc
+        return response, None
+
+    @staticmethod
+    def _stream_evidence(response: Any, error: Exception | None) -> dict[str, Any]:
+        blocks = response.content if response is not None else []
+        reasoning = "".join(block.thinking for block in blocks if block.type == "thinking")
+        generated = reasoning != "" or any(
+            (block.type == "text" and block.text != "")
+            or block.type == "redacted_thinking"
+            or (block.type == "thinking" and getattr(block, "signature", "") != "")
+            for block in blocks
+        )
+        if not generated and getattr(response, "stop_reason", None) is None:
+            # Anthropic can report errors inside an HTTP 200 event stream.
+            match getattr(error, "body", None):
+                case {"error": {"type": "overloaded_error" | "api_error" | "rate_limit_error" | "timeout_error"}}:
+                    raise ProviderTransientError(f"Anthropic stream failed before output: {error}") from error
+                case {"error": {"type": str()}}:
+                    raise ProviderPermanentError(f"Anthropic stream failed before output: {error}") from error
+            if error is not None:
+                raise ProviderTransientError(f"Anthropic stream interrupted before output: {error}") from error
+            raise ProviderTransientError("Anthropic stream closed before output")
+        return {
+            "reasoning_content": reasoning or None,
+            "stream_error": (str(error) or type(error).__name__) if error is not None else None,
+        }
 
     def _call_api(
         self,
@@ -339,17 +360,17 @@ class AnthropicDirectExtractProvider(Provider):
             **self._extra_kwargs(),
         }
 
-        def send() -> tuple[Any, dict[str, Any]]:
+        def send() -> tuple[Any, Exception | None]:
             remaining = budget.remaining()
             timeout = httpx.Timeout(remaining, connect=min(5.0, remaining))
             if self._stream:
                 return self._stream_message(budget, timeout=timeout, **kwargs)
             if use_pdf_beta:
-                return self._client.beta.messages.create(timeout=timeout, betas=["pdfs-2024-09-25"], **kwargs), {}
-            return self._client.messages.create(timeout=timeout, **kwargs), {}
+                return self._client.beta.messages.create(timeout=timeout, betas=["pdfs-2024-09-25"], **kwargs), None
+            return self._client.messages.create(timeout=timeout, **kwargs), None
 
         try:
-            response, evidence = send()
+            response, stream_error = send()
         except Exception as exc:
             # A combined input + output rejection can leave room for a shorter answer.
             counts = re.search(r"(\d+) \+ (\d+) > (\d+)", str(exc))
@@ -359,7 +380,7 @@ class AnthropicDirectExtractProvider(Provider):
             if not 0 < available < self._max_tokens:
                 raise
             kwargs["max_tokens"] = available
-            response, evidence = send()
+            response, stream_error = send()
 
         stop_reason = getattr(response, "stop_reason", None)
         usage = self._usage_from_response(response)
@@ -377,6 +398,10 @@ class AnthropicDirectExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
+            evidence = {}
+            if self._stream:
+                enforce_response_deadline(budget)
+                evidence = self._stream_evidence(response, stream_error)
             if stop_reason == "refusal":
                 raise ProviderPermanentError(f"Anthropic extraction stopped before schema output: {stop_reason}")
 

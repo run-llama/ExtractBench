@@ -1,5 +1,6 @@
 """Output budgets on the wire for long one-shot extractions."""
 
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -39,6 +40,7 @@ def test_deepseek_one_shot_requests_full_non_thinking_output_window(
     provider._call_api({}, image)
 
     assert api.call_args.kwargs["max_tokens"] == 393_216
+    assert api.call_args.kwargs["extra_body"]["thinking"] == {"type": "disabled"}
 
 
 @pytest.mark.parametrize("prompt_tokens", [900_000, 1_048_576])
@@ -285,6 +287,83 @@ def test_claude_stream_preserves_answer_and_only_bills_confirmed_usage(
     assert raw["_cost_complete"] is not interrupted
     output_tokens = 0 if interrupted else 128_000
     assert raw["cost_usd"] == pytest.approx((1000 * input_price + output_tokens * output_price) / 1_000_000)
+
+
+@pytest.mark.parametrize(
+    "scenario", ["overload", "billed_overload", "empty_block_eof", "read_timeout", "invalid_request", "thinking_only"]
+)
+def test_claude_retries_only_transient_interruptions_before_output_and_retains_input_bill(
+    tmp_path: Path,
+    scenario: str,
+) -> None:
+    import json
+
+    import httpx
+
+    anthropic = pytest.importorskip("anthropic")
+    from extract_bench.inference.cost_contract import COMPLETE, COST_ACCOUNTING, KNOWN_COST_USD
+    from extract_bench.inference.providers.base import ProviderPermanentError, ProviderTransientError
+    from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
+    from extract_bench.schemas.pipeline_io import InferenceRequest
+
+    pipeline = get_pipeline("anthropic_opus_5_6_extract_oneshot_structured_output_file")
+    provider = AnthropicDirectExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
+    provider._client.close()
+    image = tmp_path / "page.png"
+    image.write_bytes(b"image")
+    request = InferenceRequest(
+        example_id="doc",
+        product_type=ProductType.EXTRACT,
+        source_file_path=str(image),
+        schema_override={"type": "object"},
+    )
+
+    def event(kind: str, **fields: Any) -> bytes:
+        return f"event: {kind}\ndata: {json.dumps({'type': kind, **fields})}\n\n".encode()
+
+    class Body(httpx.SyncByteStream):
+        def __iter__(self) -> Iterator[bytes]:
+            if scenario != "overload":
+                yield event(
+                    "message_start",
+                    message={
+                        "type": "message",
+                        "id": "msg_1",
+                        "model": "claude-opus-5-6",
+                        "role": "assistant",
+                        "content": [],
+                        "stop_reason": None,
+                        "usage": {"input_tokens": 30_000, "output_tokens": 1},
+                    },
+                )
+            if scenario in ("empty_block_eof", "read_timeout"):
+                yield event("content_block_start", index=0, content_block={"type": "text", "text": ""})
+                if scenario == "read_timeout":
+                    raise httpx.ReadTimeout("lost connection")
+                return
+            if scenario == "thinking_only":
+                yield event(
+                    "content_block_start", index=0, content_block={"type": "thinking", "thinking": "", "signature": ""}
+                )
+                yield event("content_block_delta", index=0, delta={"type": "thinking_delta", "thinking": "summary"})
+            error_type = "invalid_request_error" if scenario == "invalid_request" else "overloaded_error"
+            yield event("error", error={"type": error_type, "message": "stream failed"})
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, stream=Body())
+
+    expected = ProviderPermanentError if scenario in ("invalid_request", "thinking_only") else ProviderTransientError
+    with anthropic.Anthropic(
+        api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(respond))
+    ) as client:
+        provider._client = client
+        with pytest.raises(expected) as error:
+            provider.run_inference(pipeline, request)
+    if scenario != "overload":
+        assert error.value.debug_payload is not None
+        bill = error.value.debug_payload[COST_ACCOUNTING]
+        assert bill[KNOWN_COST_USD] == pytest.approx(0.12)
+        assert bill[COMPLETE] is False
 
 
 def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
