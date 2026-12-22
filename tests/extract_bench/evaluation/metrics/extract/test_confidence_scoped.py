@@ -447,7 +447,7 @@ def test_leaderboard_pools_fields_and_ties_unscored_with_zero(tmp_path: Path) ->
     assert pooled["Confidence_AUGRC@3h"] == pytest.approx(1.5 / 9)
 
 
-def test_omitted_blank_gets_rank_only_in_represented_record() -> None:
+def test_omitted_blank_is_not_ranked() -> None:
     schema = {"type": "object", "properties": {"rows": {"type": "array", "items": ROW_SCHEMA}}}
     metric = _confidence_metrics(
         {"rows": [{"name": "A", "address": None}, {"name": "B", "address": None}]},
@@ -455,12 +455,12 @@ def test_omitted_blank_gets_rank_only_in_represented_record() -> None:
         [],
         schema,
     )["confidence_signal_coverage"]
-    # The omitted blank adds a fourth ranked cell. Only the wrong address is an error.
+    # Only the three returned cells are ranked, tied at zero. The omitted blank is not.
     assert metric.metadata["emitted_leaf_count"] == 3
     pooled = pooled_leaderboard_confidence([(metric, 1000)])
     for suffix in ("", "@30m", "@3h"):
         assert pooled[f"Confidence_Coverage{suffix}"] == 0.0
-        assert pooled[f"Confidence_AUGRC{suffix}"] == 2.5 / 16
+        assert pooled[f"Confidence_AUGRC{suffix}"] == pytest.approx(2 / 9)
     dropped = _confidence_metrics(
         {"rows": [{"name": "A", "address": None}, {"name": "B", "address": None}]},
         {"rows": [{"name": "A", "address": "wrong"}]},
@@ -468,6 +468,27 @@ def test_omitted_blank_gets_rank_only_in_represented_record() -> None:
         schema,
     )["confidence_signal_coverage"]
     assert pooled_leaderboard_confidence([(dropped, 1000)])["Confidence_AUGRC"] == 1.5 / 4
+
+
+def test_omitting_a_blank_does_not_change_augrc() -> None:
+    schema = {"type": "object", "properties": {"rows": {"type": "array", "items": ROW_SCHEMA}}}
+    expected = {"rows": [{"name": "A", "address": None}, {"name": "B", "address": "X"}]}
+    citations = [
+        FieldCitation(field_path="rows[0].name", page=1, confidence=0.9),
+        FieldCitation(field_path="rows[1].name", page=1, confidence=0.9),
+        FieldCitation(field_path="rows[1].address", page=1, confidence=0.1),
+    ]
+    omitted = _confidence_metrics(
+        expected,
+        {"rows": [{"name": "A"}, {"name": "B", "address": "wrong"}]},
+        citations,
+        schema,
+    )["confidence_signal_coverage"]
+    # The only error has the lowest confidence: a perfect ranking of what was returned.
+    assert sorted(omitted.metadata["augrc_groups"]) == [(0.1, 1, 1), (0.9, 2, 0)]
+    # A correctly omitted blank used to be ranked as a correct cell at zero, below the
+    # error, which penalised the provider for leaving the field out.
+    assert pooled_leaderboard_confidence([(omitted, 1000)])["Confidence_AUGRC"] == pytest.approx(1 / 9)
 
 
 def test_partial_rank_metadata_cannot_publish_partial_augrc() -> None:

@@ -13,6 +13,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Changed
 
+- `Confidence_AUGRC` ranks only the cells a provider returns. A correctly omitted blank field is no longer added as a correct cell at zero confidence, which ranked it below the provider's errors. Published scores are unchanged until results are re-scored.
 - Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
 
 ### Removed
