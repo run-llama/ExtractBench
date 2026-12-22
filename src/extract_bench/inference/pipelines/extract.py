@@ -168,6 +168,23 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
+    for family in ("opus", "sonnet"):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"anthropic_{family}_5_6_extract_oneshot_structured_output_file",
+                provider_name="anthropic_extract",
+                config={
+                    "model": f"claude-{family}-5-6",
+                    "max_tokens": 128_000,
+                    "thinking": {"type": "adaptive", "display": "summarized"},
+                    "effort": "medium",
+                    "stream": True,
+                    "additional_properties_false": True,
+                    "all_properties_required": True,
+                },
+            )
+        )
+
     # GLM-5.3-flash (z.ai): the raw document goes straight to the VLM in a
     # file_url block over the OpenAI-compatible chat API; structured output via
     # response_format=json_object with the schema in the prompt.
@@ -323,6 +340,17 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={"model": "claude-sonnet-5-5", "evidence_mode": True},
         )
     )
+
+    for family in ("opus", "sonnet"):
+        for evidence in (False, True):
+            suffix = "_evidence" if evidence else ""
+            register_fn(
+                _pipeline_spec(
+                    pipeline_name=f"claude_code_extract_{family}_5_6{suffix}",
+                    provider_name="claude_code_extract",
+                    config={"model": f"claude-{family}-5-6", "evidence_mode": evidence},
+                )
+            )
 
     for _model_slug, _model, _reasoning_effort in (
         ("gpt_5_4", "gpt-5.4", "low"),

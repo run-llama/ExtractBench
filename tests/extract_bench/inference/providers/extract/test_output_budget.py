@@ -204,6 +204,89 @@ def test_hosted_pdf_retries_page_limit_then_stops_on_first_partial_answer(
     assert raw["num_pages"] == 3
 
 
+@pytest.mark.parametrize("family, input_price, output_price", [("opus", 4, 20), ("sonnet", 2, 10)])
+@pytest.mark.parametrize("interrupted", [False, True])
+def test_claude_stream_preserves_answer_and_only_bills_confirmed_usage(
+    tmp_path: Path,
+    family: str,
+    input_price: int,
+    output_price: int,
+    interrupted: bool,
+) -> None:
+    import base64
+    import json
+
+    import httpx
+
+    anthropic = pytest.importorskip("anthropic")
+    from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
+
+    pipeline = get_pipeline(f"anthropic_{family}_5_6_extract_oneshot_structured_output_file")
+    provider = AnthropicDirectExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.7")
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["model"] == f"claude-{family}-5-6"
+        assert body["stream"] and body["max_tokens"] == 128_000
+        assert "temperature" not in body
+        assert body["thinking"] == {"type": "adaptive", "display": "summarized"}
+        assert body["output_config"]["format"]["type"] == "json_schema"
+        document = body["messages"][0]["content"][0]
+        assert document["type"] == "document"
+        assert base64.b64decode(document["source"]["data"]) == pdf.read_bytes()
+
+        message = {
+            "type": "message",
+            "id": "msg_test",
+            "role": "assistant",
+            "model": body["model"],
+            "content": [],
+            "stop_reason": None,
+            "usage": {"input_tokens": 1000, "output_tokens": 1},
+        }
+        events: list[dict[str, Any]] = [
+            {"type": "message_start", "message": message},
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+            },
+            {"type": "content_block_delta", "index": 0, "delta": {"type": "thinking_delta", "thinking": "summary"}},
+            {"type": "content_block_stop", "index": 0},
+            {"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}},
+            {"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": '{"a":1,'}},
+        ]
+        if not interrupted:
+            events.extend(
+                [
+                    {"type": "content_block_stop", "index": 1},
+                    {
+                        "type": "message_delta",
+                        "delta": {"stop_reason": "max_tokens", "stop_sequence": None},
+                        "usage": {"output_tokens": 128_000},
+                    },
+                    {"type": "message_stop"},
+                ]
+            )
+        sse = "".join(f"event: {event['type']}\ndata: {json.dumps(event)}\n\n" for event in events)
+        return httpx.Response(200, text=sse, headers={"Content-Type": "text/event-stream"})
+
+    with anthropic.Anthropic(
+        api_key="test", http_client=httpx.Client(transport=httpx.MockTransport(respond))
+    ) as client:
+        provider._client = client
+        raw = provider._call_api({"type": "object"}, source_path=pdf)
+
+    assert raw["data"] == {"a": 1}
+    assert raw["reasoning_content"] == "summary"
+    assert raw["finish_reason"] == ("stream_interrupted" if interrupted else "max_tokens")
+    assert raw["_cost_complete"] is not interrupted
+    output_tokens = 0 if interrupted else 128_000
+    assert raw["cost_usd"] == pytest.approx((1000 * input_price + output_tokens * output_price) / 1_000_000)
+
+
 def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from extract_bench.inference.limits import ExecutionBudget
     from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider

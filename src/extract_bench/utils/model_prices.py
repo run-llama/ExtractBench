@@ -58,10 +58,11 @@ DEEPSEEK_PEAK_PER_M = {
 
 # Anthropic pricing, USD per 1M tokens: (input, output, cache read, 5m cache write).
 # Every rate is the listed price, not derived from the input price.
-# Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-09-28)
+# Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-12-22)
 ANTHROPIC_PRICING_PER_M: dict[str, tuple[float, float, float, float]] = {
     "claude-fable-5-1": (10.00, 50.00, 0.25, 12.50),
     "claude-fable-5": (10.00, 50.00, 1.00, 12.50),
+    "claude-opus-5-6": (4.00, 20.00, 0.20, 5.00),
     "claude-opus-5-5": (4.00, 20.00, 0.20, 5.00),
     "claude-opus-5": (5.00, 25.00, 0.50, 6.25),
     "claude-opus-4-8": (5.00, 25.00, 0.50, 6.25),
@@ -70,6 +71,7 @@ ANTHROPIC_PRICING_PER_M: dict[str, tuple[float, float, float, float]] = {
     "claude-opus-4-5": (5.00, 25.00, 0.50, 6.25),
     "claude-opus-4-1": (15.00, 75.00, 1.50, 18.75),
     "claude-opus-4": (15.00, 75.00, 1.50, 18.75),
+    "claude-sonnet-5-6": (2.00, 10.00, 0.10, 2.50),
     "claude-sonnet-5-5": (2.00, 10.00, 0.10, 2.50),
     "claude-sonnet-5": (2.00, 10.00, 0.20, 2.50),
     "claude-sonnet-4-6": (3.00, 15.00, 0.30, 3.75),

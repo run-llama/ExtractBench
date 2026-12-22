@@ -26,6 +26,7 @@ uv run extract-bench run <pipeline_name>
 | `gemini_3_6_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
 | `gemini_3_7_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
+| `anthropic_opus_5_6_extract_oneshot_structured_output_file` / `anthropic_sonnet_5_6_extract_oneshot_structured_output_file` | Anthropic | native PDF, streamed JSON schema output, medium effort, 128,000 output tokens |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
 | `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY` and the `openai` extra. |
@@ -36,6 +37,8 @@ uv run extract-bench run <pipeline_name>
 | `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
 | `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
 | `agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Antigravity CLI 1.5.9 | Hydrogen high thinking with page/box citations, same prompt as Gemini CLI; [setup](#coding-agent-setup) |
+| `claude_code_extract_opus_5_6` / `claude_code_extract_sonnet_5_6` | Claude Code CLI | agentic extraction with proxy accounting, [setup](#coding-agent-setup) |
+| `claude_code_extract_opus_5_6_evidence` / `claude_code_extract_sonnet_5_6_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
 | `claude_code_extract_opus_4_8` / `claude_code_extract_opus_5_5` | Claude Code CLI | agentic extraction; proxy accounting; Opus 5.5 needs CLI 2.1.280+; [setup](#coding-agent-setup) |
 | `codex_code_extract_gpt_5_4_low` / `codex_code_extract_gpt_5_5_low` / `codex_code_extract_gpt_5_5_high` | Codex CLI | agentic extraction; cost estimated from token usage; [setup](#coding-agent-setup) |
 | `claude_code_extract_opus_4_8_evidence` / `claude_code_extract_opus_5_5_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
@@ -154,6 +157,8 @@ separately. Set the API key on the controller.
 | pi | `@earendil-works/pi-coding-agent` | `TENCENT_TOKENHUB_API_KEY` |
 | CodeBuddy Code | `@tencent-ai/codebuddy-code` | `TENCENT_TOKENHUB_API_KEY` |
 | Muse Code | `muse` | `META_API_KEY` |
+
+For both direct and Claude Code pipelines, use an `ANTHROPIC_API_KEY` eligible for [Opus 5.6 data retention requirements](https://platform.claude.com/docs/en/models/opus-5-6/overview) when running Opus 5.6.
 
 Use Claude Code 2.1.280 or newer for Opus 5.5. To run Pro, add `--dataset pro`.
 For one document, pass `--file /path/to/document.pdf` with the matching
