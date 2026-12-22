@@ -1,6 +1,8 @@
 """Direct DeepSeek Flash with native document parsing or rendered pages."""
 
 import logging
+from contextlib import ExitStack, suppress
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
@@ -22,7 +24,6 @@ from extract_bench.inference.providers.extract.chat_extract import ChatExtractPr
 from extract_bench.inference.providers.extract.direct_model_utils import page_count
 from extract_bench.inference.providers.extract.input_fitting import fit_input
 from extract_bench.inference.providers.registry import register_provider
-from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.utils.model_prices import DEEPSEEK_BASE_URL, DEEPSEEK_FLASH_MODEL, DEEPSEEK_FLASH_PEAK
 
 # https://api-docs.deepseek.com/quick_start/pricing/ (USD per 1,000 pages)
@@ -67,14 +68,33 @@ class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
     BASE_URL = DEEPSEEK_BASE_URL
     PAGE_DPI = None
 
-    def _extract(self, request: InferenceRequest, path: Path, schema: dict[str, Any]) -> dict[str, Any]:
+    def _extract(self, path: Path, schema: dict[str, Any], cleanup: ExitStack) -> dict[str, Any]:
         if path.suffix.lower() != ".pdf":
-            return super()._extract(request, path, schema)
-        return fit_input(
-            schema, path, self._upload_and_extract, pdf_max_bytes=100 * 1024 * 1024, fit_rejected_input=False
+            return super()._extract(path, schema, cleanup)
+        raw = fit_input(
+            schema,
+            path,
+            partial(self._upload_and_extract, cleanup),
+            pdf_max_bytes=100 * 1024 * 1024,
+            retry_pdf_compression=True,
+            fit_rejected_input=False,
         )
+        # Deletion must not push a timely answer past the deadline. If already
+        # late, preserve the prediction and leave timeout accounting to the runner.
+        with suppress(TimeoutError):
+            execution_budget().complete_inference()
+        return raw
 
-    def _upload_and_extract(self, schema: dict[str, Any], path: Path, compact: bool) -> dict[str, Any]:
+    def _delete_upload(self, file_id: str) -> None:
+        try:
+            # Only the HTTP status matters. A successful DELETE may have no JSON body.
+            self._client.files.with_raw_response.delete(file_id, timeout=10)
+        except APIError:
+            _logger.warning("DeepSeek file deletion failed", exc_info=True)
+
+    def _upload_and_extract(
+        self, cleanup: ExitStack, schema: dict[str, Any], path: Path, compact: bool
+    ) -> dict[str, Any]:
         # https://api-docs.deepseek.com/guides/document_parsing/
         # A successful upload is billable even when chat subsequently fails.
         pages = page_count(path)
@@ -85,6 +105,7 @@ class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
             uploaded = self._client.files.create(
                 file=pdf, purpose=cast(FilePurpose, _PURPOSE), timeout=budget.remaining()
             )
+        cleanup.callback(self._delete_upload, uploaded.id)
         fee = pages * _PARSE_PER_1K / 1000
         metadata = {"purpose": _PURPOSE, "price_per_1k_pages": _PARSE_PER_1K, "num_pages": pages}
         try:
@@ -106,11 +127,6 @@ class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
             if error is exc:
                 raise
             raise error from exc
-        finally:
-            try:
-                self._client.files.delete(uploaded.id, timeout=10)
-            except APIError:
-                _logger.warning("DeepSeek file deletion failed", exc_info=True)
         raw[PARSE_COST_USD] = fee
         raw[EXTRACT_COST_USD] = raw[COST_USD]
         raw[COST_USD] = fee + (raw[COST_USD] or 0)

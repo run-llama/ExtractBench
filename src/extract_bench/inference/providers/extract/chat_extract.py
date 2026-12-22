@@ -6,6 +6,7 @@ import base64
 import os
 import re
 from collections.abc import Mapping
+from contextlib import ExitStack
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -279,7 +280,7 @@ class ChatExtractProvider(Provider):
     def _cached_tokens(self, usage: Any) -> int:
         return int(getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None) or 0)
 
-    def _extract(self, request: InferenceRequest, path: Path, schema: dict[str, Any]) -> dict[str, Any]:
+    def _extract(self, path: Path, schema: dict[str, Any], cleanup: ExitStack) -> dict[str, Any]:
         if self._dpi is not None and path.suffix.lower() == ".pdf":
             pages = render_pages(path, self._dpi, self._max_pages)
             return self._call_api_fitting_context(schema, pages)
@@ -308,13 +309,13 @@ class ChatExtractProvider(Provider):
         if not path.exists():
             raise ProviderPermanentError(f"File not found: {path}")
         try:
-            with execution_budget().activate():
-                raw_output = self._extract(request, path, self._prepare_schema(schema))
+            with execution_budget().activate(), ExitStack() as cleanup:
+                raw_output = self._extract(path, self._prepare_schema(schema), cleanup)
+                completed_at = datetime.now()
         except ProviderError:
             raise
         except Exception as exc:
             raise _extraction_error(self.provider_name, exc) from exc
-        completed_at = datetime.now()
         cost_usd = raw_output[COST_USD]
         num_pages = raw_output["num_pages"] if "num_pages" in raw_output else page_count(path)
         raw_output.setdefault(EXTRACT_COST_USD, cost_usd)

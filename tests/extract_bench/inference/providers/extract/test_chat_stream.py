@@ -3,6 +3,7 @@
 import base64
 import json
 from collections.abc import Iterator
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ pytest.importorskip("openai", reason="runners extra required")
 from openai import APIConnectionError, OpenAI
 from pypdf import PdfReader, PdfWriter
 
+from extract_bench.inference.limits import ExecutionBudget
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import chat_extract
@@ -203,8 +205,18 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
     assert raw.raw_output["truncated"] is (finish_reason != "stop")
 
 
-def test_mistral_retries_size_rejection_with_the_full_compressed_pdf(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize(
+    ("pipeline_name", "key"),
+    [
+        ("mistral_5_flash_extract_oneshot_structured_output_file", "MISTRAL_API_KEY"),
+        ("deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file", "DEEPSEEK_API_KEY"),
+    ],
+)
+def test_size_rejection_retries_with_the_full_compressed_pdf(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    pipeline_name: str,
+    key: str,
 ) -> None:
     pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
     pdf_path = tmp_path / "oversized.pdf"
@@ -216,15 +228,20 @@ def test_mistral_retries_size_rejection_with_the_full_compressed_pdf(
     attempts: list[bytes] = []
 
     def handle(request: httpx.Request) -> httpx.Response:
-        blocks = json.loads(request.content)["messages"][1]["content"]
-        (document,) = (block["document_url"] for block in blocks if block["type"] == "document_url")
-        attempts.append(base64.b64decode(document.split(",", 1)[1], validate=True))
+        if request.url.path == "/files":
+            # The file is the last part of the multipart upload.
+            body = request.content[request.content.index(b"%PDF-") :]
+            attempts.append(body.rsplit(b"\r\n--", 1)[0])
+        else:
+            blocks = json.loads(request.content)["messages"][1]["content"]
+            (document,) = (block["document_url"] for block in blocks if block["type"] == "document_url")
+            attempts.append(base64.b64decode(document.split(",", 1)[1], validate=True))
         return httpx.Response(413, json={"message": "Document too large"})
 
     with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
-        monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
+        monkeypatch.setenv(key, "test-key")
         monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
-        pipeline = get_pipeline("mistral_5_flash_extract_oneshot_structured_output_file")
+        pipeline = get_pipeline(pipeline_name)
         provider = create_provider(pipeline)
         with pytest.raises(ProviderPermanentError, match="Document too large"):
             provider.run_inference(
@@ -321,7 +338,7 @@ def test_malformed_event_after_answer_delta_preserves_partial_json() -> None:
     assert result["stream_error"] is not None
 
 
-@pytest.mark.parametrize("outcome", ["success", "invalid", "missing_usage", "rejected"])
+@pytest.mark.parametrize("outcome", ["success", "invalid", "missing_usage", "rejected", "slow_delete", "empty_delete"])
 def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -334,7 +351,18 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
     writer.write(pdf)
     calls: list[str] = []
 
+    budget = ExecutionBudget()
+    now = datetime(2026, 1, 1)
+
+    class Clock:
+        @staticmethod
+        def now() -> datetime:
+            return now
+
+    monkeypatch.setattr(chat_extract, "datetime", Clock)
+
     def handle(request: httpx.Request) -> httpx.Response:
+        nonlocal now
         calls.append(f"{request.method} {request.url.path}")
         if request.url.path == "/files":
             assert request.content.index(b"rich_layout_recognition") < request.content.index(pdf.read_bytes())
@@ -342,6 +370,11 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
                 200, json={"id": "file-api-test", "object": "file", "purpose": "rich_layout_recognition"}
             )
         if request.method == "DELETE":
+            if outcome == "slow_delete":
+                now += timedelta(seconds=2)
+                budget.cancel()
+            if outcome in ("empty_delete", "invalid"):
+                return httpx.Response(204, headers={"Content-Type": "application/json"})
             return httpx.Response(200, json={"id": "file-api-test", "deleted": True, "object": "file"})
         body = json.loads(request.content)
         assert body["messages"][1]["content"][0] == {"type": "file", "file_id": "file-api-test"}
@@ -354,12 +387,13 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
             return httpx.Response(400, json={"error": {"message": error}})
         assert body["max_tokens"] == 390000
         if outcome == "rejected":
-            return httpx.Response(400, json={"error": {"message": "file rejected"}})
+            return httpx.Response(413, json={"error": {"message": "chat payload rejected"}})
         usage = (
             None
             if outcome == "missing_usage"
             else {"prompt_tokens": 1000, "completion_tokens": 500, "total_tokens": 1500}
         )
+        now += timedelta(seconds=1799)
         answer = "invalid" if outcome == "invalid" else '{"amount":42}'
         event = _event({"index": 0, "delta": {"content": answer}, "finish_reason": "stop"}, usage)
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=event + b"data: [DONE]\n\n")
@@ -374,7 +408,7 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
             "schema_override": {"type": "object", "properties": {"amount": {"type": "integer"}}},
         }
     )
-    with httpx.Client(transport=httpx.MockTransport(handle)) as client:
+    with budget.activate(), httpx.Client(transport=httpx.MockTransport(handle)) as client:
         monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=client, **kwargs))
         provider = create_provider(pipeline)
         if outcome in ("invalid", "rejected"):
@@ -385,11 +419,15 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
             assert cost["known_cost_usd"] == pytest.approx(0.00135 if outcome == "invalid" else 0.00045)
             assert cost["complete"] is (outcome == "invalid")
         else:
-            raw = provider.run_inference(pipeline, request).raw_output
+            result = provider.run_inference(pipeline, request)
+            if outcome == "slow_delete":
+                assert result.latency_in_ms == 1_799_000
+                assert budget.inference_completed and not budget.cancelled.is_set()
+            raw = result.raw_output
             assert raw["data"] == {"amount": 42}
             assert raw["parse_cost_usd"] == pytest.approx(0.00045)
             assert raw["cost_usd"] == pytest.approx(0.00045 if outcome == "missing_usage" else 0.00135)
-            assert raw["_cost_complete"] is (outcome == "success")
+            assert raw["_cost_complete"] is (outcome != "missing_usage")
     assert calls == ["POST /files", "POST /chat/completions", "POST /chat/completions", "DELETE /files/file-api-test"]
 
 
