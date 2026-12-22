@@ -29,7 +29,7 @@ This repository hosts two benchmarks. They share the task, the evaluator, the me
 
 [ExtractBench](#extractbench-leaderboard) · [ExtractBench Pro](#extractbench-pro-leaderboard) · [Submit results](#submitting-results)
 
-Models and prices reflect each provider's official documentation; each system uses its recommended configuration.
+Models and prices reflect each provider's official documentation. For new direct model pipelines, submit the original PDF through the provider's native document interface when supported. Include document processing in latency and cost. See [direct model conventions](docs/pipelines.md#direct-model-api-conventions).
 
 Scores are percentages; costs are USD. The best score in each metric is **bold**; the second-best distinct score is <u>underlined</u>.
 

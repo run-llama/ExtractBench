@@ -26,16 +26,20 @@ uv run extract-bench run <pipeline_name>
 | `gemini_3_6_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
 | `gemini_3_7_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
+| `anthropic_opus_5_6_extract_oneshot_structured_output_file` / `anthropic_sonnet_5_6_extract_oneshot_structured_output_file` | Anthropic | native PDF, streamed JSON schema output, medium effort, 128,000 output tokens |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
+| `glm_5_4_extract_oneshot_structured_output_file` | GLM (Z.ai) | native PDF, JSON object, [default reasoning effort](https://docs.z.ai/api-reference/llm/chat-completion) (`max`), `GLM_ZAI_API_KEY` |
 | `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY` and the `openai` extra. |
-| `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | one-shot vision (rasterized pages), json_object mode, thinking off; uses `DEEPSEEK_API_KEY` |
+| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY` and the `openai` extra. |
+| `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | Historical page-image baseline, JSON object mode, thinking off. Uses `DEEPSEEK_API_KEY` |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
-| `deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text` | DeepSeek (Fireworks) | two-stage text extract |
-| `kimi_k3_extract_oneshot_structured_output_file` | Kimi K3 (Fireworks) | one-shot vision (rasterized pages), json_object mode; uses `FIREWORKS_API_KEY` |
+| `kimi_k3_moonshot_extract_oneshot_structured_output_file` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
 | `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
 | `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
 | `agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Antigravity CLI 1.5.9 | Hydrogen high thinking with page/box citations, same prompt as Gemini CLI; [setup](#coding-agent-setup) |
+| `claude_code_extract_opus_5_6` / `claude_code_extract_sonnet_5_6` | Claude Code CLI | agentic extraction with proxy accounting, [setup](#coding-agent-setup) |
+| `claude_code_extract_opus_5_6_evidence` / `claude_code_extract_sonnet_5_6_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
 | `claude_code_extract_opus_4_8` / `claude_code_extract_opus_5_5` | Claude Code CLI | agentic extraction; proxy accounting; Opus 5.5 needs CLI 2.1.280+; [setup](#coding-agent-setup) |
 | `codex_code_extract_gpt_5_4_low` / `codex_code_extract_gpt_5_5_low` / `codex_code_extract_gpt_5_5_high` | Codex CLI | agentic extraction; cost estimated from token usage; [setup](#coding-agent-setup) |
 | `claude_code_extract_opus_4_8_evidence` / `claude_code_extract_opus_5_5_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
@@ -89,6 +93,21 @@ uv run extract-bench run <pipeline_name>
 
 ### Direct model API conventions
 
+For a new direct model pipeline, use the provider's documented PDF input for that model and endpoint.
+Submit the complete PDF inline or upload it and reference the file in the model request. Prefer a mode
+that retains figures and layout. Include upload, provider-side parsing and inference in the document
+deadline, latency and cost. Record known parsing charges even if generation fails.
+
+If the deployment has no supported PDF input, render pages for a vision model. Record the rendering
+resolution. A separate service that returns text for the client to insert in a prompt is a two-stage
+pipeline. Give changed input representations distinct pipeline names and keep published routes reproducible.
+Never switch representations silently after a rejection.
+
+DeepSeek Flash's native PDF route uses the [Files API](https://api-docs.deepseek.com/guides/files_api/)
+for up to 1,000 pages and 100 MiB. It sends the returned file ID to Chat Completions and requests deletion
+afterward. [Parsing](https://api-docs.deepseek.com/quick_start/pricing/) costs $0.225 per 1,000 pages
+in addition to token charges. The model alias `deepseek-flash` can change over time.
+
 Use a versioned model ID when the API exposes one. Record the serving endpoint, reasoning settings,
 input representation, and pricing basis so a result can be reproduced. Use the provider's available output
 window. Leave the token cap unset when the server uses the available window, or request its documented
@@ -98,6 +117,12 @@ Stream OpenAI-compatible Chat Completions via the shared `read_chat_stream` help
 usage where the API requires it. Keep answer text and reasoning separate, and preserve the finish reason,
 partial answer, and reported usage on stream interruption. Record the bill before validating the answer.
 Missing usage leaves cost unknown.
+
+For GLM-5.3 Flash and GLM-5.4, the runner saves each streamed answer in `traces/model_responses/`
+before JSON recovery. Each `*.response.json` contains the example ID and the assembled completion,
+including reasoning when returned. Its `*.response.wire.jsonl.gz` companion contains the original
+stream chunks with timestamps and the example ID, including when generation times out. Keep both private
+when they contain document data.
 
 Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
 
@@ -115,7 +140,7 @@ cp .env.example .env
 
 ### Oversized PDF preflight
 
-Mistral and Gemini losslessly compress PDFs over 50 MB before upload. First-party OpenAI Responses
+DeepSeek native PDF uses lossless compression above 100 MiB. Mistral and Gemini do so above 50 MB. First-party OpenAI Responses
 does so at 50 MB or above. An explicit byte-size rejection on the original PDF can trigger one
 compression retry, including on OpenAI-compatible gateways. Compression and verification count
 toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
@@ -139,6 +164,8 @@ separately. Set the API key on the controller.
 | pi | `@earendil-works/pi-coding-agent` | `TENCENT_TOKENHUB_API_KEY` |
 | CodeBuddy Code | `@tencent-ai/codebuddy-code` | `TENCENT_TOKENHUB_API_KEY` |
 | Muse Code | `muse` | `META_API_KEY` |
+
+For both direct and Claude Code pipelines, use an `ANTHROPIC_API_KEY` eligible for [Opus 5.6 data retention requirements](https://platform.claude.com/docs/en/models/opus-5-6/overview) when running Opus 5.6.
 
 Use Claude Code 2.1.280 or newer for Opus 5.5. To run Pro, add `--dataset pro`.
 For one document, pass `--file /path/to/document.pdf` with the matching

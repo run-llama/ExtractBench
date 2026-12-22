@@ -8,6 +8,7 @@ import os
 import re
 from collections.abc import Mapping
 from datetime import datetime
+from json import JSONDecodeError
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ from extract_bench.inference.cost_contract import (
     RAW_COST_COMPLETE,
     USAGE,
 )
-from extract_bench.inference.limits import execution_budget
+from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -34,6 +35,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     DEFAULT_USER_INSTRUCTION,
     IMAGE_EXTENSIONS,
     add_additional_properties_false,
+    enforce_response_deadline,
     force_all_properties_required,
     normalize_extract_result,
     page_count,
@@ -45,16 +47,15 @@ from extract_bench.inference.providers.extract.parsed_text_source import (
     ParseTextSource,
     create_parse_text_source,
 )
-from extract_bench.inference.providers.extract.response_json import parse_model_json
+from extract_bench.inference.providers.extract.response_json import STREAM_INTERRUPTED, parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import ANTHROPIC_PRICING_PER_M
 
-_ANTHROPIC_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float]] = {
-    "claude-haiku-4-5": (1.00, 5.00),
-    "claude-sonnet-4-6": (3.00, 15.00),
-    "claude-opus-4-8": (5.00, 25.00),
+_ANTHROPIC_EXTRACT_PRICING_PER_M = {
+    model: (base, output) for model, (base, output, _, _) in ANTHROPIC_PRICING_PER_M.items()
 }
 
 
@@ -160,6 +161,7 @@ class AnthropicDirectExtractProvider(Provider):
         # The Messages API requires max_tokens. Haiku 4.5 supports 64,000 output tokens.
         default_output = 64_000 if self._model == self.DEFAULT_MODEL else 8192
         self._max_tokens: int = int(self.base_config.get("max_tokens", default_output))
+        self._stream: bool = self.base_config.get("stream", False)
         self._thinking = self.base_config.get("thinking")
         self._effort = self.base_config.get("effort")
 
@@ -171,9 +173,9 @@ class AnthropicDirectExtractProvider(Provider):
             if self._input_mode == "parsed_text"
             else None
         )
-        # Opus 4.7+, Opus 5 and Fable 5 reject temperature at non-default values (400).
+        # Opus 4.7+, Sonnet 5 and Fable 5 reject temperature at non-default values (400).
         self._supports_temperature = not self._model.startswith(
-            ("claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-fable-5")
+            ("claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-fable-5")
         )
         default_input_price_per_1m, default_output_price_per_1m = self._pricing_for_model(self._model)
         self._input_price_per_1m: float = float(self.base_config.get("input_price_per_1m", default_input_price_per_1m))
@@ -292,6 +294,45 @@ class AnthropicDirectExtractProvider(Provider):
             else None
         )
 
+    def _stream_message(self, budget: ExecutionBudget, **kwargs: Any) -> tuple[Any, Exception | None]:
+        import anthropic
+
+        response = None
+        with self._client.messages.stream(**kwargs) as stream:
+            try:
+                for _ in stream:
+                    response = stream.current_message_snapshot
+                    budget.remaining()
+            except (anthropic.APIError, httpx.TransportError, JSONDecodeError, TimeoutError) as exc:
+                # message_start can carry billable input before any generated content.
+                return response, exc
+        return response, None
+
+    @staticmethod
+    def _stream_evidence(response: Any, error: Exception | None) -> dict[str, Any]:
+        blocks = response.content if response is not None else []
+        reasoning = "".join(block.thinking for block in blocks if block.type == "thinking")
+        generated = reasoning != "" or any(
+            (block.type == "text" and block.text != "")
+            or block.type == "redacted_thinking"
+            or (block.type == "thinking" and getattr(block, "signature", "") != "")
+            for block in blocks
+        )
+        if not generated and getattr(response, "stop_reason", None) is None:
+            # Anthropic can report errors inside an HTTP 200 event stream.
+            match getattr(error, "body", None):
+                case {"error": {"type": "overloaded_error" | "api_error" | "rate_limit_error" | "timeout_error"}}:
+                    raise ProviderTransientError(f"Anthropic stream failed before output: {error}") from error
+                case {"error": {"type": str()}}:
+                    raise ProviderPermanentError(f"Anthropic stream failed before output: {error}") from error
+            if error is not None:
+                raise ProviderTransientError(f"Anthropic stream interrupted before output: {error}") from error
+            raise ProviderTransientError("Anthropic stream closed before output")
+        return {
+            "reasoning_content": reasoning or None,
+            "stream_error": (str(error) or type(error).__name__) if error is not None else None,
+        }
+
     def _call_api(
         self,
         schema: dict[str, Any],
@@ -318,16 +359,18 @@ class AnthropicDirectExtractProvider(Provider):
             "output_config": self._output_config(schema),
             **self._extra_kwargs(),
         }
-        messages = self._client.beta.messages if use_pdf_beta else self._client.messages
-        if use_pdf_beta:
-            kwargs["betas"] = ["pdfs-2024-09-25"]
 
-        def send() -> Any:
+        def send() -> tuple[Any, Exception | None]:
             remaining = budget.remaining()
-            return messages.create(timeout=httpx.Timeout(remaining, connect=min(5.0, remaining)), **kwargs)
+            timeout = httpx.Timeout(remaining, connect=min(5.0, remaining))
+            if self._stream:
+                return self._stream_message(budget, timeout=timeout, **kwargs)
+            if use_pdf_beta:
+                return self._client.beta.messages.create(timeout=timeout, betas=["pdfs-2024-09-25"], **kwargs), None
+            return self._client.messages.create(timeout=timeout, **kwargs), None
 
         try:
-            response = send()
+            response, stream_error = send()
         except Exception as exc:
             # A combined input + output rejection can leave room for a shorter answer.
             counts = re.search(r"(\d+) \+ (\d+) > (\d+)", str(exc))
@@ -337,9 +380,15 @@ class AnthropicDirectExtractProvider(Provider):
             if not 0 < available < self._max_tokens:
                 raise
             kwargs["max_tokens"] = available
-            response = send()
+            response, stream_error = send()
 
+        stop_reason = getattr(response, "stop_reason", None)
         usage = self._usage_from_response(response)
+        if self._stream and stop_reason is None:
+            # message_start carries a provisional output count. Only message_delta finalizes it.
+            stop_reason = STREAM_INTERRUPTED
+            usage.pop("output_tokens", None)
+            usage.pop("total_tokens", None)
         cost_usd = self._estimate_extract_cost_usd(usage)
         response_id = getattr(response, "id", None)
         accounting = record_response_cost(
@@ -349,7 +398,10 @@ class AnthropicDirectExtractProvider(Provider):
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
         )
         with preserve_cost_on_error({**accounting, USAGE: usage}):
-            stop_reason = getattr(response, "stop_reason", None)
+            evidence = {}
+            if self._stream:
+                enforce_response_deadline(budget)
+                evidence = self._stream_evidence(response, stream_error)
             if stop_reason == "refusal":
                 raise ProviderPermanentError(f"Anthropic extraction stopped before schema output: {stop_reason}")
 
@@ -358,7 +410,7 @@ class AnthropicDirectExtractProvider(Provider):
                 parsed = {"data": parsed_output, "finish_reason": stop_reason}
             else:
                 raw_text = self._text_from_response(response)
-                parsed = parse_model_json(raw_text, stop_reason, usage=usage)
+                parsed = parse_model_json(raw_text, stop_reason, usage=usage, stream_evidence=evidence)
             return {
                 **accounting,
                 **parsed,
@@ -424,7 +476,7 @@ class AnthropicDirectExtractProvider(Provider):
                 raise ProviderPermanentError(
                     "Anthropic structured-output rejected the schema due to grammar-compiler "
                     "limits (max 24 optional and 16 union-typed properties per object). "
-                    "This schema is too large for Haiku direct extract; consider migrating to "
+                    "This schema is too large for Anthropic direct extract; consider migrating to "
                     f"tool-use input schemas. Original error: {e}"
                 ) from e
             if is_transient(e):

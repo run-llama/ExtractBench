@@ -168,6 +168,23 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
+    for family in ("opus", "sonnet"):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"anthropic_{family}_5_6_extract_oneshot_structured_output_file",
+                provider_name="anthropic_extract",
+                config={
+                    "model": f"claude-{family}-5-6",
+                    "max_tokens": 128_000,
+                    "thinking": {"type": "adaptive", "display": "summarized"},
+                    "effort": "medium",
+                    "stream": True,
+                    "additional_properties_false": True,
+                    "all_properties_required": True,
+                },
+            )
+        )
+
     # GLM-5.3-flash (z.ai): the raw document goes straight to the VLM in a
     # file_url block over the OpenAI-compatible chat API; structured output via
     # response_format=json_object with the schema in the prompt.
@@ -177,7 +194,23 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.3-flash",
+                "capture_response": True,
                 "additional_properties_false": True,
+            },
+        )
+    )
+
+    register_fn(
+        _pipeline_spec(
+            pipeline_name="glm_5_4_extract_oneshot_structured_output_file",
+            provider_name="glm_zai_extract",
+            config={
+                "model": "glm-5.4",
+                "capture_response": True,
+                "additional_properties_false": True,
+                "temperature": 1.0,
+                # Pin the documented Z.ai default for the benchmark baseline.
+                "reasoning_effort": "max",
             },
         )
     )
@@ -195,42 +228,22 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             )
         )
 
-    # DeepSeek-V4.1-Flash: rasterize the document once, then send every page
-    # image in one OpenAI-compatible Chat Completions request (its image input
-    # takes JPEG/PNG/GIF/WebP only -- there is no PDF content block). Structured
-    # output uses response_format=json_object with the schema in the prompt;
-    # DeepSeek has no strict json_schema response format. Thinking is on by
-    # default and is disabled here, so the model answers with the JSON directly
-    # instead of spending the max_tokens budget on a chain of thought first.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="deepseek_v4_1_flash_extract_oneshot_structured_output_file",
-            provider_name="deepseek_oneshot_extract",
-            config={
-                "model": "deepseek-flash",
-                "additional_properties_false": True,
-                "thinking": "disabled",
-                "dpi": 150,
-            },
+    # Keep the historical image route reproducible alongside native file parsing.
+    for route, provider, options in (
+        ("native_pdf_", "deepseek_pdf_extract", {"thinking": "enabled"}),
+        ("", "deepseek_oneshot_extract", {"thinking": "disabled", "dpi": 150}),
+    ):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"deepseek_v4_1_flash_{route}extract_oneshot_structured_output_file",
+                provider_name=provider,
+                config={
+                    "model": "deepseek-flash",
+                    "additional_properties_false": True,
+                    **options,
+                },
+            )
         )
-    )
-
-    # GLM-5.3-Flash served by DeepInfra: rasterize the document once, then send
-    # every page image in one OpenAI-compatible Chat Completions request.
-    # Structured output uses response_format=json_object with the schema in the
-    # prompt. A separate pipeline from the z.ai row above so the two vendors'
-    # numbers stay distinguishable (``DEEPINFRA_API_KEY``).
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="glm_5_3_flash_deepinfra_extract_oneshot_structured_output_file",
-            provider_name="glm_deepinfra_extract",
-            config={
-                "model": "zai-org/GLM-5.3-Flash",
-                "additional_properties_false": True,
-                "dpi": 150,
-            },
-        )
-    )
 
     # =========================================================================
     # Two-stage baselines (LlamaParse agentic markdown -> text extract)
@@ -276,22 +289,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
                 },
             )
         )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="deepseek_v4_pro_extract_twostage_parse_agentic_structured_output_text",
-            provider_name="deepseek_extract",
-            config={
-                "model": "accounts/fireworks/models/deepseek-v4-pro",
-                "base_url": "https://api.fireworks.ai/inference/v1",
-                "input_mode": "parsed_text",
-                "thinking_type": "disabled",
-                # Fireworks fits the requested output to the remaining 1M context.
-                "max_tokens": 1_048_576,
-                "max_cost_usd": 5.00,
-            },
-        )
-    )
 
     # =========================================================================
     # Coding agents driving extraction (agentic CLI loops)
@@ -358,6 +355,17 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             config={"model": "claude-sonnet-5-5", "evidence_mode": True},
         )
     )
+
+    for family in ("opus", "sonnet"):
+        for evidence in (False, True):
+            suffix = "_evidence" if evidence else ""
+            register_fn(
+                _pipeline_spec(
+                    pipeline_name=f"claude_code_extract_{family}_5_6{suffix}",
+                    provider_name="claude_code_extract",
+                    config={"model": f"claude-{family}-5-6", "evidence_mode": evidence},
+                )
+            )
 
     for _model_slug, _model, _reasoning_effort in (
         ("gpt_5_4", "gpt-5.4", "low"),
@@ -751,318 +759,49 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
-    # One-shot structured output through a self-hosted vLLM vision model, the
-    # same contract as the *_oneshot_structured_output_file cloud pipelines.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_6_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.6-35b-a3b-fp8",
-                "endpoint_env_var": "QWEN35_SERVER_URL",
-                "additional_properties_false": True,
-                "structured_output": False,
-            },
+    # vLLM uses page images. The smaller 100 DPI inputs bound raster memory on
+    # long scans. Keep JSON object mode because grammar compilation for large
+    # schemas can stall the server. Each deployment supplies its own URL.
+    for prefix, model, endpoint, dpi in (
+        ("qwen3_6_35b_a3b_fp8", "qwen3.6-35b-a3b-fp8", "QWEN35_SERVER_URL", 150),
+        ("gemma4_26b", "gemma-4-26b-a4b", "GEMMA4_SERVER_URL", 100),
+        ("nuextract_2_8b", "nuextract-2-8b", "NUEXTRACT2_SERVER_URL", 150),
+        ("internvl3_5_8b", "internvl3-5-8b", "INTERNVL35_8B_SERVER_URL", 100),
+        ("internvl3_5_14b", "internvl3-5-14b", "INTERNVL35_14B_SERVER_URL", 100),
+        ("minicpm_v_4_5", "minicpm-v-4-5", "MINICPM_V_SERVER_URL", 100),
+        ("qwen3_5_35b_a3b_fp8", "qwen3.5-35b-a3b-fp8", "QWEN3_5_35B_SERVER_URL", 150),
+        ("qwen3_5_9b", "qwen3.5-9b", "QWEN3_5_9B_SERVER_URL", 150),
+        ("gemma4_e4b", "gemma-4-e4b", "GEMMA4_E4B_SERVER_URL", 100),
+        ("gemma4_e2b", "gemma-4-e2b", "GEMMA4_E2B_SERVER_URL", 100),
+        ("kimi_vl_a3b", "kimi-vl-a3b-instruct", "KIMI_VL_SERVER_URL", 100),
+        ("glm_4_6v_flash", "glm-4.6v-flash", "GLM_4_6V_SERVER_URL", 100),
+        ("qwen3_8_27b_fp8", "qwen3.8-27b-fp8", "QWEN3_8_27B_SERVER_URL", 150),
+        ("qwen3_8_flash_next_fp8", "qwen3.8-flash-next-fp8", "QWEN3_8_FLASH_NEXT_SERVER_URL", 150),
+        ("qwen3_5_2b", "qwen3.5-2b", "QWEN3_5_2B_SERVER_URL", 150),
+        ("qwen3_5_0_8b", "qwen3.5-0.8b", "QWEN3_5_0_8B_SERVER_URL", 150),
+        ("gemma4_12b", "gemma-4-12b", "GEMMA4_12B_SERVER_URL", 100),
+        ("qwen3_5_4b", "qwen3.5-4b", "QWEN3_5_4B_SERVER_URL", 150),
+    ):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"{prefix}_vllm_extract_oneshot_structured_output_file",
+                provider_name="vllm_extract",
+                config={
+                    "model": model,
+                    "endpoint_env_var": endpoint,
+                    "additional_properties_false": True,
+                    "structured_output": False,
+                    **({"dpi": dpi} if dpi != 150 else {}),
+                },
+            )
         )
-    )
 
+    # Moonshot's file-extract returns text for a second stage. Use page images for one-shot vision.
     register_fn(
         _pipeline_spec(
-            pipeline_name="gemma4_26b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "gemma-4-26b-a4b",
-                "endpoint_env_var": "GEMMA4_SERVER_URL",
-                "additional_properties_false": True,
-                # 100 instead of the provider's 150 default: a letter page is
-                # 850x1100 rather than 1275x1650, so 2.25x fewer pixels to
-                # rasterize, base64, and ship. Long scanned documents were
-                # exhausting a memory-limited runner and taking long enough that
-                # the endpoint expired the request.
-                "dpi": 100,
-                # json_object (not full-schema guided decoding): the extract schemas
-                # are large enough that xgrammar's per-step mask compute starves the
-                # GPU (~1.5 tok/s at concurrency). json_object keeps syntactic-JSON
-                # enforcement + schema-in-prompt without the heavy grammar.
-                "structured_output": False,
-            },
-        )
-    )
-
-    # Additional open-weight VLMs, same one-shot vLLM contract as qwen/gemma
-    # above (rasterize pages -> schema in prompt -> json_object). Each reads its
-    # own deployment URL from the env var named below.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="nuextract_2_8b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "nuextract-2-8b",
-                # numind/NuExtract-2.0-8B (Qwen2.5-VL extraction tune). 128k ctx.
-                "endpoint_env_var": "NUEXTRACT2_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                # json_object (not full-schema guided decoding): compiling a
-                # full-schema grammar for the large extract schemas starves the
-                # GPU. Same reasoning as the gemma4 pipeline above.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="internvl3_5_8b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "internvl3-5-8b",
-                # OpenGVLab/InternVL3_5-8B (InternVLChatModel).
-                "endpoint_env_var": "INTERNVL35_8B_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="internvl3_5_14b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "internvl3-5-14b",
-                # OpenGVLab/InternVL3_5-14B (InternVLChatModel).
-                "endpoint_env_var": "INTERNVL35_14B_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="minicpm_v_4_5_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "minicpm-v-4-5",
-                # openbmb/MiniCPM-V-4_5 (MiniCPMV).
-                "endpoint_env_var": "MINICPM_V_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_5_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.5-35b-a3b-fp8",
-                # Qwen/Qwen3.5-35B-A3B (served as the FP8 checkpoint,
-                # Qwen/Qwen3.5-35B-A3B-FP8). YaRN-extended ~1M context.
-                "endpoint_env_var": "QWEN3_5_35B_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                # json_object (not full-schema guided decoding): compiling a
-                # full-schema grammar for the large extract schemas starves the
-                # GPU. Same reasoning as the gemma4 pipeline above.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_5_9b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.5-9b",
-                # Qwen/Qwen3.5-9B (dense).
-                "endpoint_env_var": "QWEN3_5_9B_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemma4_e4b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "gemma-4-e4b",
-                # google/gemma-4-E4B-it.
-                "endpoint_env_var": "GEMMA4_E4B_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemma4_e2b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "gemma-4-e2b",
-                # google/gemma-4-E2B-it.
-                "endpoint_env_var": "GEMMA4_E2B_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="kimi_vl_a3b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "kimi-vl-a3b-instruct",
-                # moonshotai/Kimi-VL-A3B-Instruct. 131k native context.
-                "endpoint_env_var": "KIMI_VL_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    # GLM-4.6V-Flash is a GLM-V thinking model; the server keeps the final
-    # answer as message.content (reasoning is separated out).
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="glm_4_6v_flash_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "glm-4.6v-flash",
-                # zai-org/GLM-4.6V-Flash. 131k native context.
-                "endpoint_env_var": "GLM_4_6V_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_8_27b_fp8_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.8-27b-fp8",
-                # Qwen/Qwen3.8-27B (served as the FP8 checkpoint,
-                # Qwen/Qwen3.8-27B-FP8).
-                "endpoint_env_var": "QWEN3_8_27B_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_8_flash_next_fp8_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.8-flash-next-fp8",
-                # Qwen3.8-Flash-Next (served as the FP8 checkpoint).
-                "endpoint_env_var": "QWEN3_8_FLASH_NEXT_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on self-hosted GPUs.
-                # json_object (not xgrammar): compiling a grammar for the large
-                # extract schemas hangs the endpoint (the server drops the request).
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_5_2b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.5-2b",
-                # Qwen/Qwen3.5-2B (dense).
-                "endpoint_env_var": "QWEN3_5_2B_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_5_0_8b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.5-0.8b",
-                # Qwen/Qwen3.5-0.8B (dense).
-                "endpoint_env_var": "QWEN3_5_0_8B_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemma4_12b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "gemma-4-12b",
-                # google/gemma-4-12B-it.
-                "endpoint_env_var": "GEMMA4_12B_SERVER_URL",
-                "additional_properties_false": True,
-                "dpi": 100,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="qwen3_5_4b_vllm_extract_oneshot_structured_output_file",
-            provider_name="vllm_extract",
-            config={
-                "model": "qwen3.5-4b",
-                # Qwen/Qwen3.5-4B (dense).
-                "endpoint_env_var": "QWEN3_5_4B_SERVER_URL",
-                "additional_properties_false": True,
-                # Long documents decode for a while on small self-hosted GPUs.
-                "structured_output": False,
-            },
-        )
-    )
-
-    # Kimi K3 one-shot vision extract via Fireworks. Unlike the self-hosted vLLM
-    # one-shots above, Kimi is a hosted cloud VLM on Fireworks' OpenAI-compatible
-    # API (kimi_extract provider). Pages are rasterized and sent as images in one
-    # call; output is json_object because Kimi does not honor json_schema guided
-    # decoding on Fireworks, and Fireworks rejects PDF file inputs.
-    # Fireworks fits the output budget to the remaining context after tokenization.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="kimi_k3_extract_oneshot_structured_output_file",
-            provider_name="kimi_extract",
-            config={
-                "model": "accounts/fireworks/models/kimi-k3",
-                "additional_properties_false": True,
-            },
+            pipeline_name="kimi_k3_moonshot_extract_oneshot_structured_output_file",
+            provider_name="kimi_moonshot_extract",
+            config={"model": "kimi-k3", "reasoning_effort": "max", "additional_properties_false": True},
         )
     )
 
