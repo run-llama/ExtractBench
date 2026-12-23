@@ -868,7 +868,7 @@ class ParseurProvider(Provider):
             "schema_hash": schema_hash,
             "ai_engine": self._ai_engine,
             "conversion": conversion,
-            "num_pages": page_count(file_path),
+            "num_pages": page_count(file_path, known_pages=request.num_pages),
         }
 
         self._attach_cost_stats(raw_output)

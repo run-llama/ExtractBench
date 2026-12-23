@@ -12,6 +12,7 @@ _DATASET_COLUMNS = frozenset(
         "id",
         "category",
         "pdf",
+        "num_pages",
         "data_schema",
         "expected_output",
         _FIELD_RULES,

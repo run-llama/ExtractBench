@@ -162,6 +162,7 @@ def load_test_case(
         test_id=test_id,
         group=group,
         file_path=file_path,
+        num_pages=test_config.get("num_pages"),
         tags=all_tags,
         schema=data_schema,
         config=test_config.get("config"),

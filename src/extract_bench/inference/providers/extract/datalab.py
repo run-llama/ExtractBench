@@ -175,12 +175,17 @@ class DatalabExtractProvider(Provider):
         if not math.isfinite(self._poll_interval) or self._poll_interval <= 0:
             raise ProviderConfigError("poll_interval must be positive and finite")
 
-    async def _extract_pdf_async(self, pdf_path: str, schema: dict[str, Any]) -> dict[str, Any]:
+    async def _extract_pdf_async(
+        self,
+        pdf_path: str,
+        schema: dict[str, Any],
+        *,
+        num_pages: int | None = None,
+    ) -> dict[str, Any]:
         """Call Datalab Extract and return the full response as a plain dict."""
         raw_response: dict[str, Any] = {}
         try:
             extraction_started = time.perf_counter()
-            pdf_page_count = _read_pdf_page_count(pdf_path)
             options = ExtractOptions(
                 page_schema=json.dumps(_fast_request_schema(schema) if self._extraction_mode == "fast" else schema),
                 citation_granularity="phrase",
@@ -208,7 +213,9 @@ class DatalabExtractProvider(Provider):
 
             extraction_latency_ms = (time.perf_counter() - extraction_started) * 1000
             raw_response = dataclasses.asdict(result)
-            page_count = _coerce_positive_page_count(raw_response.get("page_count")) or pdf_page_count
+            page_count = _coerce_positive_page_count(raw_response.get("page_count"))
+            if page_count is None:
+                page_count = num_pages if num_pages is not None else _read_pdf_page_count(pdf_path)
             if page_count is not None:
                 raw_response["page_count"] = page_count
             if self._extraction_mode is not None:
@@ -297,7 +304,11 @@ class DatalabExtractProvider(Provider):
         try:
             raw_output = asyncio.run(
                 execution_budget().run_async(
-                    self._extract_pdf_async(pdf_path=str(file_path), schema=request.schema_override)
+                    self._extract_pdf_async(
+                        pdf_path=str(file_path),
+                        schema=request.schema_override,
+                        num_pages=request.num_pages,
+                    )
                 )
             )
 

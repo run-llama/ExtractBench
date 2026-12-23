@@ -490,7 +490,11 @@ class AnthropicDirectExtractProvider(Provider):
         extract_cost_usd = self._estimate_extract_cost_usd(usage)
         raw_output[RAW_COST_COMPLETE] = "input_tokens" in usage and "output_tokens" in usage
         cost_usd = extract_cost_usd
-        num_pages = parsed_doc.num_pages if parsed_doc and parsed_doc.num_pages > 0 else page_count(file_path)
+        num_pages = (
+            parsed_doc.num_pages
+            if parsed_doc and parsed_doc.num_pages > 0
+            else page_count(file_path, known_pages=request.num_pages)
+        )
         if parsed_doc is not None:
             cost_usd = parsed_doc.add_extract_cost(raw_output)
             raw_output[EXTRACT_COST_USD] = extract_cost_usd

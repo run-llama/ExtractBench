@@ -11,6 +11,14 @@ Omit the flag to preserve discovery order. Each inference output directory saves
 `_submission_order.json` with the seed and ordered IDs; cached results are still
 skipped normally. Parallel requests can complete in a different order.
 
+## Source page counts
+
+ExtractBench reads `num_pages` from the dataset row or local `.test.json` file.
+This positive integer counts every physical PDF page, including blank pages.
+When present, it replaces the PDF counting step for admission and provider
+cost estimates. If you replace the PDF, update or remove this field.
+Provider-reported usage and billed pages still take precedence for pricing.
+
 ## Limit concurrent source pages
 
 With the `local` (or `runners`) extra installed, add `--max_concurrent_pages 100`

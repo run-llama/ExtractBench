@@ -2,16 +2,20 @@ import asyncio
 import json
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 
+from extract_bench.data.download import _write_sidecar
+from extract_bench.data.release_annotations import sanitize_release_row
 from extract_bench.inference.cli import InferenceCLI
 from extract_bench.inference.page_budget import PageBudget
 from extract_bench.inference.runner import InferenceRunner
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductType
+from extract_bench.test_cases.loader import load_test_case
 
 pymupdf = pytest.importorskip("pymupdf")
 
@@ -414,5 +418,40 @@ def test_resume_archives_previous_admission_sessions(tmp_path):
         archives = list((tmp_path / "_admission_history").iterdir())
         assert len(archives) == 2
         assert {(d / "_admission_events.jsonl").read_bytes() for d in archives} == {first_events, interrupted}
+    finally:
+        runner.shutdown()
+
+
+def test_release_count_reaches_admission_and_provider_without_opening_pdf(tmp_path: Path) -> None:
+    from extract_bench.inference.providers.extract.direct_model_utils import page_count
+
+    source = tmp_path / "docs/short/document.pdf"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"must not be parsed")
+    row = {
+        "category": "short",
+        "pdf": "docs/short/document.pdf",
+        "num_pages": 7,
+        "data_schema": '{"type":"object"}',
+        "expected_output": "{}",
+    }
+    sanitize_release_row(row)
+    _write_sidecar(row, tmp_path, tmp_path)
+    case = load_test_case(tmp_path / source.name)
+    assert case is not None
+    spec = PipelineSpec(pipeline_name="test", provider_name="test", product_type=ProductType.EXTRACT)
+    runner = InferenceRunner(
+        provider=object(),
+        pipeline=spec,
+        output_dir=tmp_path,
+        max_concurrent_pages=10,
+        use_rich=False,
+    )
+    try:
+        with patch.object(runner, "_run_provider_inference", side_effect=RuntimeError("stop")) as run:
+            asyncio.run(runner.run_test_cases([case], ProductType.EXTRACT))
+        request = run.call_args.args[0]
+        assert page_count(Path(request.source_file_path), known_pages=request.num_pages) == 7
+        assert events(tmp_path)[0]["pages"] == 7
     finally:
         runner.shutdown()
