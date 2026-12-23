@@ -1418,12 +1418,12 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'openweights'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'runners'", specifier = ">=10.0.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
-    { name = "pypdf", marker = "extra == 'anthropic'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'datalab'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'google'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'openai'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'openweights'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'runners'", specifier = ">=6.4.0" },
+    { name = "pypdf", marker = "extra == 'anthropic'", specifier = ">=7.4.2" },
+    { name = "pypdf", marker = "extra == 'datalab'", specifier = ">=7.4.2" },
+    { name = "pypdf", marker = "extra == 'google'", specifier = ">=7.4.2" },
+    { name = "pypdf", marker = "extra == 'openai'", specifier = ">=7.4.2" },
+    { name = "pypdf", marker = "extra == 'openweights'", specifier = ">=7.4.2" },
+    { name = "pypdf", marker = "extra == 'runners'", specifier = ">=7.4.2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "python-dateutil", specifier = ">=2.9.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
@@ -2484,11 +2484,11 @@ wheels = [
 
 [[package]]
 name = "pypdf"
-version = "6.8.0"
+version = "7.4.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b4/a3/e705b0805212b663a4c27b861c8a603dba0f8b4bb281f96f8e746576a50d/pypdf-6.8.0.tar.gz", hash = "sha256:cb7eaeaa4133ce76f762184069a854e03f4d9a08568f0e0623f7ea810407833b", size = 5307831, upload-time = "2026-03-09T13:37:40.591Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/34/eb/29d0fc2724ebf0d78be78e6d3f48b2eb3bb44440136b666a0becc2ce99b9/pypdf-7.4.2.tar.gz", hash = "sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59", size = 7301874, upload-time = "2026-12-19T09:25:11.256Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/8c/ec/4ccf3bb86b1afe5d7176e1c8abcdbf22b53dd682ec2eda50e1caadcf6846/pypdf-6.8.0-py3-none-any.whl", hash = "sha256:2a025080a8dd73f48123c89c57174a5ff3806c71763ee4e49572dc90454943c7", size = 332177, upload-time = "2026-03-09T13:37:38.774Z" },
+    { url = "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl", hash = "sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7", size = 441183, upload-time = "2026-12-19T09:25:08.781Z" },
 ]
 
 [[package]]

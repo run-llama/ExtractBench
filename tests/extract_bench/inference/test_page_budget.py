@@ -204,10 +204,10 @@ def test_invalid_budget_rejected(tmp_path, pages):
         PageBudget([], 8, pages, tmp_path)
 
 
-def test_unreadable_pdf_fails_before_any_submission(tmp_path):
+def test_invalid_header_fails_before_submission_even_with_readable_pages(tmp_path: Path) -> None:
     cases = pdf_cases(tmp_path, [1])
     bad = tmp_path / "bad.pdf"
-    bad.write_text("not a PDF")
+    bad.write_bytes(cases[0].file_path.read_bytes().replace(b"%PDF-", b"%BAD-", 1))
     with pytest.raises(ValueError, match="bad.pdf"):
         PageBudget([(cases[0].test_id, cases[0].file_path), ("bad", bad)], 8, 100, tmp_path)
     assert not (tmp_path / "_admission_events.jsonl").exists()

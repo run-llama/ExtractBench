@@ -15,8 +15,9 @@ skipped normally. Parallel requests can complete in a different order.
 
 With `pypdf` installed (included in `runners`), add `--max_concurrent_pages 100`
 alongside `--max_concurrent 8` to bound both documents and source PDF pages.
-The default is no page limit. Before submitting any documents, the runner checks
-that each PDF opens without a password and has at least one page.
+The default is no page limit. With a page limit, the runner counts pages using
+`pypdf` in strict mode before submitting any documents. The run stops if a PDF
+requires a password, has no pages, or fails strict parsing.
 
 Admission follows input order (or the seeded shuffle). It waits for the next
 PDF to fit rather than backfilling smaller PDFs. A PDF larger than the page

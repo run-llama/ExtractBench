@@ -41,7 +41,7 @@ class PageBudget:
             if path.suffix.lower() != ".pdf":
                 raise ValueError(f"Page admission requires PDF input: {path}")
             try:
-                with path.open("rb") as stream, PdfReader(stream) as pdf:
+                with path.open("rb") as stream, PdfReader(stream, strict=True) as pdf:
                     if pdf.is_encrypted and pdf.decrypt("") == PasswordType.NOT_DECRYPTED:
                         raise ValueError(f"Page admission requires a PDF readable without a password: {path}")
                     pages = len(pdf.pages)
