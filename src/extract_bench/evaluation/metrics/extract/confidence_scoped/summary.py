@@ -515,14 +515,7 @@ def confidence_signal_coverage_summary(
         "coverage_scope": coverage_scope,
     }
     if expected_output is not None:
-        result[AUGRC_GROUPS] = augrc_groups(
-            value_cells,
-            emitted_paths,
-            signals,
-            prefix,
-            expected_output,
-            data_schema=data_schema,
-        )
+        result[AUGRC_GROUPS] = augrc_groups(value_cells, emitted_paths, signals, prefix)
     return result
 
 
