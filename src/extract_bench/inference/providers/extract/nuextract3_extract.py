@@ -448,6 +448,8 @@ class NuExtract3ExtractProvider(Provider):
         - api_key_env (str, default="VLLM_API_KEY"): env var for the API key.
     """
 
+    PAGE_DPI = 150
+
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
         super().__init__(provider_name, base_config)
 
@@ -468,7 +470,7 @@ class NuExtract3ExtractProvider(Provider):
 
         self._model = self.base_config.get("model", DEFAULT_SERVED_MODEL_NAME)
         self._timeout = int(self.base_config.get("timeout", EXTRACT_HARD_TIMEOUT_S))
-        self._dpi = int(self.base_config.get("dpi", 150))
+        self._dpi = int(self.base_config.get("dpi", self.PAGE_DPI))
         max_pages_cfg = self.base_config.get("max_pages")
         self._max_pages: int | None = int(max_pages_cfg) if max_pages_cfg is not None else None
         max_tokens = self.base_config.get("max_tokens")

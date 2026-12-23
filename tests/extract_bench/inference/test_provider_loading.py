@@ -4,9 +4,11 @@ import subprocess
 import sys
 import textwrap
 from importlib.metadata import metadata
+from pathlib import Path
 
 import pytest
 
+from extract_bench.inference.cli import InferenceCLI
 from extract_bench.inference.pipelines.extract import register_extract_pipelines
 from extract_bench.inference.providers import registry
 from extract_bench.inference.providers.base import ProviderConfigError
@@ -26,6 +28,36 @@ def test_unavailable_builtin_recommends_its_install_extra(monkeypatch: pytest.Mo
     with pytest.raises(ProviderConfigError) as error:
         registry.create_provider(pipeline)
     assert 'pip install "llama-extract-bench[deepseek]"' in str(error.value)
+
+
+@pytest.mark.parametrize(("missing", "page_limit"), [("pdf2image", None), ("pypdf", 10)])
+def test_missing_pdf_dependency_reports_install_before_scheduling(
+    missing: str,
+    page_limit: int | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setenv("NUEXTRACT3_SERVER_URL", "https://example.invalid")
+    monkeypatch.setitem(sys.modules, missing, None)
+    (tmp_path / "doc.pdf").touch()
+    (tmp_path / "doc.test.json").write_text(
+        '{"data_schema":{"type":"object","properties":{"a":{"type":"string"}}},'
+        '"expected_output":{"a":"test"},"test_rules":[]}',
+        encoding="utf-8",
+    )
+    status = InferenceCLI().run(
+        "nuextract3_extract",
+        input_dir=tmp_path,
+        output_dir=tmp_path,
+        max_concurrent_pages=page_limit,
+        force_exit_on_completion=False,
+    )
+    assert status == 1
+    error = capsys.readouterr().err
+    assert missing in error
+    assert 'pip install "llama-extract-bench[nuextract3]"' in error
+    assert not (tmp_path / "nuextract3_extract" / "_submission_order.json").exists()
 
 
 def test_every_builtin_provider_has_a_published_install_extra() -> None:
