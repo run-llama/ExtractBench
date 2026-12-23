@@ -1,6 +1,4 @@
-from collections.abc import Callable, Iterable
-from importlib.util import find_spec
-from pathlib import Path
+from collections.abc import Callable
 
 from extract_bench.inference.providers.base import Provider, ProviderConfigError
 from extract_bench.inference.providers.extract import PROVIDER_EXTRAS, load_providers
@@ -41,28 +39,6 @@ def unavailable_provider_error(provider_name: str, *, missing_module: str | None
     return ProviderConfigError(
         f'{message}Install the provider dependencies with pip install "llama-extract-bench[{extra}]"'
     )
-
-
-def check_run_dependencies(
-    provider: Provider,
-    pipeline: PipelineSpec,
-    inputs: Iterable[Path],
-    *,
-    max_concurrent_pages: int | None,
-) -> None:
-    """Check optional imports needed by this run before scheduling any documents."""
-    if pipeline.provider_name not in PROVIDER_EXTRAS:
-        return
-    required = []
-    if max_concurrent_pages is not None:
-        required.append("pypdf")
-    if provider.PAGE_DPI is not None and any(path.suffix.lower() == ".pdf" for path in inputs):
-        required.append("pdf2image")
-    if pipeline.config.get("input_mode") == "parsed_text":
-        required.append("llama_cloud")
-    for module in required:
-        if find_spec(module) is None:
-            raise unavailable_provider_error(pipeline.provider_name, missing_module=module)
 
 
 def create_provider(pipeline: PipelineSpec) -> Provider:
