@@ -141,13 +141,11 @@ cp .env.example .env
 
 DeepSeek native PDF uses lossless compression above 100 MiB. Mistral and Gemini do so above 50 MB. First-party OpenAI Responses
 does so at 50 MB or above. An explicit byte-size rejection on the original PDF can trigger one
-compression retry, including on OpenAI-compatible gateways. Compression and verification count
-toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
+compression retry, including on OpenAI-compatible gateways. Compression counts toward
+extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
 
 The runner needs libjpeg-turbo's `jpegtran` only when it must shrink embedded JPEGs to meet the byte
-limit. Before upload, the runner compares page counts, page geometry, extracted text, and pixels
-rendered at 150 DPI. For Mistral, it losslessly recodes arithmetic JPEGs to Huffman coding in a
-verification copy so PDFium can render them. It records both file hashes, tool versions, and
+limit. It records the original and compressed file hashes and sizes, page count, tool versions, and
 preparation time under `pdf_preflight`.
 
 ### Coding-agent setup

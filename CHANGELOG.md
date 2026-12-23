@@ -13,7 +13,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Changed
 
-- Page budgeting uses `pypdf` and compression checks use PDFium. Version 2 of `pdf_preflight` records `pdfium_version` and `pypdfium2_version` in place of `pymupdf_version`.
+- Page budgeting uses `pypdf`. Lossless PDF compression no longer renders and compares every page before upload. Version 2 of `pdf_preflight` omits `render_dpi` and `pymupdf_version`.
 - `Confidence_AUGRC` ranks only the cells a provider returns. A correctly omitted blank field is no longer added as a correct cell at zero confidence, which ranked it below the provider's errors. Published scores are unchanged until results are re-scored.
 - Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
 

@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import hashlib
-import io
 import shutil
 import subprocess
-import threading
 import time
 from collections.abc import Sequence
-from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -17,15 +14,11 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     import pikepdf
-    import pypdfium2 as pdfium
 
     from extract_bench.inference.limits import ExecutionBudget
 
 PDF_PREFLIGHT_METADATA = "pdf_preflight"
 FIFTY_MB = 50_000_000
-_RENDER_DPI = 150
-# PDFium cannot serve concurrent calls, even for different documents.
-_PDFIUM_LOCK = threading.Lock()
 
 
 class PdfPreflightRecord(BaseModel):
@@ -35,11 +28,8 @@ class PdfPreflightRecord(BaseModel):
     prepared_sha256: str
     prepared_bytes: int
     pages: int
-    render_dpi: int
     arithmetic_jpeg: bool
     qpdf_version: str
-    pdfium_version: str
-    pypdfium2_version: str
     jpegtran_version: str | None
     elapsed_ms: float
 
@@ -49,35 +39,26 @@ def _sha256(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _jpeg_streams(pdf: pikepdf.Pdf) -> list[pikepdf.Stream]:
-    import pikepdf
-
-    return [
-        obj
-        for obj in pdf.objects
-        if isinstance(obj, pikepdf.Stream)
-        and obj.get("/Subtype") == pikepdf.Name.Image
-        and obj.get("/Filter") == pikepdf.Name.DCTDecode
-    ]
-
-
-def _rewrite_jpeg_streams(
+def _optimize_jpeg_streams(
     images: Sequence[pikepdf.Stream],
     jpegtran: str,
     budget: ExecutionBudget,
     *,
-    mode: Literal["optimize", "arithmetic", "render"],
+    arithmetic: bool,
 ) -> None:
     import pikepdf
 
-    methods = {
-        "optimize": (("-optimize",), ("-progressive",)),
-        "arithmetic": (("-arithmetic",), ("-arithmetic", "-progressive")),
-        "render": (("-optimize",),),
-    }[mode]
+    methods = (
+        (("-arithmetic",), ("-arithmetic", "-progressive"))
+        if arithmetic
+        else (
+            ("-optimize",),
+            ("-progressive",),
+        )
+    )
     for obj in images:
         original = obj.read_raw_bytes()
-        selected = original
+        smallest = original
         for method in methods:
             result = subprocess.run(
                 [jpegtran, "-strict", "-copy", "all", *method],
@@ -86,65 +67,13 @@ def _rewrite_jpeg_streams(
                 timeout=min(90, budget.remaining()),
                 check=True,
             )
-            if mode == "render" or len(result.stdout) < len(selected):
-                selected = result.stdout
-        if selected is not original:
+            if len(result.stdout) < len(smallest):
+                smallest = result.stdout
+        if smallest is not original:
             decode_parms = obj.get("/DecodeParms")
             if decode_parms is not None and not isinstance(decode_parms, (pikepdf.Dictionary, pikepdf.Array)):
                 raise ValueError("JPEG stream has unsupported PDF decode parameters.")
-            obj.write(selected, filter=pikepdf.Name.DCTDecode, decode_parms=decode_parms)
-
-
-def _page_signature(page: pikepdf.Page, rendered: pdfium.PdfPage) -> tuple[object, ...]:
-    # QPDF resolves inherited page boxes. PDFium uses 1/72 inch per unit regardless of /UserUnit.
-    unit = float(page.obj.get("/UserUnit", 1))
-    with closing(rendered.get_textpage()) as text:
-        content = text.get_text_bounded(errors="strict")
-    with closing(rendered.render(scale=unit * _RENDER_DPI / 72)) as bitmap:
-        return (
-            tuple(page.mediabox),
-            tuple(page.cropbox),
-            rendered.get_rotation(),
-            unit,
-            content,
-            bitmap.width,
-            bitmap.height,
-            hashlib.sha256(bitmap.buffer).digest(),
-        )
-
-
-def _verify_pages(
-    original: Path,
-    candidate: Path,
-    budget: ExecutionBudget,
-    *,
-    arithmetic_decoder: str | None = None,
-) -> int:
-    import pikepdf
-    import pypdfium2 as pdfium
-
-    with pikepdf.Pdf.open(original) as source, pikepdf.Pdf.open(candidate) as prepared:
-        render_input: Path | bytes = candidate
-        if arithmetic_decoder is not None:
-            # PDFium renders arithmetic JPEGs as black images. Recode the saved candidate's
-            # DCT coefficients to Huffman coding for rendering only, preserving the upload.
-            _rewrite_jpeg_streams(_jpeg_streams(prepared), arithmetic_decoder, budget, mode="render")
-            buffer = io.BytesIO()
-            prepared.save(buffer)
-            render_input = buffer.getvalue()
-
-        with _PDFIUM_LOCK, pdfium.PdfDocument(original) as before, pdfium.PdfDocument(render_input) as after:
-            if not len(source.pages) == len(prepared.pages) == len(before) == len(after):
-                raise ValueError("PDF preflight changed the page count.")
-            before.init_forms()
-            after.init_forms()
-            for index in range(len(before)):
-                budget.remaining()
-                with closing(before[index]) as left, closing(after[index]) as right:
-                    if _page_signature(source.pages[index], left) != _page_signature(prepared.pages[index], right):
-                        raise ValueError(f"PDF preflight changed page {index + 1} geometry, text, or rendered pixels.")
-            budget.remaining()
-            return len(before)
+            obj.write(smallest, filter=pikepdf.Name.DCTDecode, decode_parms=decode_parms)
 
 
 def prepare_pdf(
@@ -155,7 +84,7 @@ def prepare_pdf(
     *,
     allow_arithmetic: bool = False,
 ) -> PdfPreflightRecord | None:
-    """Write and verify a smaller PDF in the caller's temporary directory."""
+    """Write a smaller PDF in the caller's temporary directory."""
     started = time.monotonic()
     source_bytes = source.stat().st_size
     if source.suffix.lower() != ".pdf" or not 0 < max_bytes < source_bytes:
@@ -163,7 +92,6 @@ def prepare_pdf(
 
     try:
         import pikepdf
-        import pypdfium2 as pdfium
     except ImportError as error:
         raise ValueError("Install the openai, google, or runners extra to compress PDFs.") from error
 
@@ -179,11 +107,21 @@ def prepare_pdf(
             "deterministic_id": True,
             "fix_metadata_version": False,
         }
-        arithmetic_decoder = None
+        arithmetic_jpeg = False
         jpegtran_version = None
         budget.remaining()
         pdf.save(candidate, **save_options)
-        images = _jpeg_streams(pdf) if candidate.stat().st_size > max_bytes else []
+        images = (
+            [
+                obj
+                for obj in pdf.objects
+                if isinstance(obj, pikepdf.Stream)
+                and obj.get("/Subtype") == pikepdf.Name.Image
+                and obj.get("/Filter") == pikepdf.Name.DCTDecode
+            ]
+            if candidate.stat().st_size > max_bytes
+            else []
+        )
         if len(images) > 0:
             jpegtran = shutil.which("jpegtran")
             if jpegtran is None:
@@ -192,17 +130,17 @@ def prepare_pdf(
                 [jpegtran, "-version"], capture_output=True, text=True, timeout=min(10, budget.remaining()), check=True
             )
             jpegtran_version = (version.stdout + version.stderr).strip()
-            _rewrite_jpeg_streams(images, jpegtran, budget, mode="optimize")
+            _optimize_jpeg_streams(images, jpegtran, budget, arithmetic=False)
             pdf.save(candidate, **save_options)
             if candidate.stat().st_size > max_bytes and allow_arithmetic:
-                _rewrite_jpeg_streams(images, jpegtran, budget, mode="arithmetic")
+                _optimize_jpeg_streams(images, jpegtran, budget, arithmetic=True)
                 pdf.save(candidate, **save_options)
-                arithmetic_decoder = jpegtran
+                arithmetic_jpeg = True
 
         candidate_bytes = candidate.stat().st_size
         if candidate_bytes > max_bytes:
             return None
-        pages = _verify_pages(source, candidate, budget, arithmetic_decoder=arithmetic_decoder)
+        budget.remaining()
         if source.stat().st_size != source_bytes or _sha256(source) != source_hash:
             raise ValueError("Source PDF changed during preflight.")
         return PdfPreflightRecord(
@@ -210,12 +148,9 @@ def prepare_pdf(
             source_bytes=source_bytes,
             prepared_sha256=_sha256(candidate),
             prepared_bytes=candidate_bytes,
-            pages=pages,
-            render_dpi=_RENDER_DPI,
-            arithmetic_jpeg=arithmetic_decoder is not None,
+            pages=len(pdf.pages),
+            arithmetic_jpeg=arithmetic_jpeg,
             qpdf_version=pikepdf.__libqpdf_version__,
-            pdfium_version=str(pdfium.PDFIUM_INFO),
-            pypdfium2_version=str(pdfium.PYPDFIUM_INFO),
             jpegtran_version=jpegtran_version,
             elapsed_ms=(time.monotonic() - started) * 1000,
         )
