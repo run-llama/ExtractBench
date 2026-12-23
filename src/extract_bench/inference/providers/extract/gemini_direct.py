@@ -41,7 +41,7 @@ from extract_bench.inference.providers.extract.parsed_text_source import (
     create_parse_text_source,
 )
 from extract_bench.inference.providers.extract.response_json import parse_model_json
-from extract_bench.inference.providers.registry import register_provider
+from extract_bench.inference.providers.registry import register_provider, unavailable_provider_error
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
@@ -108,7 +108,7 @@ class GeminiDirectExtractProvider(Provider):
             from google import genai
             from google.genai import types
         except ImportError as e:
-            raise ProviderConfigError("google-genai package not installed. Run: pip install google-genai") from e
+            raise unavailable_provider_error(provider_name) from e
 
         self._client = genai.Client(api_key=self._api_key, http_options={"timeout": EXTRACT_HARD_TIMEOUT_S * 1000})
         self._types = types

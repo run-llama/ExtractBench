@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("openai", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 
-import httpx
+import httpx2 as httpx
 from openai import APIStatusError
 
 from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA

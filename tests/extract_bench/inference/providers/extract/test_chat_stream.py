@@ -9,13 +9,13 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 pytest.importorskip("pypdf", reason="runners extra required")
 pytest.importorskip("openai", reason="runners extra required")
 
-from openai import APIConnectionError, OpenAI
+import httpx2 as httpx
+from openai import APITimeoutError, OpenAI
 from pypdf import PdfReader, PdfWriter
 
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
@@ -459,8 +459,10 @@ def test_stream_timeout_before_generation_preserves_retryable_connection_error()
         http_client=httpx.Client(transport=httpx.MockTransport(handle)),
     ) as client:
         provider._client = client
-        with pytest.raises(APIConnectionError, match="timed out before the first generated token"):
+        with pytest.raises(APITimeoutError) as error:
             provider._call_api({}, ["cGFnZQ=="])
+        assert isinstance(error.value.__cause__, httpx.ReadTimeout)
+        assert chat_extract.is_transient(error.value)
 
 
 def test_malformed_event_after_answer_delta_preserves_partial_json() -> None:

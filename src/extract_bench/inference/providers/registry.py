@@ -1,7 +1,7 @@
 from collections.abc import Callable
 
 from extract_bench.inference.providers.base import Provider, ProviderConfigError
-from extract_bench.inference.providers.extract import load_providers
+from extract_bench.inference.providers.extract import PROVIDER_EXTRAS, load_providers
 from extract_bench.schemas.pipeline import PipelineSpec
 
 _PROVIDER_REGISTRY: dict[str, type[Provider]] = {}
@@ -31,6 +31,13 @@ def register_provider(provider_name: str) -> Callable[[type[Provider]], type[Pro
     return decorator
 
 
+def unavailable_provider_error(provider_name: str) -> ProviderConfigError:
+    extra = PROVIDER_EXTRAS.get(provider_name)
+    if extra is None:
+        return ProviderConfigError(f"No provider registered for '{provider_name}'")
+    return ProviderConfigError(f'Install the provider dependencies with pip install "llama-extract-bench[{extra}]"')
+
+
 def create_provider(pipeline: PipelineSpec) -> Provider:
     """
     Instantiate a Provider for the given PipelineSpec.
@@ -43,7 +50,7 @@ def create_provider(pipeline: PipelineSpec) -> Provider:
     provider_name = pipeline.provider_name
     provider_cls = _PROVIDER_REGISTRY.get(provider_name)
     if provider_cls is None:
-        raise ProviderConfigError(f"No provider registered for '{provider_name}'")
+        raise unavailable_provider_error(provider_name)
 
     from extract_bench.inference.pipelines import get_pipeline, list_pipelines
     from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION

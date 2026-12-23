@@ -5,8 +5,27 @@ import sys
 import textwrap
 from importlib.metadata import metadata
 
-from extract_bench.inference.pipelines.extract import PROVIDER_EXTRAS, register_extract_pipelines
+import pytest
+
+from extract_bench.inference.pipelines.extract import register_extract_pipelines
+from extract_bench.inference.providers import registry
+from extract_bench.inference.providers.base import ProviderConfigError
+from extract_bench.inference.providers.extract import PROVIDER_EXTRAS
 from extract_bench.schemas.pipeline import PipelineSpec
+
+
+def test_unavailable_builtin_recommends_its_install_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry.load_providers()
+    monkeypatch.delitem(registry._PROVIDER_REGISTRY, "deepseek_pdf_extract", raising=False)
+    pipeline = PipelineSpec(
+        pipeline_name="missing_sdk",
+        provider_name="deepseek_pdf_extract",
+        product_type="extract",
+        config={},
+    )
+    with pytest.raises(ProviderConfigError) as error:
+        registry.create_provider(pipeline)
+    assert 'pip install "llama-extract-bench[deepseek]"' in str(error.value)
 
 
 def test_every_builtin_provider_has_a_published_install_extra() -> None:

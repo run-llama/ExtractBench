@@ -31,7 +31,7 @@ def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(
     chat_stream: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import httpx
+    import httpx2 as httpx
     from openai import BadRequestError
 
     provider = DeepSeekPDFExtractProvider("deepseek_pdf_extract", {"api_key": "test"})
@@ -389,7 +389,7 @@ def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monk
 
 @pytest.mark.parametrize("status", [400, 429, 503])
 def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status: int) -> None:
-    import httpx
+    import httpx2 as httpx
 
     from extract_bench.inference.providers.base import ProviderPermanentError, ProviderTransientError
     from extract_bench.schemas.pipeline_io import InferenceRequest
@@ -430,7 +430,7 @@ def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status:
     ],
 )
 def test_hosted_size_rejections_shrink_inputs_and_respect_exact_image_caps(message: str, expected_pages: int) -> None:
-    import httpx
+    import httpx2 as httpx
     from openai import BadRequestError
 
     from extract_bench.inference.providers.extract.input_fitting import fit_input

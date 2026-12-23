@@ -11,7 +11,6 @@ from time import monotonic
 from typing import Any
 from uuid import uuid4
 
-import httpx
 from openai import APIConnectionError, APIError, OpenAI
 from openai.types.chat import ChatCompletionChunk, ChatCompletionStreamOptionsParam
 from openai.types.completion_usage import CompletionUsage
@@ -164,14 +163,11 @@ def read_chat_stream(
                     budget.remaining()
                 except TimeoutError:
                     break
-        except (APIError, httpx.TransportError, JSONDecodeError) as exc:
+        except (APIError, JSONDecodeError) as exc:
             if len(content) == 0 and len(reasoning) == 0 and finish_reason is None and usage is None:
-                if isinstance(exc, httpx.TransportError):
-                    raise APIConnectionError(
-                        message=f"Connection lost before model output: {exc}", request=stream.response.request
-                    ) from exc
                 raise
-            stream_error = str(exc) or type(exc).__name__
+            detail = exc.__cause__ if isinstance(exc, APIConnectionError) and exc.__cause__ is not None else exc
+            stream_error = str(detail) or type(detail).__name__
 
     return ChatStreamResult(
         id=response_id,

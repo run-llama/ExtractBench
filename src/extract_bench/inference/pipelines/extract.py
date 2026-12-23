@@ -6,43 +6,12 @@ and open-weight pipelines.
 """
 
 from collections.abc import Mapping
-from typing import Any, Final
+from typing import Any
 
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S
 from extract_bench.inference.providers.extract.citations import REDUCTO_CONFIDENCE_SIGNAL_TYPE
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductType
-
-PROVIDER_EXTRAS: Final[Mapping[str, str]] = {
-    "agy_extract": "google-gemini-antigravity",
-    "anthropic_extract": "anthropic-claude",
-    "claude_code_extract": "anthropic-claude-claude-code",
-    "codebuddy_extract": "tencent-hy-codebuddy",
-    "codex_code_extract": "openai-gpt-codex",
-    "datalab_extract": "datalab",
-    "deepseek_pdf_extract": "deepseek",
-    "extend": "extend",
-    "extend_operator": "extend-operator",
-    "gemini_cli_extract": "google-gemini-cli",
-    "gemini_extract": "google-gemini",
-    "glm_zai_extract": "zai-glm",
-    "kimi_moonshot_extract": "moonshot-kimi",
-    "kynex_extract": "kynex",
-    "landingai_ade_v2_extract": "landingai",
-    "lift_extract": "lift",
-    "llamaextract_v2": "llamaextract",
-    "mistral_extract": "mistral",
-    "muse_code_extract": "meta-muse-code",
-    "nuextract3_extract": "nuextract3",
-    "openai_extract": "openai-gpt",
-    "pageindex": "pageindex",
-    "parseur": "parseur",
-    "pi_extract": "tencent-hy-pi",
-    "pulse_extract": "pulse",
-    "reducto_extract": "reducto",
-    "sarvam_extract": "sarvam",
-    "vllm_extract": "vllm",
-}
 
 
 def _pipeline_spec(

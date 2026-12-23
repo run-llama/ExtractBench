@@ -13,7 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
-from extract_bench.inference.pipelines.extract import PROVIDER_EXTRAS
+from extract_bench.inference.providers.extract import PROVIDER_EXTRAS
 from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.registry import create_provider
 from extract_bench.inference.renormalize import renormalize_results
