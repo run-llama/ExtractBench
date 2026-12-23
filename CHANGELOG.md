@@ -20,6 +20,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Removed
 
+- Retired the DeepSeek page-image pipeline. The published DeepSeek V4.1 Flash score used page images with thinking off. New runs use the `deepseek` extra and native PDF parsing with thinking on.
 - Removed `landingai_extract` (LandingAI ADE v1). Use `landingai_ade_v2_extract` for new runs. The two pipelines use different models and citation formats.
 - Removed `field_iou`. Use `compute_standard_iou_metrics(gt, pred).iou` for intersection over union. The previous best-box coverage score remains available as `compute_bbox_metrics(gt, pred).iou`.
 - Import `set_path` directly from `parse_bench.test_cases.extract_field_paths`. ExtractBench no longer re-exports it.

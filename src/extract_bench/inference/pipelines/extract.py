@@ -20,8 +20,7 @@ PROVIDER_EXTRAS: Final[Mapping[str, str]] = {
     "codebuddy_extract": "tencent-hy-codebuddy",
     "codex_code_extract": "openai-gpt-codex",
     "datalab_extract": "datalab",
-    "deepseek_oneshot_extract": "deepseek-flash",
-    "deepseek_pdf_extract": "deepseek-flash-native-pdf",
+    "deepseek_pdf_extract": "deepseek",
     "extend": "extend",
     "extend_operator": "extend-operator",
     "gemini_cli_extract": "google-gemini-cli",
@@ -260,22 +259,17 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
             )
         )
 
-    # Keep the historical image route reproducible alongside native file parsing.
-    for route, provider, options in (
-        ("native_pdf_", "deepseek_pdf_extract", {"thinking": "enabled"}),
-        ("", "deepseek_oneshot_extract", {"thinking": "disabled", "dpi": 150}),
-    ):
-        register_fn(
-            _pipeline_spec(
-                pipeline_name=f"deepseek_v4_1_flash_{route}extract_oneshot_structured_output_file",
-                provider_name=provider,
-                config={
-                    "model": "deepseek-flash",
-                    "additional_properties_false": True,
-                    **options,
-                },
-            )
+    register_fn(
+        _pipeline_spec(
+            pipeline_name="deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file",
+            provider_name="deepseek_pdf_extract",
+            config={
+                "model": "deepseek-flash",
+                "additional_properties_false": True,
+                "thinking": "enabled",
+            },
         )
+    )
 
     # =========================================================================
     # Two-stage baselines (LlamaParse agentic markdown -> text extract)

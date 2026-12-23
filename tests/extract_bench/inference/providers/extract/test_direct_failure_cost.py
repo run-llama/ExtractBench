@@ -25,7 +25,7 @@ from extract_bench.inference.events import bind_provider_event_sink
 from extract_bench.inference.providers.base import Provider, ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
 from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider
-from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
+from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekPDFExtractProvider
 from extract_bench.inference.providers.extract.gemini_direct import GeminiDirectExtractProvider
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
@@ -60,7 +60,7 @@ def _request(provider: Provider, schema: dict[str, Any]) -> dict[str, Any]:
         GeminiDirectExtractProvider,
         OpenAIResponsesExtractProvider,
         GLMZaiExtractProvider,
-        DeepSeekOneshotExtractProvider,
+        DeepSeekPDFExtractProvider,
     ],
 )
 def test_truncated_answer_keeps_completed_fields_from_one_call(
@@ -93,7 +93,7 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(
         GeminiDirectExtractProvider,
         OpenAIResponsesExtractProvider,
         GLMZaiExtractProvider,
-        DeepSeekOneshotExtractProvider,
+        DeepSeekPDFExtractProvider,
         KimiMoonshotExtractProvider,
     ],
 )
@@ -303,7 +303,7 @@ def test_empty_parse_retains_bill_before_any_extraction_starts(
 
 
 def test_deepseek_scores_wrong_keys_from_first_completion(chat_stream) -> None:
-    provider = DeepSeekOneshotExtractProvider("test", {"api_key": "test"})
+    provider = DeepSeekPDFExtractProvider("test", {"api_key": "test"})
     response = SimpleNamespace(
         choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"type":"json_object"}'))]
     )

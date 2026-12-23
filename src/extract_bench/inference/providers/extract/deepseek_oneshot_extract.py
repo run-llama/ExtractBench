@@ -1,4 +1,4 @@
-"""Direct DeepSeek Flash with native document parsing or rendered pages."""
+"""Direct DeepSeek Flash with native document parsing."""
 
 import logging
 from contextlib import ExitStack, suppress
@@ -33,16 +33,17 @@ _PURPOSE = "rich_layout_recognition"
 _logger = logging.getLogger(__name__)
 
 
-@register_provider("deepseek_oneshot_extract")
-class DeepSeekOneshotExtractProvider(ChatExtractProvider):
+@register_provider("deepseek_pdf_extract")
+class DeepSeekPDFExtractProvider(ChatExtractProvider):
+    """Upload the PDF once. Output fitting reuses its ID and its paid parse."""
+
     DEFAULT_MODEL = DEEPSEEK_FLASH_MODEL
     DEFAULT_MAX_TOKENS = 393_216
-    BASE_URL = f"{DEEPSEEK_BASE_URL}/v1"
+    BASE_URL = DEEPSEEK_BASE_URL
     API_KEY_ENV = "DEEPSEEK_API_KEY"
     RATES = {DEFAULT_MODEL: DEEPSEEK_FLASH_PEAK}
     PRICING_BASIS = "deepseek_flash_peak"
     LABEL = "deepseek"
-    PAGE_DPI: int | None = 150
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
@@ -60,14 +61,6 @@ class DeepSeekOneshotExtractProvider(ChatExtractProvider):
 
     def _settings(self, cap: int | None) -> dict[str, Any]:
         return {**super()._settings(cap), "thinking": self._thinking}
-
-
-@register_provider("deepseek_pdf_extract")
-class DeepSeekPDFExtractProvider(DeepSeekOneshotExtractProvider):
-    """Upload the PDF once. Output fitting reuses its ID and its paid parse."""
-
-    BASE_URL = DEEPSEEK_BASE_URL
-    PAGE_DPI = None
 
     def _extract(
         self,

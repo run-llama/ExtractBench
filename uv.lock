@@ -1322,14 +1322,7 @@ datalab = [
     { name = "datalab-python-sdk" },
     { name = "pypdf", extra = ["crypto"] },
 ]
-deepseek-flash = [
-    { name = "httpx" },
-    { name = "openai" },
-    { name = "pdf2image" },
-    { name = "pillow" },
-    { name = "pypdf", extra = ["crypto"] },
-]
-deepseek-flash-native-pdf = [
+deepseek = [
     { name = "httpx" },
     { name = "openai" },
     { name = "pikepdf" },
@@ -1482,8 +1475,7 @@ requires-dist = [
     { name = "google-genai", marker = "extra == 'google-gemini'", specifier = ">=1.0.0" },
     { name = "google-genai", marker = "extra == 'runners'", specifier = ">=1.0.0" },
     { name = "httpx", marker = "extra == 'anthropic-claude'", specifier = ">=0.28.0" },
-    { name = "httpx", marker = "extra == 'deepseek-flash'", specifier = ">=0.28.0" },
-    { name = "httpx", marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'deepseek'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'llamaextract'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'mistral'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'moonshot-kimi'", specifier = ">=0.28.0" },
@@ -1501,8 +1493,7 @@ requires-dist = [
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.18.2" },
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "omni-extract-bench", marker = "extra == 'omniextractbench'", specifier = ">=1.5.0,<2" },
-    { name = "openai", marker = "extra == 'deepseek-flash'", specifier = ">=1.58.0" },
-    { name = "openai", marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'deepseek'", specifier = ">=1.58.0" },
     { name = "openai", marker = "extra == 'mistral'", specifier = ">=1.58.0" },
     { name = "openai", marker = "extra == 'moonshot-kimi'", specifier = ">=1.58.0" },
     { name = "openai", marker = "extra == 'openai-gpt'", specifier = ">=1.58.0" },
@@ -1510,19 +1501,17 @@ requires-dist = [
     { name = "openai", marker = "extra == 'vllm'", specifier = ">=1.58.0" },
     { name = "openai", marker = "extra == 'zai-glm'", specifier = ">=1.58.0" },
     { name = "parse-bench", specifier = ">=1.0.7" },
-    { name = "pdf2image", marker = "extra == 'deepseek-flash'", specifier = ">=1.16.0" },
     { name = "pdf2image", marker = "extra == 'moonshot-kimi'", specifier = ">=1.16.0" },
     { name = "pdf2image", marker = "extra == 'nuextract3'", specifier = ">=1.16.0" },
     { name = "pdf2image", marker = "extra == 'runners'", specifier = ">=1.16.0" },
     { name = "pdf2image", marker = "extra == 'vllm'", specifier = ">=1.16.0" },
-    { name = "pikepdf", marker = "extra == 'deepseek-flash-native-pdf'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'deepseek'", specifier = "==10.17.0" },
     { name = "pikepdf", marker = "extra == 'google-gemini'", specifier = "==10.17.0" },
     { name = "pikepdf", marker = "extra == 'mistral'", specifier = "==10.17.0" },
     { name = "pikepdf", marker = "extra == 'openai-gpt'", specifier = "==10.17.0" },
     { name = "pikepdf", marker = "extra == 'runners'", specifier = "==10.17.0" },
     { name = "pillow", marker = "extra == 'anthropic-claude'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'deepseek-flash'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'deepseek'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'google-gemini'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'mistral'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'moonshot-kimi'", specifier = ">=10.0.0" },
@@ -1535,8 +1524,7 @@ requires-dist = [
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude-claude-code'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'datalab'", specifier = ">=7.4.2" },
-    { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek-flash'", specifier = ">=7.4.2" },
-    { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend-operator'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini'", specifier = ">=7.4.2" },
@@ -1573,7 +1561,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.14.5" },
     { name = "scipy", specifier = ">=1.16.3" },
 ]
-provides-extras = ["anthropic-claude", "anthropic-claude-claude-code", "datalab", "deepseek-flash", "deepseek-flash-native-pdf", "dev", "extend", "extend-operator", "google-gemini", "google-gemini-antigravity", "google-gemini-cli", "kynex", "landingai", "lift", "llamaextract", "meta-muse-code", "mistral", "moonshot-kimi", "nuextract3", "omniextractbench", "openai-gpt", "openai-gpt-codex", "pageindex", "parseur", "pulse", "reducto", "runners", "sarvam", "tencent-hy-codebuddy", "tencent-hy-pi", "vllm", "zai-glm"]
+provides-extras = ["anthropic-claude", "anthropic-claude-claude-code", "datalab", "deepseek", "dev", "extend", "extend-operator", "google-gemini", "google-gemini-antigravity", "google-gemini-cli", "kynex", "landingai", "lift", "llamaextract", "meta-muse-code", "mistral", "moonshot-kimi", "nuextract3", "omniextractbench", "openai-gpt", "openai-gpt-codex", "pageindex", "parseur", "pulse", "reducto", "runners", "sarvam", "tencent-hy-codebuddy", "tencent-hy-pi", "vllm", "zai-glm"]
 
 [[package]]
 name = "lxml"

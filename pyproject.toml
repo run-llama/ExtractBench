@@ -73,8 +73,7 @@ anthropic-claude = [
 ]
 anthropic-claude-claude-code = ["pypdf[crypto]>=7.4.2"]
 datalab = ["datalab-python-sdk>=0.10.0", "pypdf[crypto]>=7.4.2"]
-deepseek-flash = ["httpx>=0.28.0", "openai>=1.58.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
-deepseek-flash-native-pdf = [
+deepseek = [
     "httpx>=0.28.0",
     "openai>=1.58.0",
     "pikepdf==10.17.0",

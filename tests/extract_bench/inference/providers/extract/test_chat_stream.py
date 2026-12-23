@@ -22,7 +22,7 @@ from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import chat_extract
-from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
+from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekPDFExtractProvider
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
 from extract_bench.inference.providers.extract.vllm_extract import VLLMExtractProvider
@@ -219,12 +219,12 @@ def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytes
     ("provider_class", "usage_on_finish"),
     [
         (KimiMoonshotExtractProvider, False),
-        (DeepSeekOneshotExtractProvider, True),
+        (DeepSeekPDFExtractProvider, True),
         (GLMZaiExtractProvider, True),
     ],
 )
 def test_streamed_length_stop_keeps_json_values_reasoning_and_terminal_usage(
-    provider_class: type[KimiMoonshotExtractProvider | DeepSeekOneshotExtractProvider | GLMZaiExtractProvider],
+    provider_class: type[KimiMoonshotExtractProvider | DeepSeekPDFExtractProvider | GLMZaiExtractProvider],
     usage_on_finish: bool,
 ) -> None:
     requests: list[dict[str, Any]] = []
@@ -527,6 +527,7 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
         assert body["messages"][1]["content"][0] == {"type": "file", "file_id": "file-api-test"}
         assert body["thinking"] == {"type": "enabled"}
         if len(calls) == 2:
+            assert body["max_tokens"] == 393_216
             error = (
                 "maximum context length is 400000 tokens. However, you requested 403216 tokens "
                 "(10000 in the messages, 393216 in the completion)"
