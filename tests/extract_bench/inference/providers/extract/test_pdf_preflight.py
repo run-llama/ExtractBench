@@ -1,17 +1,20 @@
 """Exercise lossless PDF preparation during an inference attempt."""
 
 import hashlib
+import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 pytest.importorskip("pypdf", reason="openai, google, or runners extra required")
-pytest.importorskip("fitz", reason="openai, google, or runners extra required")
+pytest.importorskip("pypdfium2", reason="openai, google, or runners extra required")
 
+from PIL import Image
 from pypdf import PdfReader
 
-from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA
+from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA, _verify_pages, prepare_pdf
+from extract_bench.inference.limits import ExecutionBudget
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract.input_fitting import fit_input
 
@@ -27,6 +30,46 @@ def compressible_pdf(tmp_path: Path) -> Path:
             page.Contents = pikepdf.Stream(pdf, b"0 0 40 40 re f\n" + b"q Q\n" * 5000)
         pdf.save(source, compress_streams=False)
     return source
+
+
+@pytest.mark.parametrize("change", ["page count", "geometry", "invisible text", "pixels"])
+def test_preflight_rejects_changes_after_the_first_page(compressible_pdf: Path, change: str) -> None:
+    candidate = compressible_pdf.with_name("changed.pdf")
+    with pikepdf.Pdf.open(compressible_pdf) as pdf:
+        page = pdf.pages[1]
+        match change:
+            case "page count":
+                del pdf.pages[1]
+            case "geometry":
+                page.CropBox = page.MediaBox
+                page.MediaBox = [0, 0, 110, 100]
+            case "invisible text":
+                page.Resources.Font = pikepdf.Dictionary(
+                    F1=pikepdf.Dictionary(
+                        Type=pikepdf.Name.Font,
+                        Subtype=pikepdf.Name.Type1,
+                        BaseFont=pikepdf.Name.Helvetica,
+                    ),
+                )
+                page.contents_add(b"BT /F1 10 Tf 3 Tr 5 70 Td (hidden) Tj ET")
+            case "pixels":
+                page.contents_add(b"60 60 10 10 re f")
+        pdf.save(candidate)
+    with pytest.raises(ValueError, match="page count" if change == "page count" else "page 2"):
+        _verify_pages(compressible_pdf, candidate, ExecutionBudget())
+
+
+@pytest.mark.skipif(shutil.which("jpegtran") is None, reason="requires libjpeg-turbo")
+def test_arithmetic_jpeg_verification_preserves_the_upload(tmp_path: Path) -> None:
+    source = tmp_path / "gradient.pdf"
+    candidate = tmp_path / "compressed.pdf"
+    Image.linear_gradient("L").save(source, format="PDF")
+    # The gradient fits half the original size only with arithmetic coding.
+    limit = source.stat().st_size // 2
+    record = prepare_pdf(source, candidate, limit, ExecutionBudget(), allow_arithmetic=True)
+    assert record is not None and record.arithmetic_jpeg
+    assert candidate.stat().st_size <= limit
+    assert hashlib.sha256(candidate.read_bytes()).hexdigest() == record.prepared_sha256
 
 
 def test_pdf_is_prepared_fresh_for_each_oversized_request(compressible_pdf: Path) -> None:

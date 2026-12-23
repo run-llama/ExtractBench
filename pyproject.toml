@@ -59,20 +59,20 @@ runners = [
     "pdf2image>=1.16.0",
     "pikepdf==10.17.0",
     "pillow>=10.0.0",
-    "pymupdf>=1.24.0",
     "pypdf>=6.4.0",
+    "pypdfium2==5.15.2",
     "reductoai>=0.13.0",
 ]
 llamaextract = ["llama-cloud>=1.4.1", "httpx>=0.28.0"]
 kynex = ["filelock>=3.13"]
-openai = ["openai>=1.58.0", "pikepdf==10.17.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-anthropic = ["anthropic>=0.77.1", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-google = ["google-genai>=1.0.0", "pikepdf==10.17.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
+openai = ["openai>=1.58.0", "pikepdf==10.17.0", "pillow>=10.0.0", "pypdf>=6.4.0", "pypdfium2==5.15.2"]
+anthropic = ["anthropic>=0.77.1", "pillow>=10.0.0", "pypdf>=6.4.0"]
+google = ["google-genai>=1.0.0", "pikepdf==10.17.0", "pillow>=10.0.0", "pypdf>=6.4.0", "pypdfium2==5.15.2"]
 # Self-hosted open-weight models served over an OpenAI-compatible endpoint (vLLM).
-openweights = ["openai>=1.26.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
+openweights = ["openai>=1.26.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pypdf>=6.4.0"]
 reducto = ["reductoai>=0.13.0"]
 extend = ["extend-ai>=1.16.0"]
-datalab = ["datalab-python-sdk>=0.10.0"]
+datalab = ["datalab-python-sdk>=0.10.0", "pypdf>=6.4.0"]
 landingai = ["landingai-ade>=1.13.0"]
 dev = [
     "mypy>=1.18.2",
@@ -188,8 +188,8 @@ module = [
     "dateutil.*",
     "dateutil",
     "fire",
-    "fitz",
     "lxml.*",
+    "pypdfium2",
     "scipy.*",
 ]
 ignore_missing_imports = true

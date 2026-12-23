@@ -145,7 +145,10 @@ compression retry, including on OpenAI-compatible gateways. Compression and veri
 toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
 
 The runner needs libjpeg-turbo's `jpegtran` only when it must shrink embedded JPEGs to meet the byte
-limit. It verifies the repacked PDF and records both hashes and preparation time under `pdf_preflight`.
+limit. Before upload, the runner compares page counts, page geometry, extracted text, and pixels
+rendered at 150 DPI. For Mistral, it losslessly recodes arithmetic JPEGs to Huffman coding in a
+verification copy so PDFium can render them. It records both file hashes, tool versions, and
+preparation time under `pdf_preflight`.
 
 ### Coding-agent setup
 

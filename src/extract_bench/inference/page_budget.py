@@ -28,7 +28,8 @@ class PageBudget:
             raise ValueError("max_concurrent must be a positive integer")
         if type(max_pages) is not int or max_pages < 1:
             raise ValueError("max_concurrent_pages must be a positive integer")
-        import pymupdf
+        from pypdf import PasswordType, PdfReader
+        from pypdf.errors import PyPdfError
 
         self.max_documents = max_documents
         self.max_pages = max_pages
@@ -39,10 +40,16 @@ class PageBudget:
                 raise ValueError(f"Duplicate document ID: {example_id}")
             if path.suffix.lower() != ".pdf":
                 raise ValueError(f"Page admission requires PDF input: {path}")
-            with pymupdf.open(path) as pdf:
-                if pdf.needs_pass or len(pdf) < 1:
-                    raise ValueError(f"Cannot count readable pages: {path}")
-                self.pages[example_id] = len(pdf)
+            try:
+                with path.open("rb") as stream, PdfReader(stream) as pdf:
+                    if pdf.is_encrypted and pdf.decrypt("") == PasswordType.NOT_DECRYPTED:
+                        raise ValueError(f"Page admission requires a PDF readable without a password: {path}")
+                    pages = len(pdf.pages)
+            except PyPdfError as error:
+                raise ValueError(f"Cannot count readable pages: {path}") from error
+            if pages < 1:
+                raise ValueError(f"Page admission requires at least one page: {path}")
+            self.pages[example_id] = pages
         self.active_documents = 0
         self.active_pages = 0
         self.waiting: deque[str] = deque()
