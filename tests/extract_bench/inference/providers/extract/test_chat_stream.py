@@ -365,7 +365,7 @@ def test_size_rejection_retries_with_the_full_compressed_pdf(
     pipeline_name: str,
     key: str,
 ) -> None:
-    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
+    pikepdf = pytest.importorskip("pikepdf", reason="PDF preparation dependencies required")
     pdf_path = tmp_path / "oversized.pdf"
     with pikepdf.Pdf.new() as pdf:
         for _ in range(3):

@@ -1,10 +1,17 @@
 # Available Pipelines
 
-To see the full list:
+Find your pipeline in `extract-bench pipelines` and install the name in its **Install extra** column.
+For example, the OpenAI GPT pipelines use `openai-gpt`. The Codex pipelines use `openai-gpt-codex`.
 
 ```bash
-uv run extract-bench pipelines
+pip install "llama-extract-bench[openai-gpt]"
+# From a checkout
+uv sync --extra openai-gpt
 ```
+
+The same extra covers all model versions and settings for a provider, including its two-stage
+pipelines. Use `runners` for all providers. Page-image pipelines also need Poppler on your
+`PATH`. Coding agents require [additional setup](#coding-agent-setup).
 
 ## Extract Pipelines (ExtractBench)
 

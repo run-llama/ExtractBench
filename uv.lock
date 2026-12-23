@@ -1308,14 +1308,33 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-anthropic = [
+anthropic-claude = [
     { name = "anthropic" },
+    { name = "httpx" },
+    { name = "llama-cloud" },
     { name = "pillow" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+anthropic-claude-claude-code = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 datalab = [
     { name = "datalab-python-sdk" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+deepseek-flash = [
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+deepseek-flash-native-pdf = [
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pikepdf" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 dev = [
     { name = "mypy" },
@@ -1324,39 +1343,86 @@ dev = [
 ]
 extend = [
     { name = "extend-ai" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
-google = [
+extend-operator = [
+    { name = "extend-ai" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+google-gemini = [
     { name = "google-genai" },
+    { name = "llama-cloud" },
     { name = "pikepdf" },
     { name = "pillow" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+google-gemini-antigravity = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+google-gemini-cli = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 kynex = [
     { name = "filelock" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 landingai = [
     { name = "landingai-ade" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+lift = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 llamaextract = [
     { name = "httpx" },
-    { name = "llama-cloud" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+meta-muse-code = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+mistral = [
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pikepdf" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+moonshot-kimi = [
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+nuextract3 = [
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 omniextractbench = [
     { name = "omni-extract-bench" },
 ]
-openai = [
+openai-gpt = [
+    { name = "llama-cloud" },
     { name = "openai" },
     { name = "pikepdf" },
     { name = "pillow" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
-openweights = [
-    { name = "openai" },
-    { name = "pdf2image" },
-    { name = "pillow" },
-    { name = "pypdf" },
+openai-gpt-codex = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+pageindex = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+parseur = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+pulse = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 reducto = [
+    { name = "pypdf", extra = ["crypto"] },
     { name = "reductoai" },
 ]
 runners = [
@@ -1372,58 +1438,130 @@ runners = [
     { name = "pdf2image" },
     { name = "pikepdf" },
     { name = "pillow" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
     { name = "reductoai" },
+]
+sarvam = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+tencent-hy-codebuddy = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+tencent-hy-pi = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+vllm = [
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+zai-glm = [
+    { name = "httpx" },
+    { name = "openai" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.9.0" },
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=0.77.1" },
+    { name = "anthropic", marker = "extra == 'anthropic-claude'", specifier = ">=0.77.1" },
     { name = "anthropic", marker = "extra == 'runners'", specifier = ">=0.77.1" },
     { name = "autoevals", specifier = ">=0.0.20" },
     { name = "beautifulsoup4", specifier = ">=4.12.0" },
     { name = "datalab-python-sdk", marker = "extra == 'datalab'", specifier = ">=0.10.0" },
     { name = "datalab-python-sdk", marker = "extra == 'runners'", specifier = ">=0.10.0" },
     { name = "extend-ai", marker = "extra == 'extend'", specifier = ">=1.16.0" },
+    { name = "extend-ai", marker = "extra == 'extend-operator'", specifier = ">=1.16.0" },
     { name = "extend-ai", marker = "extra == 'runners'", specifier = ">=1.16.0" },
     { name = "filelock", marker = "extra == 'kynex'", specifier = ">=3.13" },
     { name = "filelock", marker = "extra == 'runners'", specifier = ">=3.13" },
     { name = "fire", specifier = ">=0.7.1" },
-    { name = "google-genai", marker = "extra == 'google'", specifier = ">=1.0.0" },
+    { name = "google-genai", marker = "extra == 'google-gemini'", specifier = ">=1.0.0" },
     { name = "google-genai", marker = "extra == 'runners'", specifier = ">=1.0.0" },
+    { name = "httpx", marker = "extra == 'anthropic-claude'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'deepseek-flash'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'llamaextract'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'mistral'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'moonshot-kimi'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'runners'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'vllm'", specifier = ">=0.28.0" },
+    { name = "httpx", marker = "extra == 'zai-glm'", specifier = ">=0.28.0" },
     { name = "huggingface-hub", specifier = ">=0.20.0" },
     { name = "landingai-ade", marker = "extra == 'landingai'", specifier = ">=1.13.0" },
     { name = "landingai-ade", marker = "extra == 'runners'", specifier = ">=1.13.0" },
-    { name = "llama-cloud", marker = "extra == 'llamaextract'", specifier = ">=1.4.1" },
+    { name = "llama-cloud", marker = "extra == 'anthropic-claude'", specifier = ">=1.4.1" },
+    { name = "llama-cloud", marker = "extra == 'google-gemini'", specifier = ">=1.4.1" },
+    { name = "llama-cloud", marker = "extra == 'openai-gpt'", specifier = ">=1.4.1" },
     { name = "llama-cloud", marker = "extra == 'runners'", specifier = ">=1.4.1" },
     { name = "lxml", specifier = ">=5.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.18.2" },
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "omni-extract-bench", marker = "extra == 'omniextractbench'", specifier = ">=1.5.0,<2" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=1.58.0" },
-    { name = "openai", marker = "extra == 'openweights'", specifier = ">=1.26.0" },
+    { name = "openai", marker = "extra == 'deepseek-flash'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'mistral'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'moonshot-kimi'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'openai-gpt'", specifier = ">=1.58.0" },
     { name = "openai", marker = "extra == 'runners'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'vllm'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'zai-glm'", specifier = ">=1.58.0" },
     { name = "parse-bench", specifier = ">=1.0.7" },
-    { name = "pdf2image", marker = "extra == 'openweights'", specifier = ">=1.16.0" },
+    { name = "pdf2image", marker = "extra == 'deepseek-flash'", specifier = ">=1.16.0" },
+    { name = "pdf2image", marker = "extra == 'moonshot-kimi'", specifier = ">=1.16.0" },
+    { name = "pdf2image", marker = "extra == 'nuextract3'", specifier = ">=1.16.0" },
     { name = "pdf2image", marker = "extra == 'runners'", specifier = ">=1.16.0" },
-    { name = "pikepdf", marker = "extra == 'google'", specifier = "==10.17.0" },
-    { name = "pikepdf", marker = "extra == 'openai'", specifier = "==10.17.0" },
+    { name = "pdf2image", marker = "extra == 'vllm'", specifier = ">=1.16.0" },
+    { name = "pikepdf", marker = "extra == 'deepseek-flash-native-pdf'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'google-gemini'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'mistral'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'openai-gpt'", specifier = "==10.17.0" },
     { name = "pikepdf", marker = "extra == 'runners'", specifier = "==10.17.0" },
-    { name = "pillow", marker = "extra == 'anthropic'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'google'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'openai'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'openweights'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'anthropic-claude'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'deepseek-flash'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'google-gemini'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'mistral'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'moonshot-kimi'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'nuextract3'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'openai-gpt'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'runners'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'vllm'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'zai-glm'", specifier = ">=10.0.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
-    { name = "pypdf", marker = "extra == 'anthropic'", specifier = ">=7.4.2" },
-    { name = "pypdf", marker = "extra == 'datalab'", specifier = ">=7.4.2" },
-    { name = "pypdf", marker = "extra == 'google'", specifier = ">=7.4.2" },
-    { name = "pypdf", marker = "extra == 'openai'", specifier = ">=7.4.2" },
-    { name = "pypdf", marker = "extra == 'openweights'", specifier = ">=7.4.2" },
-    { name = "pypdf", marker = "extra == 'runners'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude-claude-code'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'datalab'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek-flash'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek-flash-native-pdf'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend-operator'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini-antigravity'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini-cli'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'kynex'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'landingai'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'lift'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'llamaextract'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'meta-muse-code'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'mistral'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'moonshot-kimi'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'nuextract3'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'openai-gpt'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'openai-gpt-codex'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'pageindex'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'parseur'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'pulse'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'reducto'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'runners'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'sarvam'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'tencent-hy-codebuddy'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'tencent-hy-pi'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'vllm'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'zai-glm'", specifier = ">=7.4.2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "python-dateutil", specifier = ">=2.9.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
@@ -1435,7 +1573,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.14.5" },
     { name = "scipy", specifier = ">=1.16.3" },
 ]
-provides-extras = ["anthropic", "datalab", "dev", "extend", "google", "kynex", "landingai", "llamaextract", "omniextractbench", "openai", "openweights", "reducto", "runners"]
+provides-extras = ["anthropic-claude", "anthropic-claude-claude-code", "datalab", "deepseek-flash", "deepseek-flash-native-pdf", "dev", "extend", "extend-operator", "google-gemini", "google-gemini-antigravity", "google-gemini-cli", "kynex", "landingai", "lift", "llamaextract", "meta-muse-code", "mistral", "moonshot-kimi", "nuextract3", "omniextractbench", "openai-gpt", "openai-gpt-codex", "pageindex", "parseur", "pulse", "reducto", "runners", "sarvam", "tencent-hy-codebuddy", "tencent-hy-pi", "vllm", "zai-glm"]
 
 [[package]]
 name = "lxml"
@@ -2489,6 +2627,11 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/34/eb/29d0fc2724ebf0d78be78e6d3f48b2eb3bb44440136b666a0becc2ce99b9/pypdf-7.4.2.tar.gz", hash = "sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59", size = 7301874, upload-time = "2026-12-19T09:25:11.256Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl", hash = "sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7", size = 441183, upload-time = "2026-12-19T09:25:08.781Z" },
+]
+
+[package.optional-dependencies]
+crypto = [
+    { name = "cryptography" },
 ]
 
 [[package]]

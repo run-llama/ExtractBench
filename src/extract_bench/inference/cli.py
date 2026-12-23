@@ -13,6 +13,7 @@ from rich.console import Console
 from rich.table import Table
 
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
+from extract_bench.inference.pipelines.extract import PROVIDER_EXTRAS
 from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.registry import create_provider
 from extract_bench.inference.renormalize import renormalize_results
@@ -25,14 +26,15 @@ class InferenceCLI:
     """Command-line interface for running inference on PDFs."""
 
     def list_pipelines(self) -> None:
-        """List extraction pipelines and their providers."""
+        """List extraction pipelines, their providers and the extras that install them."""
         table = Table(title="Extract", header_style="bold magenta", box=None)
         table.add_column("Pipeline Name", style="cyan", overflow="fold")
         table.add_column("Provider", style="green", no_wrap=True)
+        table.add_column("Install extra", no_wrap=True)
         for name in list_pipelines():
             spec = get_pipeline(name)
             if spec.product_type == ProductType.EXTRACT:
-                table.add_row(name, spec.provider_name)
+                table.add_row(name, spec.provider_name, PROVIDER_EXTRAS.get(spec.provider_name))
         Console().print(table)
 
     def run(

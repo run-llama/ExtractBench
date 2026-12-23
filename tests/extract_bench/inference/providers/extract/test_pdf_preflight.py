@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-pytest.importorskip("pypdf", reason="openai, google, or runners extra required")
+pytest.importorskip("pypdf", reason="PDF preparation dependencies required")
 
 from pypdf import PdfReader
 
@@ -14,7 +14,7 @@ from extract_bench.data.pdf_preflight import PDF_PREFLIGHT_METADATA
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract.input_fitting import fit_input
 
-pikepdf = pytest.importorskip("pikepdf", reason="openai, google, or runners extra required")
+pikepdf = pytest.importorskip("pikepdf", reason="PDF preparation dependencies required")
 
 
 @pytest.fixture

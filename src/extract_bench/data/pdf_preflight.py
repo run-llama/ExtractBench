@@ -93,7 +93,7 @@ def prepare_pdf(
     try:
         import pikepdf
     except ImportError as error:
-        raise ValueError("Install the openai, google, or runners extra to compress PDFs.") from error
+        raise ValueError("Install the provider's extra or the runners extra to compress PDFs.") from error
 
     source_hash = _sha256(source)
     with pikepdf.Pdf.open(source) as pdf:

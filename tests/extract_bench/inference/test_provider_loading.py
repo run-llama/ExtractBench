@@ -3,6 +3,19 @@
 import subprocess
 import sys
 import textwrap
+from importlib.metadata import metadata
+
+from extract_bench.inference.pipelines.extract import PROVIDER_EXTRAS, register_extract_pipelines
+from extract_bench.schemas.pipeline import PipelineSpec
+
+
+def test_every_builtin_provider_has_a_published_install_extra() -> None:
+    pipelines: list[PipelineSpec] = []
+    register_extract_pipelines(pipelines.append)
+    providers = {pipeline.provider_name for pipeline in pipelines}
+    assert providers == PROVIDER_EXTRAS.keys()
+    published = metadata("llama-extract-bench").get_all("Provides-Extra", [])
+    assert set(PROVIDER_EXTRAS.values()) <= set(published)
 
 
 def test_helpers_do_not_load_providers_and_factory_loads_builtins_once() -> None:

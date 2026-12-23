@@ -168,6 +168,8 @@ def test_hosted_pdf_retries_page_limit_then_stops_on_first_partial_answer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    pytest.importorskip("anthropic")
+
     import base64
     import io
 
@@ -367,6 +369,8 @@ def test_claude_retries_only_transient_interruptions_before_output_and_retains_i
 
 
 def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("anthropic")
+
     from extract_bench.inference.limits import ExecutionBudget
     from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
     from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText, render_paged_markdown

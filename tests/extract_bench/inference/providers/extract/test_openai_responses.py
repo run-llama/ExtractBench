@@ -110,7 +110,7 @@ def test_openai_gateway_uses_prepared_pdf_only_after_upload_rejection(
         monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
     else:
         monkeypatch.setenv("OPENAI_BASE_URL", base_url)
-    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
+    pikepdf = pytest.importorskip("pikepdf", reason="PDF preparation dependencies required")
     source = tmp_path / "original.pdf"
     with pikepdf.Pdf.new() as pdf:
         for _ in range(2):
