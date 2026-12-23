@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from extract_bench.inference.providers.extract.citations import (
@@ -112,22 +110,6 @@ def test_rejected_shared_citations_keep_native_confidence(provider: str) -> None
         ("amount", None, None, 0.0),
         ("amount", None, None, 0.8),
     ]
-
-
-@pytest.mark.parametrize(
-    "box",
-    [{"left": 1.02, "top": 0.2, "right": 1.1, "bottom": 0.3}, {"left": 0.1, "top": 0.2}],
-)
-def test_landingai_preserves_confidence_when_grounding_box_is_rejected(box: dict[str, float]) -> None:
-    from extract_bench.inference.providers.extract.citations import extract_landingai_field_citations
-
-    citations = extract_landingai_field_citations(
-        {
-            "extraction_metadata": {"amount": {"references": ["a"]}},
-            "parse_response": {"grounding": {"a": {"page": 0, "box": box, "confidence": 0.73}}},
-        }
-    )
-    assert [(c.field_path, c.page, c.bbox, c.confidence) for c in citations] == [("amount", None, None, 0.73)]
 
 
 def test_reducto_preserves_grounding_in_a_legacy_wrapped_array() -> None:
@@ -284,53 +266,6 @@ def test_citation_box_without_page_is_preserved_but_not_grounded() -> None:
     assert citations[0].page is None
     assert citations[0].bbox == [0.1, 0.2, 0.3, 0.1]
     assert index_citations(list(citations)) == ({}, {})
-
-
-def test_chunk_refinement_does_not_search_page_one_when_page_is_unknown(tmp_path: Path) -> None:
-    fitz = pytest.importorskip("fitz")
-
-    from extract_bench.inference.providers.extract.citations import _refine_chunk_citations_via_text_search
-    from extract_bench.schemas.extract_output import FieldCitation
-
-    pdf_path = tmp_path / "document.pdf"
-    with fitz.open() as document:
-        page = document.new_page()
-        page.insert_text((50, 50), "Invoice")
-        document.save(pdf_path)
-    citation = FieldCitation(
-        field_path="name",
-        page=None,
-        bbox=[0.0, 0.0, 1.0, 1.0],
-        metadata={"type": "chunkText"},
-    )
-    refined = _refine_chunk_citations_via_text_search(
-        [citation],
-        pdf_path=pdf_path,
-        extracted_data={"name": "Invoice"},
-    )
-    assert refined[0].bbox == citation.bbox
-    assert refined[0].page is None
-
-
-@pytest.mark.parametrize("page_index", [None, -1, 0])
-def test_landingai_only_converts_explicit_nonnegative_page_indexes(page_index: int | None) -> None:
-    from extract_bench.inference.providers.extract.citations import extract_landingai_field_citations
-
-    citations = extract_landingai_field_citations(
-        {
-            "extraction_metadata": {"amount": {"references": ["block"]}},
-            "parse_response": {
-                "grounding": {
-                    "block": {
-                        "page": page_index,
-                        "box": {"left": 0.1, "top": 0.2, "right": 0.4, "bottom": 0.3},
-                    }
-                }
-            },
-        }
-    )
-    assert len(citations) == 1
-    assert citations[0].page == (1 if page_index == 0 else None)
 
 
 @pytest.mark.parametrize("source", [None, "", "D(unknown)"])

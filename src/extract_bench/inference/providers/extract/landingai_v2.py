@@ -1,9 +1,5 @@
 """Provider for LandingAI ADE v2 (DPT-3 Parse Jobs + v2 Extract Jobs).
 
-The v1 provider (``landingai.py``) calls the Gen1 ``client.parse`` / ``client.extract``
-endpoints. DPT-3 parse models and the v2 extract models (for example
-``extract-20261111``) are only served by the v2 APIs, which this provider uses:
-
 1. ``client.v2.parse_jobs`` parses the PDF (no 100-page sync limit).
 2. ``client.v2.extract_jobs`` extracts with the benchmark schema, passed unchanged,
    from the v2 Parse Markdown.
@@ -109,7 +105,7 @@ class _JobFailedError(Exception):
 class LandingAIADEV2ExtractProvider(Provider):
     """LandingAI ADE v2: DPT-3 Parse Jobs followed by v2 Extract Jobs."""
 
-    # LandingAI list price: $0.01 per credit (same conversion as the v1 provider).
+    # LandingAI list price: $0.01 per credit.
     CREDIT_RATE_USD = 0.01
 
     def __init__(

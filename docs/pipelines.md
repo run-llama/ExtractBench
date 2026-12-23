@@ -58,7 +58,6 @@ uv run extract-bench run <pipeline_name>
 | `extend_extract_max` | Extend Max Context + Review Agent | same settings as Performance, with `large_array_max_context` |
 | `extend_extract_operator` | Extend | Operator extraction (`baseVersion: 0.2.0`, `parse_performance` `2.5.0`) on the 2026-02-09 API with word-level citations and native review confidence scores; cost from the run's reported usage (`EXTEND_API_KEY`) |
 | `sarvam_extract_basic` / `sarvam_extract_advanced` | Sarvam Extract | Document AI Extract API (`/doc-ai/v1/job/extract`), job-poll; Basic reads page by page, Advanced adds a whole-document pass; page citations with boxes and confidence; flat per-page price (`SARVAM_API_KEY`) |
-| `landingai_extract` | LandingAI ADE | |
 | `pageindex_page_extract_2` | PageIndex Page Extract 2 | `page-extract-2` model; the PDF sent with its extraction job; page/box citations and confidence scores; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
 | `pageindex_page_extract_2_pro` | PageIndex Page Extract 2 Pro | `page-extract-2-pro` model; the PDF sent with its extraction job; page/box citations and confidence scores; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
 | `pageindex_extract_standard` / `pageindex_extract_pro` / `pageindex_extract_max` | PageIndex Page Extract 1 | Standard, Pro or Max tier; the PDF sent with its extraction job; page citations; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |

@@ -624,13 +624,6 @@ def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-
         )
     )
 
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="landingai_extract",
-            provider_name="landingai_extract",
-        )
-    )
-
     # LandingAI ADE v2: DPT-3 Pro Parse Jobs + v2 Extract Jobs, pinned snapshots,
     # grounding on (the API default) so extraction ranges map to page boxes.
     register_fn(
