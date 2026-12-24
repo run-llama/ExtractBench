@@ -6,4 +6,4 @@ harness are the same class this package's registries validate.
 
 from parse_bench.schemas.pipeline import PipelineSpec
 
-__all__ = ["PipelineSpec"]
+__all__ = ("PipelineSpec",)

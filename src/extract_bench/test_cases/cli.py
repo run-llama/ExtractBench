@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sys
 
-__all__ = ["DatasetCLI"]
+__all__ = ("DatasetCLI",)
 
 _FORMATS = ("text", "json")
 

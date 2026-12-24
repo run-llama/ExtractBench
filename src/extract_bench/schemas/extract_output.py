@@ -8,4 +8,4 @@ that declares one.
 
 from parse_bench.schemas.extract_output import ExtractOutput, FieldCitation
 
-__all__ = ["ExtractOutput", "FieldCitation"]
+__all__ = ("ExtractOutput", "FieldCitation")

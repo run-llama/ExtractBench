@@ -53,7 +53,7 @@ from extract_bench.schemas.product import (
     registered_product_types,
 )
 
-__all__ = [
+__all__ = (
     "ExtensionProductType",
     "ExtractEvaluator",
     "ExtractMetricBundle",
@@ -65,4 +65,4 @@ __all__ = [
     "register_provider",
     "registered_output_models",
     "registered_product_types",
-]
+)

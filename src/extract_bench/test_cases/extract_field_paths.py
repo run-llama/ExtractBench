@@ -9,7 +9,7 @@ from parse_bench.test_cases.extract_field_paths import (
     parse_field_path,
 )
 
-__all__ = [
+__all__ = (
     "get_path",
     "parse_field_path",
-]
+)
