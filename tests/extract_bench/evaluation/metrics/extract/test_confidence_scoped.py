@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from extract_bench.evaluation.grounded_confidence_payloads import field_citation_lookup, serialize_confidence_row
+from extract_bench.evaluation.metrics.extract.confidence_scoped.paths import schema_path_exists
 from extract_bench.evaluation.metrics.extract.confidence_scoped.scoring import build_confidence_field_rows
 from extract_bench.evaluation.metrics.extract.confidence_scoped.summary import (
     compute_confidence_scoped_metrics,
@@ -57,6 +58,35 @@ def test_supplied_invalid_schema_total_takes_precedence_over_row_flags(total: in
     pooled = summarize_confidence_rows(rows, full_gt_totals={"invalid_schema_fields": total})
     assert pooled["confidence_full_gt_invalid_schema_fields"] == total
     assert summarize_confidence_rows(rows)["confidence_full_gt_invalid_schema_fields"] == 1
+
+
+@pytest.mark.parametrize("keyword", ["anyOf", "oneOf"])
+def test_confidence_accepts_fields_from_different_union_branches(keyword: str) -> None:
+    branches = [
+        {"type": "object", "required": [key], "properties": {key: {"type": "string"}}} for key in ("city", "country")
+    ]
+    schema = {"properties": {"places": {"type": "array", "items": {keyword: branches}}}}
+    data = {"places": [{"city": "Lima"}, {"country": "Peru"}]}
+    citations = [
+        FieldCitation(field_path=path, page=1, confidence=0.8) for path in ("places[0].city", "places[1].country")
+    ]
+    metrics = _confidence_metrics(data, data, citations, schema)
+    metadata = metrics["confidence_scoped_auc"].metadata
+    assert {row["predicted_path"]: row["schema_valid"] for row in metadata["field_rows_sample"]} == {
+        "places[0].city": True,
+        "places[1].country": True,
+    }
+    assert metadata["full_gt"]["invalid_schema_fields"] == 0
+
+
+def test_recursive_union_requires_the_entire_path_to_exist() -> None:
+    link = {"$ref": "#/$defs/link"}
+    schema = {
+        "$defs": {"link": {"anyOf": [{"type": "null"}, {"properties": {"name": {"type": "string"}, "next": link}}]}},
+        "properties": {"head": link},
+    }
+    assert schema_path_exists(schema, "head.next.name")
+    assert not schema_path_exists(schema, "head.next.missing")
 
 
 def test_confidence_uses_the_array_verdict_and_counts_it_once() -> None:
