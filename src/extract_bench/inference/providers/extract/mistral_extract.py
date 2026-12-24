@@ -2,7 +2,7 @@
 
 import base64
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from extract_bench.data.pdf_preflight import FIFTY_MB
 from extract_bench.inference.providers.base import ProviderPermanentError
@@ -47,6 +47,7 @@ class MistralExtractProvider(ChatExtractProvider):
             raise ProviderPermanentError(f"Expected a PDF or image, got {source_path.suffix}")
         return super()._build_file_block(source_path)
 
+    @override
     def _build_prompt(self, schema: dict[str, Any], compact: bool) -> str:
         return self._user_instruction
 

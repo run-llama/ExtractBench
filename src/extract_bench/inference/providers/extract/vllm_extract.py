@@ -4,7 +4,6 @@ import os
 import re
 from typing import Any
 
-from extract_bench.inference.limits import ExecutionBudget
 from extract_bench.inference.providers.base import ProviderConfigError
 from extract_bench.inference.providers.extract.chat_extract import PageImageChatProvider
 from extract_bench.inference.providers.registry import register_provider
@@ -102,9 +101,7 @@ class VLLMExtractProvider(PageImageChatProvider):
         r"(?:has|contains|have)\s+(?P<lower_bound>at least )?(?P<count>\d+)\s+(?:input|prompt) tokens", re.IGNORECASE
     )
 
-    def _context_headroom(
-        self, error: Exception, messages: list[dict[str, Any]], budget: ExecutionBudget
-    ) -> tuple[int, bool] | None:
+    def _context_headroom(self, error: Exception) -> tuple[int, bool] | None:
         """Return remaining tokens and whether the input count was exact."""
         message = str(error)
         limit = self._CTX_LIMIT_RE.search(message)

@@ -45,6 +45,12 @@ def _get_file_data_url(file_path: Path) -> str | None:
 
 
 METRIC_DISPLAY_NAMES: dict[str, str] = display_name_dict()
+_FONT_STYLESHEET_URL = (
+    "https://fonts.googleapis.com/css2?"
+    "family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400"
+    "&family=Plus+Jakarta+Sans:wght@400;500;600;700"
+    "&family=JetBrains+Mono:wght@400;500;600&display=swap"
+)
 
 
 def _format_pct(value: float | None, decimals: int = 1) -> str:
@@ -150,8 +156,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
     original_base_path = comparison_data.get("original_base_path", "")
     pdf_base_url = comparison_data.get("pdf_base_url", "")
 
-    metric_display_name = METRIC_DISPLAY_NAMES.get(comparison_metric, comparison_metric)
-
     # Embed input images as data URLs and compute relative paths
     test_cases_dir_str = comparison_data.get("original_base_path", "")
     test_cases_dir = Path(test_cases_dir_str) if test_cases_dir_str else None
@@ -167,7 +171,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
         matched_results_sorted,
         stats,
         comparison_metric,
-        metric_display_name,
         pipeline_a_name,
         pipeline_b_name,
         original_base_path,
@@ -187,7 +190,6 @@ def _build_html(
     matched_results: list[dict[str, Any]],
     stats: dict[str, Any],
     comparison_metric: str,
-    metric_display_name: str,
     pipeline_a_name: str,
     pipeline_b_name: str,
     original_base_path: str,
@@ -210,7 +212,7 @@ def _build_html(
     <title>{title}</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="{_FONT_STYLESHEET_URL}" rel="stylesheet">
     {comparison_report_style()}
 </head>
 <body>
@@ -234,8 +236,11 @@ def _build_html(
                 <button class="path-config-toggle" onclick="togglePathConfig()">Configure</button>
             </div>
             <div class="path-config-body" id="pathConfigBody">
-                <p class="hint">If you received this report from someone else, set your local path to the test data folder:</p>
-                <input type="text" id="dataBasePath" placeholder="e.g., /Users/yourname/data/financial_tables" onchange="updateBasePath()" />
+                <p class="hint">
+                    If you received this report from someone else, set your local path to the test data folder:
+                </p>
+                <input type="text" id="dataBasePath"
+                       placeholder="e.g., /Users/yourname/data/financial_tables" onchange="updateBasePath()" />
                 <p class="current-path">Current: <span id="currentBasePath">(using original paths)</span></p>
             </div>
         </div>
@@ -307,7 +312,9 @@ def _build_result_row(result: dict[str, Any], stats: dict[str, Any], index: int)
                     <div class="col-metric">{fmt(metric_a)}</div>
                     <div class="col-metric">{fmt(metric_b)}</div>
                     <div class="col-delta">{delta_str(metric_a, metric_b)}</div>
-                    <div class="col-category"><span class="badge badge-{category.replace("_", "-")}">{cat_label}</span></div>
+                    <div class="col-category">
+                        <span class="badge badge-{category.replace("_", "-")}">{cat_label}</span>
+                    </div>
                 </div>
                 <div class="row-detail" id="detail-{index}"></div>
             </div>"""

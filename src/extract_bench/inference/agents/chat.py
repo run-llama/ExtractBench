@@ -17,7 +17,7 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from ipaddress import IPv4Address, IPv4Interface
-from typing import Any, BinaryIO, cast
+from typing import Any, BinaryIO, cast, override
 from urllib.parse import urlsplit
 
 from extract_bench.inference.agents import gemini, translated
@@ -317,6 +317,7 @@ class Gateway(ThreadingHTTPServer):
         self.stopped = threading.Event()
         super().__init__((str(interface.ip), address[1]), Handler)
 
+    @override
     def verify_request(self, request: Any, client_address: tuple[str, int]) -> bool:
         # Reject traffic from any other network attached to this container.
         return IPv4Address(client_address[0]) in self.clients
@@ -425,7 +426,8 @@ def serving(gateway: Gateway) -> Generator[None]:
 
 
 class Handler(BaseHTTPRequestHandler):
-    def log_message(self, format: str, *args: object) -> None:  # noqa: A002 - BaseHTTPRequestHandler signature
+    @override
+    def log_message(self, format: str, *args: object) -> None:
         # No request paths, headers or diagnostic bodies in logs.
         return
 

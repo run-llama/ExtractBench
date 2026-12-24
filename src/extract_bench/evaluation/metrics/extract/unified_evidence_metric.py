@@ -977,7 +977,7 @@ class Scorer:
         """Share child comparisons across parents, but solve each pair's assignment separately."""
         item_sch = array_item_properties(schema)
         names = array_subfield_names(schema)
-        paths, schemas, children = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
+        paths, _, children = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
         configured = [
             self._gold_needs_configured_match(exp_rows=rows, pairing_paths=paths, gt_field=gt_path, item_sch=item_sch)
             for rows, gt_path in zip(expected, gt_paths, strict=True)
@@ -1016,7 +1016,6 @@ class Scorer:
                     _flatten_pairing_rows(chain.from_iterable(expected), paths=(path,), item_sch=item_sch),
                     path,
                     fuzzy_field_thresholds=fuzzy,
-                    field_schema=schemas[path],
                 )
         for i, (exp_slice, exp_counts) in enumerate(exp_spans):
             column = np.empty(len(predicted), dtype=np.int32)
@@ -1054,7 +1053,7 @@ class Scorer:
         Nested object-arrays add their own Hungarian leaf cost. Scalar arrays
         stay one opaque cell.
         """
-        paths, path_schemas, array_fields = _item_pairing_fields(item_sch=item_sch, subfield_names=subfield_names)
+        paths, _, array_fields = _item_pairing_fields(item_sch=item_sch, subfield_names=subfield_names)
         na, ne = len(act_rows), len(exp_rows)
         path_fuzzy = _fuzzy_for_paths(paths, fuzzy=self._fuzzy)
         if use_alts and gt_field not in self._range_arrays:
@@ -1093,7 +1092,6 @@ class Scorer:
                 expected_rows,
                 subfields=paths,
                 fuzzy_field_thresholds=path_fuzzy,
-                field_schemas=path_schemas,
             ).astype(np.int32, copy=False)
             if gt_field in self._range_arrays:
                 for i, hits in enumerate(self._flat_alternate_hits(actual, expected_rows, paths, gt_field)):
@@ -1712,7 +1710,6 @@ class Scorer:
                         flat_exp,
                         subfields=pairing_paths,
                         fuzzy_field_thresholds=path_fuzzy,
-                        field_schemas=path_schemas,
                     )
                     match_for_exp = {i: j for j, i in assignment.pairs}
                     act_indices = assignment.unmatched_actual_indices
@@ -1723,7 +1720,6 @@ class Scorer:
                         [flat_exp[i] for i in exp_indices],
                         subfields=pairing_paths,
                         fuzzy_field_thresholds=path_fuzzy,
-                        field_schemas=path_schemas,
                         prefer_literal=prefer_literal,
                         field_path=gt_field,
                         absent=ABSENT,

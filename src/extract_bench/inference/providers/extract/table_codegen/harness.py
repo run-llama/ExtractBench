@@ -240,7 +240,7 @@ def _make_oneshot_tools(
         holder["content"] = args.get("content", "")
         return f"wrote {len(holder['content'])} chars to the script."
 
-    def submit(args: dict[str, Any]) -> str:
+    def submit(_args: dict[str, Any]) -> str:
         ok, msg, out = validate(holder["content"], document, output_schema, timeout_s=timeout_s, reserved_keys=reserved)
         if ok:
             raise ToolLoopDone({"output": out, "script": holder["content"], "message": msg})
@@ -333,7 +333,7 @@ def make_tools(
             "Call run_script to run it over the document and see its output."
         )
 
-    def run_script(args: dict[str, Any]) -> str:
+    def run_script(_args: dict[str, Any]) -> str:
         ok, msg, out = validate(holder["content"], document, output_schema, timeout_s=timeout_s, reserved_keys=reserved)
         run_state.update(content=holder["content"], ok=ok, output=out, turn=clock["turn"])
         if not ok:
@@ -385,7 +385,7 @@ def make_tools(
         )
         return "\n\n".join(parts)
 
-    def submit(args: dict[str, Any]) -> str:
+    def submit(_args: dict[str, Any]) -> str:
         if run_state["content"] != holder["content"]:
             return (
                 "REJECTED — submit is only available after run_script produces a viable output for the "

@@ -18,9 +18,6 @@ from extract_bench.evaluation.reports import (
 from extract_bench.evaluation.reports import (
     export_markdown as export_markdown_report,
 )
-from extract_bench.evaluation.reports import (
-    export_rule_csv as export_rule_csv_report,
-)
 from extract_bench.evaluation.runner import EvaluationRunner
 from extract_bench.evaluation.score_case import (
     load_extract_test_case,
@@ -56,11 +53,9 @@ class EvaluationCLI:
         group: str | None = None,
         report_dir: str | Path | None = None,
         export_csv: bool = True,
-        export_rule_csv: bool = True,
         export_markdown: bool = True,
         export_html: bool = True,
         verbose: bool = False,
-        force: bool = False,
         max_workers: int | None = None,
         verified_only: bool = False,
         omniextractbench: bool = False,
@@ -76,14 +71,11 @@ class EvaluationCLI:
             pipeline_name: Filter by pipeline name (e.g., 'llamaextract_agentic')
             group: Optional group name to filter test cases (e.g., 'arxiv_math')
             report_dir: Directory to save evaluation reports (default: output_dir)
-            export_csv: Export results to CSV file (default: False)
-            export_markdown: Export summary to markdown file (default: False)
+            export_csv: Export results to CSV file (default: True)
+            export_markdown: Export summary to markdown file (default: True)
             export_html: Export interactive HTML report (default: True)
-            export_rule_csv: Export normalized per-rule results CSV (default: True)
             verbose: Show detailed information about skipped results (default: False)
-            force: Force re-evaluation even if results exist (default: False)
             max_workers: Number of parallel workers for evaluation (default: min(CPU count, 8))
-                (e.g. "basic", "canonical")
             omniextractbench: Include Datalab field-matching diagnostics.
             auxiliary_metrics: Include auxiliary extraction metrics.
             verified_only: Discard test_rules explicitly marked verified=false before
@@ -157,15 +149,6 @@ class EvaluationCLI:
                 csv_path = export_csv_report(summary, report_dir_path)
                 print(f"📄 CSV exported to: {csv_path.resolve()}")
 
-            # Export rule-level CSV if requested
-            if export_rule_csv:
-                rule_csv_path = export_rule_csv_report(
-                    summary,
-                    report_dir_path,
-                    dataset_dir=test_cases_dir_path,
-                )
-                print(f"🧩 Rule CSV exported to: {rule_csv_path.resolve()}")
-
             # Export markdown if requested
             if export_markdown:
                 md_path = export_markdown_report(summary, report_dir_path)
@@ -206,7 +189,6 @@ class EvaluationCLI:
         report_dir: str | Path | None = None,
         pdf_base_url: str | None = None,
         export_csv: bool = True,
-        export_rule_csv: bool = True,
         export_markdown: bool = True,
         export_html: bool = True,
     ) -> int:
@@ -223,7 +205,6 @@ class EvaluationCLI:
             report_dir: Directory to write reports (default: evaluation_dir)
             pdf_base_url: Base URL for PDF files in the HTML report
             export_csv: Export results to CSV file (default: True)
-            export_rule_csv: Export normalized per-rule results CSV (default: True)
             export_markdown: Export summary to markdown file (default: True)
             export_html: Export interactive HTML report (default: True)
 
@@ -268,14 +249,6 @@ class EvaluationCLI:
             if export_csv:
                 csv_path = export_csv_report(summary, report_dir_path)
                 print(f"  CSV: {csv_path.resolve()}")
-
-            if export_rule_csv:
-                rule_csv_path = export_rule_csv_report(
-                    summary,
-                    report_dir_path,
-                    dataset_dir=test_cases_dir_path,
-                )
-                print(f"  Rule CSV: {rule_csv_path.resolve()}")
 
             if export_markdown:
                 md_path = export_markdown_report(summary, report_dir_path)

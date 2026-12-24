@@ -21,7 +21,7 @@ from extract_bench.inference.cost_contract import (
     EXTRACT_COST_USD,
     USAGE,
 )
-from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, ExecutionBudget, execution_budget
+from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
     Provider,
     ProviderConfigError,
@@ -144,12 +144,13 @@ class ChatExtractProvider(Provider):
             f"{self._user_instruction}"
         )
 
-    def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
+    def _response_format(
+        self,
+        schema: dict[str, Any],  # noqa: ARG002 - structured output providers use the schema
+    ) -> dict[str, Any]:
         return {"type": "json_object"}
 
-    def _context_headroom(
-        self, error: Exception, messages: list[dict[str, Any]], budget: ExecutionBudget
-    ) -> tuple[int, bool] | None:
+    def _context_headroom(self, error: Exception) -> tuple[int, bool] | None:
         """Return the available output tokens and whether the input count was exact."""
         if not isinstance(error, BadRequestError):
             return None
@@ -188,7 +189,7 @@ class ChatExtractProvider(Provider):
         except Exception as exc:
             if self._max_tokens is None or not is_size_error(exc):
                 raise
-            remaining = self._context_headroom(exc, kwargs["messages"], budget)
+            remaining = self._context_headroom(exc)
             if remaining is None or not 0 < remaining[0] < self._max_tokens:
                 raise
             # For a lower-bound prompt count, only the server knows the exact remainder.
@@ -295,7 +296,7 @@ class ChatExtractProvider(Provider):
         self,
         path: Path,
         schema: dict[str, Any],
-        cleanup: ExitStack,
+        cleanup: ExitStack,  # noqa: ARG002 - upload providers register file cleanup
         trace: ChatTrace | None,
     ) -> dict[str, Any]:
         if self._dpi is not None and path.suffix.lower() == ".pdf":

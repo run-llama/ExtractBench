@@ -466,7 +466,14 @@ def _build_data_blob(
 # HTML template parts
 # ---------------------------------------------------------------------------
 
-_HTML_HEAD = """\
+_FONT_STYLESHEET_URL = (
+    "https://fonts.googleapis.com/css2?"
+    "family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400"
+    "&family=Plus+Jakarta+Sans:wght@400;500;600;700"
+    "&family=JetBrains+Mono:wght@400;500&display=swap"
+)
+
+_HTML_HEAD = f"""\
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -475,7 +482,7 @@ _HTML_HEAD = """\
 <title>Evaluation Report</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;0,6..72,700;1,6..72,400&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="{_FONT_STYLESHEET_URL}" rel="stylesheet">
 """
 
 _HTML_BODY = """\
