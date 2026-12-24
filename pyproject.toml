@@ -201,10 +201,6 @@ ignore = [
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["ARG"]
-"src/extract_bench/analysis/detailed_report.py" = ["E501", "E402"]
-"src/extract_bench/analysis/comparison_report.py" = ["E501"]
-# StrEnum migration deferred to keep this vendored metric module byte-stable.
-"src/extract_bench/evaluation/metrics/extract/test_types.py" = ["UP042"]
 
 [tool.ruff.lint.flake8-builtins]
 # Interactive helpers added by Python's site module.

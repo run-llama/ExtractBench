@@ -41,7 +41,7 @@ def _node_check(script: str) -> None:
         tmp_path = tmp.name
 
     try:
-        result = subprocess.run(  # noqa: S603
+        result = subprocess.run(
             [node, "--check", tmp_path],
             capture_output=True,
             text=True,
