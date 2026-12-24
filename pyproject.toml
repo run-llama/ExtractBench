@@ -115,6 +115,7 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.14.5",
     "scipy-stubs>=1.18.1.2",
+    "types-requests>=2.33.0.20261030",
 ]
 
 [project.urls]
@@ -241,6 +242,10 @@ module = [
     "lxml.*",
 ]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["harbor.*", "omni_extract_bench.*"]
+follow_untyped_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
