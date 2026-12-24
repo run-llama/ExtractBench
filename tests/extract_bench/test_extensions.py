@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import pytest
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 import extract_bench
 from extract_bench import extensions
@@ -101,6 +101,16 @@ def test_register_output_model_round_trips_through_json() -> None:
     reloaded = InferenceResult.model_validate_json(result.model_dump_json())
     assert isinstance(reloaded.output, _QAOutput)
     assert reloaded.output.answers == ["42"]
+
+
+@pytest.mark.parametrize("output", [None, []])
+def test_non_object_output_raises_validation_error(output: object) -> None:
+    result = _result({"task_type": "extract", "example_id": "e", "pipeline_name": "p", "extracted_data": {}})
+    data = result.model_dump()
+    data["output"] = output
+    with pytest.raises(ValidationError) as exc:
+        InferenceResult.model_validate(data)
+    assert exc.value.errors()[0]["loc"] == ("output",)
 
 
 def test_builtin_outputs_still_dispatch() -> None:
