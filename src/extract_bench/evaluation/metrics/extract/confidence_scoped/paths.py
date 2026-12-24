@@ -44,8 +44,8 @@ def resolve_schema_ref(root: Any, node: Any) -> Any:
             return node
         seen.add(ref)
         cursor = root
-        for part in ref[2:].split("/"):
-            part = part.replace("~1", "/").replace("~0", "~")
+        for raw_part in ref[2:].split("/"):
+            part = raw_part.replace("~1", "/").replace("~0", "~")
             if not isinstance(cursor, dict) or part not in cursor:
                 return node
             cursor = cursor[part]
@@ -66,16 +66,13 @@ def concrete_schema_node(root: Any, node: Any) -> Any:
         ]
         if not candidates:
             break
-        preferred = None
+        node = candidates[0]
         for candidate in candidates:
-            candidate = resolve_schema_ref(root, candidate)
             if isinstance(candidate, dict) and (
                 candidate.get("type") in {"object", "array"} or "properties" in candidate or "items" in candidate
             ):
-                preferred = candidate
+                node = candidate
                 break
-        node = preferred if preferred is not None else candidates[0]
-        node = resolve_schema_ref(root, node)
     return node
 
 

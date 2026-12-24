@@ -153,12 +153,11 @@ def _discard_cached_page_estimates(raw_output: dict[str, Any], stale_success: bo
 
     # Pre-migration formula costs may only be identifiable from the saved response.
     latest_success = next((i for i in reversed(range(len(attempts))) if attempts[i][OUTCOME] == SUCCESS_OUTCOME), None)
-    updated = []
+    updated = list(attempts)
     for i, attempt in enumerate(attempts):
         if attempt.get(COST_IS_ESTIMATE) is True or (stale_success and i == latest_success):
-            attempt = {**attempt, COST_USD: None, COST_COMPLETE: False}
-            attempt.pop(COST_IS_ESTIMATE, None)
-        updated.append(attempt)
+            updated[i] = {**attempt, COST_USD: None, COST_COMPLETE: False}
+            updated[i].pop(COST_IS_ESTIMATE, None)
     if updated != attempts:
         raw_output[ATTEMPT_ACCOUNTING] = summarize_attempts(updated)
 

@@ -157,8 +157,8 @@ def test_composed_report_bundles_pass_node_syntax_check() -> None:
         "aggregation_report.js": aggregation_report_script(),
         "comparison_report.js": comparison_report_script(),
     }
-    for preamble_name, script in bundles.items():
-        script = script.removeprefix("<script>\n").removesuffix("\n</script>")
+    for preamble_name, bundle in bundles.items():
+        script = bundle.removeprefix("<script>\n").removesuffix("\n</script>")
         preamble = _syntax_check_preamble(preamble_name)
         _node_check(f"{preamble}\n{script}\n")
 

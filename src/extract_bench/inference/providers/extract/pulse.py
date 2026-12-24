@@ -998,8 +998,8 @@ def _extract_v2_field_citations(
                 field_path = format_field_path(path)
                 confidence = _coerce_probability(node["confidence"])
                 before = len(citations)
-                for reference in node["citation"]:
-                    reference = _as_mapping(reference)
+                for raw_reference in node["citation"]:
+                    reference = _as_mapping(raw_reference)
                     anchor = reference.get("sub_element_id", reference.get("element_id"))
                     if isinstance(anchor, str) and (box := anchor_index.get(anchor)) is not None:
                         citation = _citation_from_node(field_path, box)

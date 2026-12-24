@@ -24,10 +24,10 @@ from extract_bench.schemas.product import ProductType
 class _RecordingProvider(Provider):
     def __init__(self, provider_name: str) -> None:
         super().__init__(provider_name)
-        self.seen_paths: list[str] = []
+        self.seen_requests: list[InferenceRequest] = []
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
-        self.seen_paths.append(request.source_file_path)
+        self.seen_requests.append(request)
         return RawInferenceResult(
             request=request,
             pipeline=pipeline,
@@ -75,8 +75,10 @@ def test_only_external_providers_without_an_opt_out_receive_random_filenames(
 
     assert raw.raw_output["content"] == "same bytes"
     assert raw.request.source_file_path == str(source)
-    assert len(provider.seen_paths) == 1
-    seen = Path(provider.seen_paths[0])
+    assert raw.request.artifact_dir is None
+    (provider_request,) = provider.seen_requests
+    assert provider_request.artifact_dir == str(tmp_path / "output" / "traces")
+    seen = Path(provider_request.source_file_path)
     if not randomize:
         assert seen == source
         return
