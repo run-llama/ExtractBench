@@ -27,12 +27,20 @@ uv run extract-bench run <pipeline_name>
 | `llamaextract_cost_effective` / `llamaextract_agentic` | LlamaExtract V2 API | Extract v2.6 with citations enabled (`LLAMA_CLOUD_API_KEY`) |
 | `llamaextract_agentic_plus` | LlamaExtract V2 API | Extract v2.6, citations enabled |
 | `llamaextract_agentic_plus_max_effort` | LlamaExtract V2 API | Agentic Plus with `effort=max`, `latest`, citations and confidence scores enabled |
-| `openai_gpt_5_4_extract_oneshot_structured_output_file` (+ `_nano`) | OpenAI Responses | one-shot structured output over the uploaded file |
+| `openai_gpt_4_1_extract_oneshot_structured_output_file` / `openai_gpt_4_1_mini_extract_oneshot_structured_output_file` / `openai_gpt_4_1_nano_extract_oneshot_structured_output_file` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_nano_extract_oneshot_structured_output_file` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_4_extract_oneshot_structured_output_file` / `openai_gpt_5_4_mini_extract_oneshot_structured_output_file` / `openai_gpt_5_4_nano_extract_oneshot_structured_output_file` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_5_extract_oneshot_structured_output_file` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_6_luna_extract_oneshot_structured_output_file` / `openai_gpt_5_6_sol_extract_oneshot_structured_output_file` / `openai_gpt_5_6_terra_extract_oneshot_structured_output_file` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_6_1_sol_extract_oneshot_structured_output_file` | OpenAI Responses | structured output over the uploaded file |
 | `openai_gpt_6_astra_reasoning_low_extract_oneshot_structured_output_file` | OpenAI Responses | one-shot structured output over the uploaded file (reasoning: low) |
+| `gemini_3_flash_extract_oneshot_structured_output_file` | Gemini | Flash preview, low thinking |
+| `gemini_3_1_flash_lite_extract_oneshot_structured_output_file` / `gemini_3_1_pro_extract_oneshot_structured_output_file` | Gemini | Flash Lite and Pro preview IDs, default thinking |
 | `gemini_3_5_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
 | `gemini_3_6_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
 | `gemini_3_7_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
 | `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
+| `anthropic_sonnet_4_6_extract_oneshot_structured_output_file` / `anthropic_opus_4_8_extract_oneshot_structured_output_file` | Anthropic | native PDF, structured output, 32,768 output tokens |
 | `anthropic_opus_5_6_extract_oneshot_structured_output_file` / `anthropic_sonnet_5_6_extract_oneshot_structured_output_file` | Anthropic | native PDF, streamed JSON schema output, medium effort, 128,000 output tokens |
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |

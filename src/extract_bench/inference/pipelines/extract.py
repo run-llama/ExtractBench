@@ -86,75 +86,62 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
         )
     )
 
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="openai_gpt_5_4_extract_oneshot_structured_output_file",
-            provider_name="openai_extract",
-            config={
-                "model": "gpt-5.4",
-                "additional_properties_false": True,
-            },
+    for model in (
+        "gpt-4.1",
+        "gpt-4.1-mini",
+        "gpt-4.1-nano",
+        "gpt-5-nano",
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "gpt-5.4-nano",
+        "gpt-5.5",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6.1-sol",
+    ):
+        slug = model.replace("-", "_").replace(".", "_")
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"openai_{slug}_extract_oneshot_structured_output_file",
+                provider_name="openai_extract",
+                config={"model": model, "additional_properties_false": True},
+            )
         )
-    )
 
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="openai_gpt_5_4_nano_extract_oneshot_structured_output_file",
-            provider_name="openai_extract",
-            config={
-                "model": "gpt-5.4-nano",
-                "additional_properties_false": True,
-            },
+    for slug, model, thinking_level in (
+        ("3_flash", "gemini-3-flash-preview", "low"),
+        ("3_1_flash_lite", "gemini-3.1-flash-lite-preview", None),
+        ("3_1_pro", "gemini-3.1-pro-preview", None),
+        ("3_5_flash", "gemini-3.5-flash", "low"),
+        ("3_6_flash", "gemini-3.6-flash", "medium"),
+        ("3_7_flash", "gemini-3.7-flash", "medium"),
+        ("3_8_flash", "gemini-3.8-flash", "low"),
+    ):
+        gemini_config: dict[str, Any] = {"model": model, "additional_properties_false": True}
+        if thinking_level is not None:
+            gemini_config["thinking_level"] = thinking_level
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"gemini_{slug}_extract_oneshot_structured_output_file",
+                provider_name="gemini_extract",
+                config=gemini_config,
+            )
         )
-    )
 
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_5_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.5-flash",
-                "additional_properties_false": True,
-                "thinking_level": "low",
-            },
+    for slug, model in (("sonnet_4_6", "claude-sonnet-4-6"), ("opus_4_8", "claude-opus-4-8")):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"anthropic_{slug}_extract_oneshot_structured_output_file",
+                provider_name="anthropic_extract",
+                config={
+                    "model": model,
+                    "additional_properties_false": True,
+                    "all_properties_required": True,
+                    "max_tokens": 32_768,
+                },
+            )
         )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_6_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.6-flash",
-                "additional_properties_false": True,
-                "thinking_level": "medium",
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_7_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.7-flash",
-                "additional_properties_false": True,
-                "thinking_level": "medium",
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_8_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.8-flash",
-                "additional_properties_false": True,
-                "thinking_level": "low",
-            },
-        )
-    )
 
     register_fn(
         _pipeline_spec(
