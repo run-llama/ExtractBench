@@ -115,8 +115,8 @@ def export_snapshot(snapshot: Path, output: Path, dataset: str, revision: str, s
     task_ids: set[str] = set()
     for split in config.splits:
         filename = f"{split}.jsonl"
-        with (snapshot / filename).open(encoding="utf-8", newline="") as source:
-            for index, line in enumerate(source):
+        with (snapshot / filename).open(encoding="utf-8", newline="") as source_file:
+            for index, line in enumerate(source_file):
                 if len(line.strip()) == 0:
                     continue
                 row = json.loads(line)

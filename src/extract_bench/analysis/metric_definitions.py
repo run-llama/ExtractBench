@@ -7,6 +7,7 @@ Single source of truth for metric metadata used across all report generators
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Iterable
 
 
 @dataclasses.dataclass(frozen=True)
@@ -117,7 +118,7 @@ METRIC_GROUP_SEPARATOR = "__separator__"
 EXTRACT_DEFAULT_METRIC = "extract_unified_value_f1"
 
 
-def order_metrics(metric_names: list[str] | set[str], *, separator: bool = True) -> list[str]:
+def order_metrics(metric_names: Iterable[str], *, separator: bool = True) -> list[str]:
     """Headline metrics first (in paper order), then the rest alphabetically.
 
     ``separator`` inserts :data:`METRIC_GROUP_SEPARATOR` between the two blocks

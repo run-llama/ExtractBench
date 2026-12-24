@@ -1587,8 +1587,8 @@ class Scorer:
                         key = (path, page)
                         spans[key].append((top, j))
                         heights[key] = max(heights[key], height)
-        for entries in spans.values():
-            entries.sort()
+        for page_spans in spans.values():
+            page_spans.sort()
         for i, row in enumerate(actual):
             hits: dict[int, int] = defaultdict(int)
             for path in paths:
@@ -1599,7 +1599,9 @@ class Scorer:
                 candidates: set[int] = set()
                 for page, (_, top, _, height) in self._pred_boxes.get(pred, ()):
                     key = (path, page)
-                    entries = spans.get(key, ())
+                    entries = spans.get(key)
+                    if entries is None:
+                        continue
                     lo, hi = 0, len(entries)
                     if self._iou > 0:
                         lo = bisect_left(entries, (top - heights.get(key, 0.0), -1))

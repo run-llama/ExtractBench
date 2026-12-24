@@ -22,7 +22,7 @@ silently shrinking.
 from __future__ import annotations
 
 import dataclasses
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 # Per-document stat names written by `evaluation.stats.build_operational_stats`.
@@ -130,7 +130,7 @@ def summarize_documents(examples: Iterable[Any]) -> CostSummary:
     )
 
 
-def summarize_splits(per_split_examples: dict[str, Iterable[Any]]) -> CostSummary:
+def summarize_splits(per_split_examples: Mapping[str, Iterable[Any]]) -> CostSummary:
     """Overall cost pooled across splits, each document counted once.
 
     Splits in this benchmark are disjoint by construction -- a document's split
