@@ -112,7 +112,7 @@ def extract_reducto_field_citations(
     *,
     confidence_signal_type: Literal["continuous", "ordinal", "categorical"] | None = None,
     extracted_data: Any | None = None,
-) -> Sequence[FieldCitation]:
+) -> list[FieldCitation]:
     """Extract Reducto grounding and value confidence independently."""
     result = raw_output.get("result")
     if isinstance(result, list) and len(result) > 0:

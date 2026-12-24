@@ -161,13 +161,13 @@ class InferenceCLI:
             if pipeline_name_override:
                 pipeline_spec = pipeline_spec.model_copy(update={"pipeline_name": pipeline_name_override})
 
-            product_type_enum = pipeline_spec.product_type
-            if product_type_enum != ProductType.EXTRACT:
+            product_type = ProductType.EXTRACT
+            if pipeline_spec.product_type != product_type:
                 raise ValueError(f"Pipeline '{pipeline_spec.pipeline_name}' is not an Extract pipeline.")
 
             test_cases = load_test_cases(
                 root_dir=test_cases_dir,
-                product_type=ProductType.EXTRACT.value,
+                product_type=product_type.value,
             )
 
             # Filter by group if specified
@@ -254,9 +254,9 @@ class InferenceCLI:
                 # Run inference on test cases
                 # When max_concurrent is 1, use sync method directly to avoid async overhead
                 if max_concurrent == 1 and max_concurrent_pages is None:
-                    summary = runner._run_test_cases_sync(test_cases, product_type_enum, test_cases_dir)
+                    summary = runner._run_test_cases_sync(test_cases, product_type, test_cases_dir)
                 else:
-                    summary = asyncio.run(runner.run_test_cases(test_cases, product_type_enum, test_cases_dir))
+                    summary = asyncio.run(runner.run_test_cases(test_cases, product_type, test_cases_dir))
 
             # Print summary
             print("\n" + "=" * 60)
