@@ -2459,6 +2459,22 @@ def test_ordered_array_scores_only_monotone_pairs(
     assert metric.metadata["predicted_cells"] == predicted_cells
 
 
+def test_ordered_rows_with_nested_objects_credit_only_one_reversed_row() -> None:
+    schema = _schema()
+    schema["properties"]["holdings"]["items"]["properties"]["issuer"] = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+    }
+    rows = [{"issuer": {"name": "A"}}, {"issuer": {"name": "B"}}]
+    results = compute_unified_evidence_metrics(
+        {"holdings": rows},
+        {"holdings": rows[::-1]},
+        [ExtractFieldTestRule(field_path="holdings", structural="ordered")],
+        data_schema=schema,
+    )
+    assert _val(results, "extract_unified_value_f1") == 0.5
+
+
 def test_ordered_row_alignment_uses_scored_values_and_emits_only_selected_paths() -> None:
     expected = {"holdings": [{"security": "A", "coupon": 1, "note": "x"}, {"security": "B"}]}
     actual = {"holdings": [{"security": "B"}, {"security": "A alt", "coupon": 1, "note": "x"}]}

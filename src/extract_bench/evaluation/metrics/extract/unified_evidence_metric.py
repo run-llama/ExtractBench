@@ -1395,6 +1395,8 @@ class Scorer:
         item_schema: Mapping[str, Any],
     ) -> dict[int, int]:
         """Align this array using value scores that include any ordered descendants."""
+        import numpy as np
+
         # Probe candidate pairs without emitting verdicts. Only selected pairs
         # contribute to the score and diagnostics below.
         probe = copy(self)
@@ -1448,7 +1450,6 @@ class Scorer:
                 pairs.update({i + start: j + start for i, j in middle.items()})
             return pairs
 
-        import numpy as np
         from scipy.optimize import linear_sum_assignment
 
         # An unordered parent still uses Hungarian assignment, with row
