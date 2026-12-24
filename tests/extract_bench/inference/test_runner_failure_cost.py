@@ -195,7 +195,7 @@ def test_proxy_spend_survives_failed_collection_and_retry(tmp_path: Path, failur
         example_id="doc", source_file_path=str(tmp_path / "doc.pdf"), product_type=ProductType.EXTRACT
     )
     try:
-        with pytest.raises(ProviderPermanentError, match="invalid output|proxy exited|nonzero exit|worker stopped"):
+        with pytest.raises(ProviderPermanentError, match=r"invalid output|proxy exited|nonzero exit|worker stopped"):
             runner._run_provider_inference(request)
         first = json.loads((runner.output_dir / "doc.cost.json").read_text(encoding="utf-8"))
         assert first[KNOWN_COST_USD] == 1.25

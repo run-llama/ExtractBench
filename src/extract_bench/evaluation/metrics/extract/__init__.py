@@ -17,9 +17,9 @@ from extract_bench.evaluation.metrics.extract.unified_evidence_metric import (
 
 __all__ = [
     "ArrayRecordMatchMetric",
-    "compute_unified_evidence_metrics",
+    "JsonSubsetMatchMetric",
     "compute_array_record_match_counts",
+    "compute_unified_evidence_metrics",
     "json_subset_match_score",
     "normalize_date_string",
-    "JsonSubsetMatchMetric",
 ]

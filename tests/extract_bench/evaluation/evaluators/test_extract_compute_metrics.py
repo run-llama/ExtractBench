@@ -280,7 +280,7 @@ def test_rules_only_document_is_not_counted_as_a_missing_prediction(
     prediction.request.example_id = case.test_id
     (group / "doc.result.json").write_text(prediction.model_dump_json(), encoding="utf-8")
 
-    with pytest.raises(ValueError, match="expected_output.*group/doc"):
+    with pytest.raises(ValueError, match=r"expected_output.*group/doc"):
         EvaluationRunner(tmp_path, tmp_path).run_evaluation(product_type=product_type)
 
 
@@ -569,7 +569,7 @@ def test_excluded_matching_keys_are_rejected(identity_keys: str) -> None:
         ExtractFieldTestRule(field_path="rows", structural="match_by:" + identity_keys, evidence=[]),
         ExtractFieldTestRule(field_path="rows[].confidence", exclude_from_metrics=True, evidence=[]),
     ]
-    with pytest.raises(ValueError, match="excluded.*confidence"):
+    with pytest.raises(ValueError, match=r"excluded.*confidence"):
         ExtractEvaluator().compute_metrics(_inference_result(case.expected_output), case)
 
 

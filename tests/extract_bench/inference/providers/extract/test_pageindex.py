@@ -301,7 +301,7 @@ def test_deadline_cancels_the_job(provider: tuple[PageIndexExtractProvider, _Fak
 
 
 def test_missing_result_is_a_failure(provider: tuple[PageIndexExtractProvider, _FakeSession], tmp_path: Path) -> None:
-    prov, fake = provider
+    prov, _ = provider
     raw = prov.run_inference(*_request(tmp_path))
     raw.raw_output["job"]["extract_result"] = None
     with pytest.raises(ProviderPermanentError, match="no JSON object"):

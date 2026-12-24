@@ -11,6 +11,7 @@ from __future__ import annotations
 from bisect import bisect_left
 from collections import defaultdict
 from collections.abc import Iterable, Sequence
+from itertools import pairwise
 from typing import Any
 
 from extract_bench.evaluation.metrics.extract.unified_evidence_metric import ValueCell
@@ -178,7 +179,7 @@ def coverage_precision_auc(threshold_rows: list[dict[str, Any]]) -> float:
     if len(points) < 2:
         return 0.0
     area = 0.0
-    for (x0, _y0), (x1, y1) in zip(points, points[1:], strict=False):
+    for (x0, _y0), (x1, y1) in pairwise(points):
         area += (x1 - x0) * y1
     return area
 

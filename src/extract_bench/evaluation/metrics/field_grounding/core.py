@@ -7,6 +7,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import date, datetime
+from itertools import pairwise
 from typing import Any, cast
 
 from dateutil import parser as date_parser
@@ -118,7 +119,7 @@ def compare_field_value(expected: Any, actual: Any) -> ValueComparison:
 
     if isinstance(expected, int) and not isinstance(expected, bool):
         actual_number = _parse_number(actual)
-        passed = actual_number is not None and _is_integer_like(actual_number) and int(round(actual_number)) == expected
+        passed = actual_number is not None and _is_integer_like(actual_number) and round(actual_number) == expected
         return ValueComparison(
             passed=passed,
             score=1.0 if passed else 0.0,
@@ -433,10 +434,10 @@ def _rect_union_area(rectangles: list[tuple[float, float, float, float]]) -> flo
     xs = sorted({coord for rect in rectangles for coord in (rect[0], rect[2])})
     ys = sorted({coord for rect in rectangles for coord in (rect[1], rect[3])})
     total = 0.0
-    for left, right in zip(xs, xs[1:], strict=False):
+    for left, right in pairwise(xs):
         if right <= left:
             continue
-        for top, bottom in zip(ys, ys[1:], strict=False):
+        for top, bottom in pairwise(ys):
             if bottom <= top:
                 continue
             if any(

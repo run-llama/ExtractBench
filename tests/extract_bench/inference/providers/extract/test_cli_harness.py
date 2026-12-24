@@ -107,7 +107,7 @@ def test_failed_probe_preserves_provenance(tmp_path: Path, monkeypatch: pytest.M
     )
     harness = cli_harness.CliHarness("codex", "codex", "1.2.3")
     harness.installation = runtime.Installation("image", "cli", "digest")
-    with pytest.raises(ProviderConfigError, match="1.2.4"):
+    with pytest.raises(ProviderConfigError, match=r"1\.2\.4"):
         harness.prepare_attempt(pipeline, request)
     (receipt,) = (tmp_path / "codex").glob("*.harness.json")
     saved = json.loads(receipt.read_text(encoding="utf-8"))

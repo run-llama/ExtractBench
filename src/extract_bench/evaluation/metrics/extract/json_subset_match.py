@@ -560,7 +560,7 @@ def _compute_score_with_weight(
                 string_scorer=string_scorer,
                 number_scorer=number_scorer,
                 identity_keys_by_path=identity_keys_by_path,
-                path=path + (k,),
+                path=(*path, k),
                 schema_node=_descend_schema_for_key(schema_node, k),
             )
             results.append((score, weight))

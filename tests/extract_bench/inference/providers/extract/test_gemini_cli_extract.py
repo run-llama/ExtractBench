@@ -147,7 +147,7 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
             assert raw.request == request
             assert raw.raw_output["_cost_complete"] is True
         else:
-            with pytest.raises(ProviderPermanentError, match="output.json was not written") as error:
+            with pytest.raises(ProviderPermanentError, match=r"output\.json was not written") as error:
                 runner._run_provider_inference(request)
             assert Path(error.value.debug_payload["trace_path"]).exists()
         journal = next((tmp_path / "output" / "traces").glob("*.jsonl"))

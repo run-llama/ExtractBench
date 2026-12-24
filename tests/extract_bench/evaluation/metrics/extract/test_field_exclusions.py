@@ -185,7 +185,7 @@ def test_direct_scorer_rejects_match_by_over_excluded_fields(array_path: str, ke
         ExtractFieldTestRule(field_path=excluded, exclude_from_metrics=True, evidence=[]),
     ]
     # Even empty inputs must reject conflicting annotations before matching.
-    with pytest.raises(ValueError, match="match_by.*excluded"):
+    with pytest.raises(ValueError, match=r"match_by.*excluded"):
         compute_unified_evidence_metrics({}, {}, rules, data_schema={"type": "object"})
 
 

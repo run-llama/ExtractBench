@@ -17,22 +17,18 @@ from extract_bench.schemas.product import ProductType
 pypdf = pytest.importorskip("pypdf")
 
 
-class RecordingRunner(InferenceRunner):
-    observed = []
-
+class NoOpRunner(InferenceRunner):
     def _process_test_case(self, test_case, product_type):
-        self.observed.append(test_case.test_id)
         return None, None, None
 
 
 def run_mock_cli(tmp_path, name, seed, cases, concurrent=1, **kwargs):
     spec = PipelineSpec(pipeline_name=name, provider_name="fake", product_type=ProductType.EXTRACT, config={})
-    RecordingRunner.observed = []
     with (
         patch("extract_bench.inference.cli.get_pipeline", return_value=spec),
         patch("extract_bench.inference.cli.load_test_cases", return_value=cases),
         patch("extract_bench.inference.cli.create_provider", return_value=object()),
-        patch("extract_bench.inference.cli.InferenceRunner", RecordingRunner),
+        patch("extract_bench.inference.cli.InferenceRunner", NoOpRunner),
     ):
         result = InferenceCLI().run(
             name,
@@ -46,7 +42,7 @@ def run_mock_cli(tmp_path, name, seed, cases, concurrent=1, **kwargs):
             **kwargs,
         )
     assert result == 0
-    return list(RecordingRunner.observed), json.loads((tmp_path / name / "_submission_order.json").read_text())
+    return json.loads((tmp_path / name / "_submission_order.json").read_text())
 
 
 def pdf_cases(tmp_path, counts):
@@ -140,7 +136,7 @@ def test_real_runner_limits_and_manifest_order(tmp_path, rich):
     cases = pdf_cases(tmp_path, [60, 60, 10, 123, 5, 1, 50, 50, 1])
     spec = PipelineSpec(pipeline_name="mock", provider_name="fake", product_type=ProductType.EXTRACT, config={})
 
-    class SlowRunner(RecordingRunner):
+    class SlowRunner(NoOpRunner):
         def _process_test_case(self, case, product_type):
             time.sleep(0.005)
             return super()._process_test_case(case, product_type)
@@ -171,7 +167,7 @@ def test_processing_error_is_recorded_and_later_documents_complete(tmp_path):
     cases = pdf_cases(tmp_path, [1, 1, 1])
     spec = PipelineSpec(pipeline_name="mock", provider_name="fake", product_type=ProductType.EXTRACT, config={})
 
-    class FailingRunner(RecordingRunner):
+    class FailingRunner(NoOpRunner):
         def _process_test_case(self, case, product_type):
             if case.test_id == "doc-0":
                 return None, None, ("Unknown remote outcome", "", "ProviderPermanentError")
@@ -208,7 +204,7 @@ def test_invalid_header_fails_before_submission_even_with_readable_pages(tmp_pat
     cases = pdf_cases(tmp_path, [1])
     bad = tmp_path / "bad.pdf"
     bad.write_bytes(cases[0].file_path.read_bytes().replace(b"%PDF-", b"%BAD-", 1))
-    with pytest.raises(ValueError, match="bad.pdf"):
+    with pytest.raises(ValueError, match=r"bad\.pdf"):
         PageBudget([(cases[0].test_id, cases[0].file_path), ("bad", bad)], 8, 100, tmp_path)
     assert not (tmp_path / "_admission_events.jsonl").exists()
 
@@ -222,7 +218,7 @@ def test_empty_or_locked_pdf_cannot_enter_admission_plan(tmp_path: Path, pages: 
         if password is not None:
             pdf.encrypt(password)
         pdf.write(path)
-    with pytest.raises(ValueError, match="unreadable.pdf"):
+    with pytest.raises(ValueError, match=r"unreadable\.pdf"):
         PageBudget([("doc", path)], 1, 1, tmp_path)
 
 
@@ -237,7 +233,7 @@ def test_owner_restrictions_allow_counting_readable_pages(tmp_path: Path) -> Non
 
 def test_cli_forwards_budget_and_single_worker_uses_gate(tmp_path):
     cases = pdf_cases(tmp_path, [123, 20, 10])
-    _, manifest = run_mock_cli(tmp_path, "bounded", 0, cases, concurrent=1, max_concurrent_pages=100)
+    manifest = run_mock_cli(tmp_path, "bounded", 0, cases, concurrent=1, max_concurrent_pages=100)
     log = events(tmp_path / "bounded")
     assert [e["example_id"] for e in log if e["event"] == "admitted"] == manifest["example_ids"]
     assert all(e["active_documents"] <= 1 for e in log)
@@ -251,7 +247,7 @@ def test_healthy_documents_execute_after_stuck_attempt(tmp_path, max_documents):
     stopped = threading.Event()
     started = []
 
-    class TimeoutRunner(RecordingRunner):
+    class TimeoutRunner(NoOpRunner):
         def _process_test_case(self, case, product_type):
             example_id = case.test_id
             started.append(example_id)
@@ -295,7 +291,7 @@ def test_cached_documents_do_not_take_capacity(tmp_path):
     cases = pdf_cases(tmp_path, [60, 123, 60])
     spec = PipelineSpec(pipeline_name="mock", provider_name="fake", product_type=ProductType.EXTRACT, config={})
 
-    class CachedRunner(RecordingRunner):
+    class CachedRunner(NoOpRunner):
         def _is_already_processed(self, example_id):
             return example_id == "doc-1"
 
@@ -400,11 +396,11 @@ def test_resume_archives_previous_admission_sessions(tmp_path):
     cases = pdf_cases(tmp_path, [1, 1])
     spec = PipelineSpec(pipeline_name="mock", provider_name="fake", product_type=ProductType.EXTRACT, config={})
 
-    class ResumingRunner(RecordingRunner):
-        cached = set()
+    cached: set[str] = set()
 
+    class ResumingRunner(NoOpRunner):
         def _is_already_processed(self, example_id):
-            return example_id in self.cached
+            return example_id in cached
 
     runner = ResumingRunner(
         provider=object(),
@@ -418,7 +414,7 @@ def test_resume_archives_previous_admission_sessions(tmp_path):
         asyncio.run(runner.run_test_cases(cases, ProductType.EXTRACT))
         first_events = (tmp_path / "_admission_events.jsonl").read_bytes()
         first_plan = (tmp_path / "_admission_plan.json").read_bytes()
-        runner.cached = {"doc-0"}
+        cached.add("doc-0")
         resumed = asyncio.run(runner.run_test_cases(cases, ProductType.EXTRACT))
         assert resumed.successful == resumed.skipped == 1
         assert [e["example_id"] for e in events(tmp_path) if e["event"] == "admitted"] == ["doc-1"]
@@ -430,7 +426,7 @@ def test_resume_archives_previous_admission_sessions(tmp_path):
         with (tmp_path / "_admission_events.jsonl").open("ab") as log:
             log.write(b'{"event":')
         interrupted = (tmp_path / "_admission_events.jsonl").read_bytes()
-        runner.cached = {"doc-0", "doc-1"}
+        cached.add("doc-1")
         complete = asyncio.run(runner.run_test_cases(cases, ProductType.EXTRACT))
         assert complete.skipped == 2
         assert events(tmp_path) == []

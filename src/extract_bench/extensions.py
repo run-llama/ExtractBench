@@ -58,11 +58,11 @@ __all__ = [
     "ExtractEvaluator",
     "ExtractMetricBundle",
     "ExtractScoringInputs",
+    "is_extract_test_case",
     "register_output_model",
     "register_pipeline",
     "register_product_type",
     "register_provider",
     "registered_output_models",
     "registered_product_types",
-    "is_extract_test_case",
 ]

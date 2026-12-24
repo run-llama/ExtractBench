@@ -24,10 +24,10 @@ __all__ = [
     "InferenceRequest",
     "InferenceResult",
     "MetricValue",
-    "RunStat",
     "PageIR",
     "ParseOutput",
     "PipelineSpec",
     "ProductType",
     "RawInferenceResult",
+    "RunStat",
 ]
