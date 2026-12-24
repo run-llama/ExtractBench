@@ -1,6 +1,6 @@
 """Command-line interface for analysis tools."""
 
-import json
+import logging
 import sys
 from pathlib import Path
 
@@ -16,6 +16,9 @@ from extract_bench.analysis.detailed_report import generate_detailed_html_report
 from extract_bench.analysis.leaderboard_report import generate_leaderboard_report
 from extract_bench.schemas.evaluation import EvaluationSummary
 from extract_bench.utils.browser import open_browser
+from extract_bench.utils.metadata import metadata_directory
+
+logger = logging.getLogger(__name__)
 
 
 class AnalysisCLI:
@@ -64,20 +67,7 @@ class AnalysisCLI:
 
             # Auto-detect test_cases_dir if not provided
             if test_cases_dir is None:
-                # Try to get from pipeline A metadata
-                metadata_path = pipeline_a_path / "_metadata.json"
-                if metadata_path.exists():
-                    try:
-                        import json
-
-                        with metadata_path.open(encoding="utf-8") as f:
-                            metadata = json.load(f)
-                        if "test_cases_dir" in metadata:
-                            candidate = Path(metadata["test_cases_dir"])
-                            if candidate.exists() and candidate.is_dir():
-                                test_cases_dir = candidate
-                    except Exception:
-                        pass
+                test_cases_dir = metadata_directory(pipeline_a_path / "_metadata.json", "test_cases_dir")
 
             test_cases_path = Path(test_cases_dir) if test_cases_dir else None
 
@@ -131,10 +121,7 @@ class AnalysisCLI:
 
             return 0
         except Exception as e:
-            import traceback
-
-            print(f"Error: {e}", file=sys.stderr)
-            traceback.print_exc()
+            logger.exception("Pipeline comparison failed: %s", e)
             return 1
 
     def generate_report(
@@ -221,44 +208,17 @@ class AnalysisCLI:
                 return 1
 
             print(f"Loading evaluation summary from: {summary_json_path}")
-            with summary_json_path.open(encoding="utf-8") as f:
-                summary_data = json.load(f)
-            summary = EvaluationSummary.model_validate(summary_data)
+            summary = EvaluationSummary.from_file(summary_json_path)
 
-            # Auto-detect test_cases_dir if not provided
+            metadata_path = evaluation_path / "_metadata.json"
+            if not metadata_path.exists():
+                metadata_path = evaluation_path.parent / "_metadata.json"
             if test_cases_dir is None:
-                metadata_path = evaluation_path / "_metadata.json"
-                if not metadata_path.exists():
-                    # Check parent for multi-category layout
-                    metadata_path = evaluation_path.parent / "_metadata.json"
-                if metadata_path.exists():
-                    try:
-                        with metadata_path.open(encoding="utf-8") as f:
-                            metadata = json.load(f)
-                        if "test_cases_dir" in metadata:
-                            candidate = Path(metadata["test_cases_dir"])
-                            if candidate.exists() and candidate.is_dir():
-                                test_cases_dir = candidate
-                    except Exception:
-                        pass
+                test_cases_dir = metadata_directory(metadata_path, "test_cases_dir")
+            test_cases_path = Path(test_cases_dir) if test_cases_dir is not None else None
 
-            test_cases_path = Path(test_cases_dir) if test_cases_dir else None
-
-            # Determine output_dir (where inference *.result.json files are)
             if output_dir is None:
-                metadata_path = evaluation_path / "_metadata.json"
-                if not metadata_path.exists():
-                    metadata_path = evaluation_path.parent / "_metadata.json"
-                if metadata_path.exists():
-                    try:
-                        with metadata_path.open(encoding="utf-8") as f:
-                            metadata = json.load(f)
-                        if "output_dir" in metadata:
-                            candidate = Path(metadata["output_dir"])
-                            if candidate.exists() and candidate.is_dir():
-                                output_dir = candidate
-                    except Exception:
-                        pass
+                output_dir = metadata_directory(metadata_path, "output_dir")
                 if output_dir is None:
                     output_dir = evaluation_path
             output_path = Path(output_dir)
@@ -292,10 +252,7 @@ class AnalysisCLI:
 
             return 0
         except Exception as e:
-            import traceback
-
-            print(f"Error: {e}", file=sys.stderr)
-            traceback.print_exc()
+            logger.exception("Detailed report generation failed: %s", e)
             return 1
 
     def generate_leaderboard(
@@ -338,10 +295,7 @@ class AnalysisCLI:
             open_browser(report_url)
             return 0
         except Exception as e:
-            import traceback
-
-            print(f"Error: {e}", file=sys.stderr)
-            traceback.print_exc()
+            logger.exception("Leaderboard generation failed: %s", e)
             return 1
 
     def serve(
@@ -470,10 +424,7 @@ class AnalysisCLI:
             print(f"\n✓ Dashboard saved to: {report_path.absolute()}")
             return 0
         except Exception as e:
-            import traceback
-
-            print(f"Error: {e}", file=sys.stderr)
-            traceback.print_exc()
+            logger.exception("Dashboard generation failed: %s", e)
             return 1
 
 

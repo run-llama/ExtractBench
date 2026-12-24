@@ -295,7 +295,7 @@ def _build_data_blob(
                 if isinstance(output, dict) and output.get("job_id"):
                     for key in lookup_keys:
                         job_id_map[key] = output["job_id"]
-            except Exception:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 pass
 
     if test_cases_dir and test_cases_dir.exists():
@@ -312,7 +312,7 @@ def _build_data_blob(
                 gt_annotations = _load_gt_grounding_annotations(data) if load_annotations else []
                 if gt_annotations:
                     _store_map_entry(gt_grounding_map, lookup_keys, gt_annotations)
-            except Exception:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 pass
 
     # --- aggregate metrics (group avg/min/max) ---
@@ -564,7 +564,7 @@ def generate_detailed_html_report(
             if candidate.exists():
                 try:
                     metadata = json.loads(candidate.read_text(encoding="utf-8"))
-                except Exception:
+                except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                     pass
                 break
 

@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
+
+from extract_bench.analysis.aggregation_report import generate_aggregation_report
 from extract_bench.analysis.detailed_report import _build_data_blob
+from extract_bench.analysis.leaderboard_report import generate_leaderboard_report
 from extract_bench.analysis.metric_aggregates import group_avg_min_max, to_agg_metric_records
 from extract_bench.analysis.metric_definitions import EXTRACT_HEADLINE_METRICS
 from extract_bench.schemas.evaluation import EvaluationSummary
@@ -129,3 +135,22 @@ def test_build_data_blob_default_metric_prefers_headline() -> None:
     # selector should open on the tag-table / headline metric.
     assert blob["aggMetrics"][0]["name"] == "array_record_row_count_ratio"
     assert blob["defaultMetric"] == headline
+
+
+@pytest.mark.parametrize("report", ["dashboard", "leaderboard"])
+def test_corrupt_category_cannot_silently_change_totals(tmp_path: Path, report: str) -> None:
+    pipeline = tmp_path / "pipeline"
+    valid = pipeline / "short"
+    invalid = pipeline / "long"
+    valid.mkdir(parents=True)
+    invalid.mkdir()
+    (pipeline / "_metadata.json").write_text("{}", encoding="utf-8")
+    summary = EvaluationSummary(total_examples=1, successful=1, failed=0, skipped=0)
+    (valid / "_evaluation_report.json").write_text(summary.model_dump_json(), encoding="utf-8")
+    (invalid / "_evaluation_report.json").write_text('{"total_examples": 2}', encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"long/_evaluation_report\.json"):
+        if report == "dashboard":
+            generate_aggregation_report(pipeline, ["short", "long"])
+        else:
+            generate_leaderboard_report(tmp_path)

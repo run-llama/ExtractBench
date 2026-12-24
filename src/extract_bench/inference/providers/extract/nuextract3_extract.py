@@ -685,7 +685,7 @@ class NuExtract3ExtractProvider(Provider):
         for cand in candidates:
             try:
                 parsed = json.loads(cand)
-            except Exception:
+            except json.JSONDecodeError:
                 continue
             if isinstance(parsed, dict):
                 return parsed

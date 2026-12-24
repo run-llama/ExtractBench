@@ -1,5 +1,6 @@
 """Command-line interface for data management."""
 
+import logging
 import sys
 from pathlib import Path
 
@@ -11,6 +12,8 @@ from extract_bench.data.download import (
     read_manifest,
 )
 from extract_bench.data.pro_names import migrate_pro_layout
+
+logger = logging.getLogger(__name__)
 
 
 class DataCLI:
@@ -45,10 +48,7 @@ class DataCLI:
             download_dataset(data_dir=data_path, force=force, test=test, dataset=dataset, revision=revision)
             return 0
         except Exception as e:
-            print(f"Error downloading dataset: {e}", file=sys.stderr)
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("Error downloading dataset: %s", e)
             return 1
 
     def migrate_pro_names(self, path: str | Path, write: bool = False) -> int:

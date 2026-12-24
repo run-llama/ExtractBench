@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,8 @@ from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
+
+logger = logging.getLogger(__name__)
 
 IMAGE_EXTENSIONS: dict[str, str] = {
     ".png": "image/png",
@@ -120,7 +123,8 @@ def page_count(source_path: Path) -> int:
         return 1
     try:
         return len(PdfReader(str(source_path)).pages)
-    except Exception:
+    except Exception:  # noqa: BLE001 - optional page counting runs after a paid response
+        logger.warning("Could not count PDF pages in %s", source_path, exc_info=True)
         return 0
 
 

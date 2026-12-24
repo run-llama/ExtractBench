@@ -34,7 +34,7 @@ def bind_provider_event_sink(sink: ProviderEventSink) -> Iterator[ProviderEventC
     def record(event: str, payload: Mapping[str, Any]) -> None:
         try:
             sink(event, payload)
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - defer arbitrary sink failures until polling finishes
             if capture.failure is None:
                 capture.failure = ProviderEventError(
                     f"Provider event {event} could not be persisted: {error}",

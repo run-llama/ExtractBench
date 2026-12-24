@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import os
 import random
 import sys
@@ -13,7 +14,7 @@ from rich.console import Console
 from rich.table import Table
 
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
-from extract_bench.inference.providers.base import ProviderConfigError
+from extract_bench.inference.providers.base import ProviderConfigError, ProviderError
 from extract_bench.inference.providers.extract import PROVIDER_EXTRAS
 from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.registry import create_provider
@@ -21,6 +22,8 @@ from extract_bench.inference.renormalize import renormalize_results
 from extract_bench.inference.runner import DEFAULT_TIMEOUT_RETRIES, InferenceRunner
 from extract_bench.schemas.product import ProductType
 from extract_bench.test_cases import load_test_cases
+
+logger = logging.getLogger(__name__)
 
 
 class InferenceCLI:
@@ -193,7 +196,7 @@ class InferenceCLI:
             # Create provider
             try:
                 provider_instance = create_provider(pipeline_spec)
-            except Exception as e:
+            except ProviderError as e:
                 print(
                     f"Error creating provider '{pipeline_spec.provider_name}': {e}",
                     file=sys.stderr,
@@ -339,10 +342,7 @@ class InferenceCLI:
 
             return 130
         except Exception as e:
-            print(f"Unexpected error: {e}", file=sys.stderr)
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("Unexpected error: %s", e)
             return 1
 
     def renormalize(

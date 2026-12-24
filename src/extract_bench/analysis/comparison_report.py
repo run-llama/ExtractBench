@@ -40,7 +40,7 @@ def _get_file_data_url(file_path: Path) -> str | None:
             file_data = f.read()
             encoded = base64.b64encode(file_data).decode("utf-8")
             return f"data:{mime_type};base64,{encoded}"
-    except Exception:
+    except OSError:
         return None
 
 

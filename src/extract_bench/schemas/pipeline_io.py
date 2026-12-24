@@ -96,7 +96,7 @@ def coerce_pipeline_output(value: Any) -> BaseModel:
     if isinstance(value, BaseModel):
         return value
     if not isinstance(value, dict):
-        raise TypeError(f"Pipeline output must be a dict or model, got {type(value).__name__}")
+        raise ValueError(f"Pipeline output must be a dict or model, got {type(value).__name__}")
     task_type = value.get("task_type")
     model = _OUTPUT_MODEL_REGISTRY.get(task_type) if isinstance(task_type, str) else None
     if model is None:

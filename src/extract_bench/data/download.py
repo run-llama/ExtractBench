@@ -118,11 +118,12 @@ def is_dataset_ready(data_dir: Path, dataset: str = "extractbench", test: bool =
 
 def _remote_revision(revision: str | None, dataset: str = "extractbench") -> str | None:
     """Resolve ``revision`` to a commit sha, or None when the Hub is unreachable."""
-    try:
-        from huggingface_hub import HfApi
+    from huggingface_hub import HfApi
 
-        return HfApi().repo_info(dataset_config(dataset).repo, repo_type=DATASET_REPO_TYPE, revision=revision).sha
-    except Exception:
+    repo = dataset_config(dataset).repo
+    try:
+        return HfApi().repo_info(repo, repo_type=DATASET_REPO_TYPE, revision=revision).sha
+    except Exception:  # noqa: BLE001 - keep cached runs usable offline across Hub transport versions
         return None
 
 

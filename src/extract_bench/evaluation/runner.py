@@ -18,6 +18,7 @@ from concurrent.futures import (
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -272,8 +273,7 @@ def _evaluate_single_worker(
         return evaluator.evaluate(inference_result, test_case).model_dump()
     except datalab.DatalabScoringError:
         raise
-    except Exception as e:
-        # Return error result
+    except Exception as e:  # noqa: BLE001 - return a failed document to the parent process
         return {
             "test_id": test_case_dict.get("test_id", "unknown"),
             "example_id": inference_result_dict.get("request", {}).get("example_id", "unknown"),
@@ -336,11 +336,14 @@ class EvaluationRunner:
             return None
         if data.get("product_type") != ProductType.EXTRACT:
             raise ValueError(f"Expected an Extract result in {result_path}")
+        raw_output = data.get("raw_output")
+        if not isinstance(raw_output, dict):
+            return None
+        cost_path = result_path.with_name(result_path.name.removesuffix(".result.json") + ".cost.json")
+        apply_cost_sidecar(raw_output, cost_path)
         try:
-            cost_path = result_path.with_name(result_path.name.removesuffix(".result.json") + ".cost.json")
-            apply_cost_sidecar(data["raw_output"], cost_path)
             return InferenceResult.model_validate(data)
-        except Exception:
+        except ValidationError:
             return None
 
     def _find_result_files(self, output_dir: Path) -> list[Path]:
@@ -625,10 +628,10 @@ class EvaluationRunner:
 
                 def _handle_future(future: Future) -> None:
                     try:
-                        _record_eval_result(future.result())
+                        result = future.result()
                     except datalab.DatalabScoringError:
                         raise
-                    except Exception as exc:
+                    except Exception as exc:  # noqa: BLE001 - workers can raise arbitrary exceptions
                         # Worker process error: recorded here, scored as a zero
                         # row once the metric set is known.
                         _task, task_pipeline, test_id, _attempts = future_tasks[future]
@@ -637,6 +640,8 @@ class EvaluationRunner:
                             {"evaluation_worker_error": True, "error_type": type(exc).__name__},
                         )
                         log_progress(test_id, "FAILED (worker error)")
+                    else:
+                        _record_eval_result(result)
 
                     # Update progress (can't do this in worker due to separate processes)
                     _note_completed()

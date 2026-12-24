@@ -1,8 +1,9 @@
 """Comparison tool for evaluating two different pipeline results."""
 
-import json
 from pathlib import Path
 from typing import Any
+
+from pydantic import ValidationError
 
 from extract_bench.analysis.comparison_core import (
     load_inference_result,
@@ -77,12 +78,7 @@ class PipelineComparison:
         eval_report_path = output_dir / "_evaluation_report.json"
         if not eval_report_path.exists():
             return None
-        try:
-            with eval_report_path.open(encoding="utf-8") as f:
-                data = json.load(f)
-            return EvaluationSummary.model_validate(data)
-        except Exception:
-            return None
+        return EvaluationSummary.from_file(eval_report_path)
 
     def _load_inference_result(self, output_dir: Path, test_id: str) -> InferenceResult | None:
         """Load inference result for a specific test_id."""
@@ -91,7 +87,7 @@ class PipelineComparison:
             return None
         try:
             return InferenceResult.model_validate(data)
-        except Exception:
+        except ValidationError:
             return None
 
     def _get_accuracy(self, eval_result: EvaluationResult) -> float | None:

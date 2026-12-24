@@ -1,5 +1,6 @@
 """Command-line interface for running end-to-end pipeline benchmarks."""
 
+import logging
 import sys
 import tempfile
 from pathlib import Path
@@ -14,6 +15,8 @@ from extract_bench.data.pro_names import canonical_pro_split, repair_pro_layout
 from extract_bench.evaluation.cli import EvaluationCLI
 from extract_bench.inference.cli import InferenceCLI
 from extract_bench.utils.browser import open_browser
+
+logger = logging.getLogger(__name__)
 
 
 def _discover_groups(pipeline_output_dir: Path, dataset_dir: Path | None = None) -> list[str]:
@@ -155,7 +158,7 @@ class PipelineCLI:
                 print(f"{label.capitalize()} not found at {input_path}, downloading from HuggingFace...")
                 try:
                     download_dataset(data_dir=input_path, test=test, dataset=dataset)
-                except Exception as e:
+                except (OSError, ValueError) as e:
                     print(f"Error downloading dataset: {e}", file=sys.stderr)
                     return 1
 
@@ -230,10 +233,7 @@ class PipelineCLI:
             print("\n\nInterrupted by user", file=sys.stderr)
             return 130
         except Exception as e:
-            print(f"Unexpected error: {e}", file=sys.stderr)
-            import traceback
-
-            traceback.print_exc()
+            logger.exception("Unexpected error: %s", e)
             return 1
 
     def _run_evaluation_and_report(
@@ -433,7 +433,7 @@ class PipelineCLI:
         try:
             leaderboard_path = generate_leaderboard_report(output_dir=output_base)
             print(f"Leaderboard: {leaderboard_path.absolute()}")
-        except Exception as e:
+        except (OSError, ValueError) as e:
             # Non-fatal: leaderboard requires at least one pipeline with results
             print(f"Leaderboard generation skipped: {e}")
 

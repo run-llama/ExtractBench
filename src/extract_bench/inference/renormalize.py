@@ -8,6 +8,7 @@ from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
 
 from extract_bench.inference.pipelines import get_pipeline
+from extract_bench.inference.providers.base import ProviderError
 from extract_bench.inference.providers.registry import create_provider
 from extract_bench.schemas.pipeline_io import RawInferenceResult
 
@@ -43,8 +44,8 @@ def renormalize_results(
                 with metadata_path.open(encoding="utf-8") as f:
                     metadata = json.load(f)
                 pipeline_name = metadata.get("pipeline_name")
-            except Exception:
-                pass
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                console.print(f"[yellow]Cannot read {metadata_path}: {exc}")
 
     if pipeline_name is None:
         console.print("[red]Error: Pipeline name not provided and could not be detected from metadata.")
@@ -60,7 +61,7 @@ def renormalize_results(
     # Create provider
     try:
         provider = create_provider(pipeline_spec)
-    except Exception as e:
+    except ProviderError as e:
         console.print(f"[red]Error creating provider: {e}")
         return 1
 
@@ -101,11 +102,11 @@ def renormalize_results(
                     # Verify it's valid
                     with normalized_file.open(encoding="utf-8") as f:
                         data = json.load(f)
-                    if "request" in data and "output" in data:
+                    if isinstance(data, dict) and "request" in data and "output" in data:
                         skipped_count += 1
                         progress.update(task, advance=1)
                         continue
-                except Exception:
+                except (UnicodeDecodeError, json.JSONDecodeError):
                     # Invalid file, re-normalize
                     pass
 
@@ -124,7 +125,7 @@ def renormalize_results(
                     f.write(normalized_result.model_dump_json(indent=2))
 
                 success_count += 1
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - report each failed document and finish the batch
                 error_count += 1
                 console.print(f"[red]Error processing {raw_file.name}: {e}", style="dim")
 

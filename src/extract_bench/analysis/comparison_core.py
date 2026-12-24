@@ -22,11 +22,8 @@ def load_evaluation_report(pipeline_path: Path) -> dict | None:
     report_file = pipeline_path / "_evaluation_report.json"
     if not report_file.exists():
         return None
-    try:
-        with report_file.open(encoding="utf-8") as f:
-            return json.load(f)  # type: ignore[no-any-return]
-    except Exception:
-        return None
+    with report_file.open(encoding="utf-8") as f:
+        return json.load(f)  # type: ignore[no-any-return]
 
 
 def inference_result_candidate_paths(pipeline_path: Path, test_id: str) -> list[Path]:
@@ -92,7 +89,7 @@ def load_test_json_for_overlay(test_cases_dir: Path | None, test_id: str) -> dic
                 with path.open(encoding="utf-8") as f:
                     data = json.load(f)
                 return data if isinstance(data, dict) else None
-            except Exception:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 return None
     return None
 
@@ -105,7 +102,7 @@ def load_inference_result(pipeline_path: Path, test_id: str) -> dict | None:
             try:
                 with result_path.open(encoding="utf-8") as f:
                     return json.load(f)  # type: ignore[no-any-return]
-            except Exception:
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
                 return None
 
     # Fallback: search by basename only (slashes in test_id break rglob globs).
@@ -113,7 +110,7 @@ def load_inference_result(pipeline_path: Path, test_id: str) -> dict | None:
         try:
             with result_file.open(encoding="utf-8") as f:
                 return json.load(f)  # type: ignore[no-any-return]
-        except Exception:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             return None
     return None
 
