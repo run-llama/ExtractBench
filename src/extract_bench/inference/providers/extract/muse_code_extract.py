@@ -65,7 +65,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
     version_pattern = _MUSE_VERSION_OUTPUT
     DEFAULT_MODEL = "muse-ember-1.1"
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         cfg = dict(base_config or {})
         self._meta_api_key: str | None = cfg.pop("api_key", None) or os.getenv(_META_ENV_KEY)
         if not self._meta_api_key:

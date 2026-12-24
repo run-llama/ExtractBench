@@ -211,7 +211,7 @@ async def _extract_async(
 class KynexExtractProvider(Provider):
     """KYNEX extraction with a per-document timeout (default: 10800 seconds)."""
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         self._timeout = int(self.base_config.get("timeout", EXTRACT_HARD_TIMEOUT_S))
 

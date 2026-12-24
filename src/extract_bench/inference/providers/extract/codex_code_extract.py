@@ -125,7 +125,7 @@ class CodexCodeExtractProvider(CodingAgentProvider):
     DEFAULT_MODEL = "gpt-5.4"
     retries_transient_errors = False  # one run per document (see module docstring)
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         # Docker supplies the isolation boundary. Nested bubblewrap cannot create

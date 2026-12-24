@@ -3,18 +3,21 @@
 Ports json_subset_match_score from extract-tests with date normalization support.
 """
 
+from __future__ import annotations
+
 import re
 from functools import lru_cache
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
 from autoevals.number import NumericDiff
 from autoevals.string import EmbeddingSimilarity, Levenshtein
 from dateutil import parser as date_parser
-from scipy import sparse
-from scipy.optimize import linear_sum_assignment
 
 from extract_bench.evaluation.metrics.field_grounding.evidence_comparator import stable_value_key
+
+if TYPE_CHECKING:
+    import numpy as np
+    from scipy import sparse
 
 _COMMA_WS_RE = re.compile(r"\s*,\s*")
 _LONG_DIGIT_RUN_RE = re.compile(r"\d{10,}")
@@ -441,6 +444,9 @@ def _intern_leaf_items(
 
 def _leaf_indicator(rows: list[list[int]], n_slots: int) -> sparse.csr_array:
     """Sparse 0/1 matrix marking which interned items each element carries."""
+    import numpy as np
+    from scipy import sparse
+
     indptr = np.zeros(len(rows) + 1, dtype=np.int64)
     np.cumsum(np.fromiter((len(row) for row in rows), dtype=np.int64, count=len(rows)), out=indptr[1:])
     nnz = int(indptr[-1])
@@ -461,6 +467,8 @@ def _leaf_mismatch_counts(
     product counts each shared item once. Returns ``None`` when the leaves
     cannot be interned and the caller must fall back to the pairwise build.
     """
+    import numpy as np
+
     interned = _intern_leaf_items(expected_flat + actual_flat)
     if interned is None:
         return None
@@ -691,6 +699,9 @@ def _compute_score_with_weight(
             # index instead of stalling the evaluator.
             assigned = {i: i for i in range(min(len(expected), len(actual)))}
         else:
+            import numpy as np
+            from scipy.optimize import linear_sum_assignment
+
             expected_flat = [
                 _flatten_normalized_leaves(item, case_sensitive=case_sensitive, normalize_dates=normalize_dates)
                 for item in expected

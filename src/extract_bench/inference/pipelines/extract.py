@@ -5,7 +5,7 @@ The registered set covers LlamaExtract tiers, one-shot VLM/LLM APIs, two-stage
 and open-weight pipelines.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S
@@ -34,7 +34,7 @@ def _pipeline_spec(
     )
 
 
-def register_extract_pipelines(register_fn) -> None:  # type: ignore[no-untyped-def]
+def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> None:
     """Register the public extract pipeline roster."""
 
     # =========================================================================

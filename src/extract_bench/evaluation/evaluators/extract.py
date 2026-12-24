@@ -11,7 +11,6 @@ from collections.abc import MutableSequence, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, TypeGuard
 
-from extract_bench.evaluation.evaluators.base import BaseEvaluator
 from extract_bench.evaluation.metrics.extract import datalab
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     ArrayRecordMatchMetric,
@@ -232,7 +231,7 @@ class ExtractMetricBundle:
     grounding_diagnostics: list[GroundingDiagnostic] | None = None
 
 
-class ExtractEvaluator(BaseEvaluator):
+class ExtractEvaluator:
     """Evaluator for EXTRACT product type."""
 
     def __init__(
@@ -245,7 +244,7 @@ class ExtractEvaluator(BaseEvaluator):
         collect_grounding: bool = False,
         omniextractbench: bool = False,
         auxiliary_metrics: bool = False,
-    ):
+    ) -> None:
         """
         Initialize the extract evaluator.
 

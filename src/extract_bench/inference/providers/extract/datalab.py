@@ -119,7 +119,7 @@ class DatalabExtractProvider(Provider):
     See https://documentation.datalab.to/docs/recipes/structured-extraction/api-overview .
     """
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         """
         Initialize the provider.
 

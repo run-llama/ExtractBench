@@ -96,10 +96,7 @@ from copy import copy
 from dataclasses import dataclass, field
 from functools import lru_cache
 from itertools import accumulate, chain
-from typing import Any, SupportsFloat
-
-import numpy as np
-from scipy.optimize import linear_sum_assignment
+from typing import TYPE_CHECKING, Any, SupportsFloat
 
 from extract_bench.evaluation.metrics.extract.array_record_match_metric import (
     DEFAULT_FUZZY_FIELD_THRESHOLDS,
@@ -136,6 +133,9 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
 from extract_bench.schemas.evaluation import GroundingDiagnostic, MetricValue, ReportLocation
 from extract_bench.test_cases.extract_field_paths import parse_field_path
 from extract_bench.test_cases.schema import ExtractFieldTestRule, is_finite_number, iter_rule_evidence
+
+if TYPE_CHECKING:
+    import numpy as np
 
 # Opt-in per-field normalizers (``_field_rules[path].normalizers``). Each is a
 # fail->pass-only fallback applied after the exact cell match misses, so setting
@@ -653,19 +653,10 @@ def _flatten_pairing_rows(
     return [{path: _read_segments(row, segments=path, item_sch=item_sch) for path in paths} for row in rows]
 
 
-def _child_assignment_cost(inner: np.ndarray, actual: Sequence[int], expected: Sequence[int]) -> int:
-    """Apply missing-row penalties after assignment so they cannot change the selected pairs."""
-    rows, cols = linear_sum_assignment(inner)
-    paired = int(inner[rows, cols].sum())
-    if len(actual) > len(expected):
-        paired += sum(actual) - sum(actual[i] for i in rows)
-    elif len(expected) > len(actual):
-        paired += sum(expected) - sum(expected[i] for i in cols)
-    return paired
-
-
 def _distinct_arrays(arrays: list[list[Any]]) -> tuple[list[list[Any]], np.ndarray]:
     """Return one representative per typed JSON array and the mapping back to parent rows."""
+    import numpy as np
+
     try:
         ids = intern_cell_values(arrays, ())
     except RecursionError:
@@ -855,6 +846,8 @@ def _align_ordered_rows(
     weight_rows: Iterable[np.ndarray],
 ) -> dict[int, int]:
     """Maximize matched values over monotone row pairs, with gaps on either side."""
+    import numpy as np
+
     # Among equal value scores, retain as many paired rows as possible.
     # The scale keeps the secondary row count below one matched value.
     value_scale = min(expected_count, predicted_count) + 1
@@ -975,6 +968,9 @@ class Scorer:
         gt_paths: Sequence[str],
     ) -> Iterator[np.ndarray]:
         """Share child comparisons across parents, but solve each pair's assignment separately."""
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
+
         item_sch = array_item_properties(schema)
         names = array_subfield_names(schema)
         paths, _, children = _item_pairing_fields(item_sch=item_sch, subfield_names=names)
@@ -991,6 +987,16 @@ class Scorer:
                 spans.append((slice(offset, offset + len(group)), penalties))
                 offset += len(group)
             return spans
+
+        def child_assignment_cost(inner: np.ndarray, actual: Sequence[int], expected: Sequence[int]) -> int:
+            """Apply missing-row penalties after assignment so they cannot change the selected pairs."""
+            rows, cols = linear_sum_assignment(inner)
+            paired = int(inner[rows, cols].sum())
+            if len(actual) > len(expected):
+                paired += sum(actual) - sum(actual[i] for i in rows)
+            elif len(expected) > len(actual):
+                paired += sum(expected) - sum(expected[i] for i in cols)
+            return paired
 
         act_spans = prepare(predicted)
         exp_spans = prepare(expected)
@@ -1034,7 +1040,7 @@ class Scorer:
                         gt_field=gt_paths[i],
                         use_alts=configured[i],
                     )
-                column[j] = _child_assignment_cost(inner, act_counts, exp_counts)
+                column[j] = child_assignment_cost(inner, act_counts, exp_counts)
             yield column
 
     def _pairing_cost_matrix(
@@ -1053,6 +1059,8 @@ class Scorer:
         Nested object-arrays add their own Hungarian leaf cost. Scalar arrays
         stay one opaque cell.
         """
+        import numpy as np
+
         paths, _, array_fields = _item_pairing_fields(item_sch=item_sch, subfield_names=subfield_names)
         na, ne = len(act_rows), len(exp_rows)
         path_fuzzy = _fuzzy_for_paths(paths, fuzzy=self._fuzzy)
@@ -1329,6 +1337,8 @@ class Scorer:
         properties: Mapping[str, Any],
     ) -> Iterator[np.ndarray]:
         """Yield one vector of matched-field counts per expected row."""
+        import numpy as np
+
         columns = []
         numeric_columns: dict[str, tuple[list[float], np.ndarray]] = {}
         for key in properties:
@@ -1437,6 +1447,9 @@ class Scorer:
                 middle = _align_ordered_rows(exp_end - start, act_end - start, weight_rows)
                 pairs.update({i + start: j + start for i, j in middle.items()})
             return pairs
+
+        import numpy as np
+        from scipy.optimize import linear_sum_assignment
 
         # An unordered parent still uses Hungarian assignment, with row
         # weights that reflect sequence alignment at the annotated child paths.
@@ -1670,6 +1683,8 @@ class Scorer:
                     # quote folding. Keep literal rows preferred in cost ties.
                     row_ind, col_ind = assign_rows_prefer_literal(cost, act_rows, exp_rows)
                 else:
+                    from scipy.optimize import linear_sum_assignment
+
                     row_ind, col_ind = linear_sum_assignment(cost)
                 match_for_exp = {int(i): int(j) for j, i in zip(row_ind, col_ind, strict=True)}
             else:

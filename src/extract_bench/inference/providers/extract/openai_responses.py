@@ -154,7 +154,7 @@ class OpenAIResponsesExtractProvider(Provider):
 
     DEFAULT_MODEL = "gpt-5.4"
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         self._api_key = self.base_config.get("api_key") or os.getenv("OPENAI_API_KEY")

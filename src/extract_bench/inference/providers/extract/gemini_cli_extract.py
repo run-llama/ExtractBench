@@ -63,7 +63,7 @@ class GeminiCliExtractProvider(CodingAgentProvider):
     # Subclasses whose CLI stream parser rejects the heartbeat newline set this to False.
     EARLY_STREAM_HEADERS = True
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         self._thinking_level: str | None = self.base_config.get("thinking_level")

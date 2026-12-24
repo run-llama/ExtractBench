@@ -7,13 +7,9 @@ from array import array
 from collections import defaultdict, deque
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeGuard
+from typing import TYPE_CHECKING, Any, TypeGuard
 
-import numpy as np
 from rapidfuzz import fuzz
-from scipy.optimize import linear_sum_assignment
-from scipy.sparse import csr_matrix
-from scipy.sparse.csgraph import min_weight_full_bipartite_matching
 
 from extract_bench.evaluation.metrics.extract.json_subset_match import (
     _identity_cell_key,
@@ -25,6 +21,9 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
     schema_properties,
 )
 from extract_bench.schemas.evaluation import MetricValue
+
+if TYPE_CHECKING:
+    import numpy as np
 
 # Above this many residual cells (unmatched_actual x unmatched_expected, after the
 # exact-row peel) the dense assignment matrix is skipped to bound eval memory.
@@ -270,6 +269,8 @@ def intern_cell_values(
     expected: Sequence[Any],
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Encode a pair of exact-match columns in one shared integer vocabulary."""
+    import numpy as np
+
     keymap: dict[Any, int] = {}
     out: list[np.ndarray] = []
     for values in (actual, expected):
@@ -293,6 +294,9 @@ def assign_rows_prefer_literal(
     right_rows: Sequence[Any],
 ) -> tuple[np.ndarray, np.ndarray]:
     """Break optimal-assignment ties by favoring literally identical rows."""
+    import numpy as np
+    from scipy.optimize import linear_sum_assignment
+
     left_by_key: dict[Any, list[int]] = defaultdict(list)
     for index, row in enumerate(left_rows):
         key = _eq_key(row)
@@ -445,6 +449,8 @@ def mismatch_cost_matrix[K: CellKey](
     ``len(subfields)``) -- a 4x smaller cost matrix than the old ``float64`` and
     the change that lifts the giant-array build time and OOM.
     """
+    import numpy as np
+
     na, ne = len(actual_list), len(expected_list)
     cost = np.zeros((na, ne), dtype=np.int16)
     if na == 0 or ne == 0:
@@ -487,6 +493,8 @@ def assign_flat_rows[K: CellKey](
     Both builders omit that constant and emit the same sorted CSR rows. Private
     dummies allow zero-credit matches, completed in input order after solving.
     """
+    import numpy as np
+
     na, ne = len(actual), len(expected)
     columns = []
     pairwise = []
@@ -628,7 +636,13 @@ def assign_flat_rows[K: CellKey](
             indptr.append(len(indices))
 
     if dense_solver_costs is not None:
+        from scipy.optimize import linear_sum_assignment
+
         return linear_sum_assignment(dense_solver_costs)
+
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import min_weight_full_bipartite_matching
+
     graph = csr_matrix(
         (np.frombuffer(costs, np.float64), np.frombuffer(indices, np.int32), np.frombuffer(indptr, np.int32)),
         shape=(na, ne + na),
@@ -732,6 +746,9 @@ def _assign_rows(
         return pairs
     if residual_cells > _MAX_RESIDUAL_ASSIGNMENT_CELLS:
         return pairs
+
+    from scipy.optimize import linear_sum_assignment
+
     cost = mismatch_cost_matrix(
         residual_actual,
         residual_expected,
@@ -960,7 +977,7 @@ class ArrayRecordMatchMetric:
         self,
         fuzzy_field_thresholds: Mapping[str, float] | None = None,
         normalize_dates: bool = True,
-    ):
+    ) -> None:
         self._fuzzy_field_thresholds = fuzzy_field_thresholds
         self._normalize_dates = normalize_dates
 

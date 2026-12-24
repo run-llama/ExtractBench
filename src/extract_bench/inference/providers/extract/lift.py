@@ -51,7 +51,7 @@ class LiftExtractProvider(Provider):
           docs (plus a possible backend cold start) can take a while.
     """
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         server_url = self.base_config.get("server_url") or os.getenv("LIFT_ENDPOINT_URL")

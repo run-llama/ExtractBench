@@ -23,7 +23,7 @@ class JsonSubsetMatchMetric(Metric):
         cosine_similarity: bool = False,
         normalize_dates: bool = True,
         weighted: bool = True,
-    ):
+    ) -> None:
         """
         Initialize the JSON subset match metric.
 

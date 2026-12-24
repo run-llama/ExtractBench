@@ -81,7 +81,7 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
     DEFAULT_MODEL = "claude-opus-4-8"
     retries_transient_errors = False  # one run per document (see module docstring)
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         # --effort: thinking/effort level (low|medium|high|xhigh|max). Sonnet runs

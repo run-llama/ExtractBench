@@ -212,7 +212,7 @@ class PiExtractProvider(CodingAgentProvider):
     WIRE_API = "openai-completions"
     DEFAULT_PROVIDER_LABEL = "openai-compatible"
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         missing = [
             key

@@ -237,7 +237,7 @@ class InferenceRunner:
         per_file_timeout: float | None = None,
         timeout_retries: int = DEFAULT_TIMEOUT_RETRIES,
         max_concurrent_pages: int | None = None,
-    ):
+    ) -> None:
         """
         Initialize the inference runner.
 
@@ -1408,7 +1408,7 @@ class InferenceRunner:
         ]
 
         # Process with Rich UI or simple progress
-        if self.use_rich and self.console:
+        if progress is not None and self.console is not None:
             # Create initial UI components
             stats_panel = self._create_stats_panel(summary, len(test_cases))
             status_table = self._create_status_table()
@@ -1419,7 +1419,7 @@ class InferenceRunner:
             initial_ui = self._create_rich_ui(
                 summary,
                 len(test_cases),
-                progress,  # type: ignore[arg-type]
+                progress,
                 stats_panel,
                 status_table,
             )
@@ -1429,38 +1429,21 @@ class InferenceRunner:
                 console=self.console,
                 refresh_per_second=10,
             ) as live:
-                # Use a list to allow modification in nested function
-                last_update_time = [last_update_time]  # type: ignore[assignment]
 
-                # Background task to periodically update UI to show status changes
-                # (e.g., "running")
-                async def update_ui_periodically():  # type: ignore[no-untyped-def]
-                    """Background task to update UI periodically to show status changes."""
+                def update_ui() -> None:
+                    nonlocal last_update_time, stats_panel, status_table
+                    now = datetime.now()
+                    if (now - last_update_time).total_seconds() >= update_interval:
+                        stats_panel = self._create_stats_panel(summary, len(test_cases))
+                        status_table = self._create_status_table()
+                        last_update_time = now
+
+                    live.update(self._create_rich_ui(summary, len(test_cases), progress, stats_panel, status_table))
+
+                async def update_ui_periodically() -> None:
                     while True:
-                        # Update every 100ms to catch status changes
                         await asyncio.sleep(0.1)
-                        now = datetime.now()
-                        should_refresh_stats = (
-                            now - last_update_time[0]  # type: ignore[index]
-                        ).total_seconds() >= update_interval
-
-                        if should_refresh_stats:
-                            nonlocal stats_panel, status_table
-                            stats_panel = self._create_stats_panel(summary, len(test_cases))
-                            status_table = self._create_status_table()
-                            last_update_time[0] = now  # type: ignore[index]
-
-                        # Always update Live UI to show current status
-                        # (including "running" status)
-                        live.update(
-                            self._create_rich_ui(
-                                summary,
-                                len(test_cases),
-                                progress,  # type: ignore[arg-type]
-                                stats_panel,
-                                status_table,
-                            )
-                        )
+                        update_ui()
 
                 # Start background UI update task
                 ui_update_task = asyncio.create_task(update_ui_periodically())
@@ -1478,27 +1461,7 @@ class InferenceRunner:
                                 }
                             )
                         finally:
-                            # Also update immediately when task completes to show progress
-                            now = datetime.now()
-                            should_refresh_stats = (
-                                now - last_update_time[0]  # type: ignore[index]
-                            ).total_seconds() >= update_interval
-
-                            if should_refresh_stats:
-                                stats_panel = self._create_stats_panel(summary, len(test_cases))
-                                status_table = self._create_status_table()
-                                last_update_time[0] = now  # type: ignore[index]
-
-                            # Update Live UI immediately on task completion
-                            live.update(
-                                self._create_rich_ui(
-                                    summary,
-                                    len(test_cases),
-                                    progress,  # type: ignore[arg-type]
-                                    stats_panel,
-                                    status_table,
-                                )
-                            )
+                            update_ui()
                 finally:
                     # Cancel background UI update task
                     ui_update_task.cancel()
@@ -1514,7 +1477,7 @@ class InferenceRunner:
                     self._create_rich_ui(
                         summary,
                         len(test_cases),
-                        progress,  # type: ignore[arg-type]
+                        progress,
                         stats_panel,
                         status_table,
                     )

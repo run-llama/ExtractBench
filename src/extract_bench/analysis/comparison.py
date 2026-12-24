@@ -25,7 +25,7 @@ class PipelineComparison:
         pipeline_a_dir: Path,
         pipeline_b_dir: Path,
         test_cases_dir: Path | None = None,
-    ):
+    ) -> None:
         """
         Initialize comparison between two pipelines.
 
