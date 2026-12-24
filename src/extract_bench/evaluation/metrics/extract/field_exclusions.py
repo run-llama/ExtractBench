@@ -118,7 +118,7 @@ def project_evaluation_fields(
         raise ValueError(f"Evaluation exclusion paths missing from schema: {sorted(excluded - visited)}")
     if projected_schema is None:
         if removed_paths is not None:
-            removed_paths.update(excluded | removed_candidates)
+            removed_paths |= excluded | removed_candidates
         return {}, {}, {}, []
 
     surviving_paths: set[str] = set()
@@ -138,7 +138,7 @@ def project_evaluation_fields(
     collect_paths(projected_schema, "")
     removed = excluded | (removed_candidates - surviving_paths)
     if removed_paths is not None:
-        removed_paths.update(removed)
+        removed_paths |= removed
 
     def prune_value(value: Any, path: str) -> Any:
         if isinstance(value, Mapping):

@@ -24,6 +24,7 @@ from extract_bench.schemas.evaluation import MetricValue
 
 if TYPE_CHECKING:
     import numpy as np
+    from numpy.typing import NDArray
 
 # Above this many residual cells (unmatched_actual x unmatched_expected, after the
 # exact-row peel) the dense assignment matrix is skipped to bound eval memory.
@@ -571,10 +572,11 @@ def assign_flat_rows[K: CellKey](
     scores = np.zeros(ne, dtype=np.int64)
     empty = np.empty(0, dtype=np.int32)
     for i, row in enumerate(actual):
-        touched = []
+        touched: list[NDArray[np.int32 | np.intp]] = []
+        js: NDArray[np.int32 | np.intp]
         if indexed:
-            for left, by_value in postings:
-                js = by_value.get(left[i], empty)
+            for left, positions in postings:
+                js = positions.get(left[i], empty)
                 scores[js] += value_scale
                 touched.append(js)
         else:
