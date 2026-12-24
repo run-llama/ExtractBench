@@ -53,51 +53,42 @@ def resolve_schema_ref(root: Any, node: Any) -> Any:
     return node
 
 
-def concrete_schema_node(root: Any, node: Any) -> Any:
-    node = resolve_schema_ref(root, node)
-    while isinstance(node, dict):
-        variants = node.get("anyOf") or node.get("oneOf")
-        if not isinstance(variants, list):
-            break
-        candidates = [
-            resolve_schema_ref(root, candidate)
-            for candidate in variants
-            if not (isinstance(candidate, dict) and candidate.get("type") == "null")
-        ]
-        if not candidates:
-            break
-        node = candidates[0]
-        for candidate in candidates:
-            if isinstance(candidate, dict) and (
-                candidate.get("type") in {"object", "array"} or "properties" in candidate or "items" in candidate
-            ):
-                node = candidate
-                break
-    return node
-
-
-def schema_at_path(schema: Any, tokens: list[str | int]) -> Any:
-    cursor = schema
-    for token in tokens:
-        cursor = concrete_schema_node(schema, cursor)
-        if not isinstance(cursor, dict):
-            return None
-        if isinstance(token, int):
-            cursor = concrete_schema_node(schema, cursor.get("items"))
+def schema_path_exists(schema: object, path: str) -> bool:
+    """Check whether any branch declares the entire path, without validating the instance."""
+    tokens = path_tokens(path)
+    pending = [(schema, 0)]
+    seen: set[tuple[int, int]] = set()
+    while len(pending) > 0:
+        raw_node, offset = pending.pop()
+        node = resolve_schema_ref(schema, raw_node)
+        if node is None:
             continue
-        if cursor.get("type") == "array" or ("items" in cursor and "properties" not in cursor):
-            cursor = concrete_schema_node(schema, cursor.get("items"))
-            if not isinstance(cursor, dict):
-                return None
-        props = cursor.get("properties")
-        if not isinstance(props, dict) or token not in props:
-            return None
-        cursor = props[token]
-    return concrete_schema_node(schema, cursor)
+        if offset == len(tokens):
+            return True
+        if not isinstance(node, dict):
+            continue
 
+        # A recursive reference may revisit a node after consuming a path token.
+        state = (id(node), offset)
+        if state in seen:
+            continue
+        seen.add(state)
+        for keyword in ("anyOf", "oneOf"):
+            variants = node.get(keyword)
+            if isinstance(variants, list):
+                pending.extend((variant, offset) for variant in variants)
 
-def schema_path_exists(schema: Any, path: str) -> bool:
-    return schema_at_path(schema, path_tokens(path)) is not None
+        token = tokens[offset]
+        if isinstance(token, int):
+            pending.append((node.get("items"), offset + 1))
+        elif node.get("type") == "array" or ("items" in node and "properties" not in node):
+            # An unindexed path can name a field on the array's items.
+            pending.append((node.get("items"), offset))
+        else:
+            properties = node.get("properties")
+            if isinstance(properties, dict) and token in properties:
+                pending.append((properties[token], offset + 1))
+    return False
 
 
 def path_without_indices(path: str) -> str:
