@@ -181,6 +181,7 @@ select = [
     "NPY",  # NumPy-specific rules
     "PIE",  # flake8-pie
     "PLE",  # Pylint errors
+    "PLW",  # Pylint warnings
     "RET",  # flake8-return
     "RUF",  # Ruff-specific rules
     "T10",  # flake8-debugger

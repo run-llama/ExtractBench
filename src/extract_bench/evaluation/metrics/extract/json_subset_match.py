@@ -193,12 +193,14 @@ def normalize_field_aliases(obj: Any) -> Any:
     """
     if isinstance(obj, dict):
         result: dict[str, Any] = {}
-        for k, v in obj.items():
-            if k == _RENDERING_PROVIDER_KEY:
-                v = _normalize_rendering_provider(v)
-            elif k == _PAYMENT_DETAILS_KEY and isinstance(v, list):
-                v = [_normalize_payment_details_entry(e) for e in v]
-            result[k] = normalize_field_aliases(v) if isinstance(v, (dict, list)) else v
+        for key, value in obj.items():
+            if key == _RENDERING_PROVIDER_KEY:
+                normalized = _normalize_rendering_provider(value)
+            elif key == _PAYMENT_DETAILS_KEY and isinstance(value, list):
+                normalized = [_normalize_payment_details_entry(entry) for entry in value]
+            else:
+                normalized = value
+            result[key] = normalize_field_aliases(normalized) if isinstance(normalized, (dict, list)) else normalized
         return result
     if isinstance(obj, list):
         return [normalize_field_aliases(item) if isinstance(item, (dict, list)) else item for item in obj]

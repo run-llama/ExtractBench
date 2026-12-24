@@ -147,6 +147,7 @@ def run_extractor_subprocess(
                 [sys.executable, str(runner)],
                 cwd=str(tmp),
                 env=_scrubbed_env(),
+                check=False,
                 capture_output=True,
                 text=True,
                 timeout=timeout_s,

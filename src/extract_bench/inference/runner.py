@@ -338,15 +338,15 @@ class InferenceRunner:
     def _provider_request_context(self, request: InferenceRequest) -> Iterator[InferenceRequest]:
         """Yield the provider-facing request while preserving the saved benchmark request."""
         staged_dir: Path | None = None
-        provider_request = request
+        updates = {"artifact_dir": str(self.output_dir / "traces")}
 
         if self._should_randomize_external_filename():
             randomized_path = self._stage_randomized_external_source_file(Path(request.source_file_path))
             staged_dir = randomized_path.parent
-            provider_request = request.model_copy(update={"source_file_path": str(randomized_path)})
+            updates["source_file_path"] = str(randomized_path)
 
         try:
-            yield provider_request
+            yield request.model_copy(update=updates)
         finally:
             if staged_dir is not None:
                 shutil.rmtree(staged_dir, ignore_errors=True)
@@ -389,7 +389,6 @@ class InferenceRunner:
 
     def _call_provider(self, request: InferenceRequest) -> RawInferenceResult:
         with self._execution_budget_context(request), self._provider_request_context(request) as provider_request:
-            provider_request = provider_request.model_copy(update={"artifact_dir": str(self.output_dir / "traces")})
             raw_result = self.provider.run_inference(self.pipeline, provider_request)
         if raw_result.request != request:
             raw_result = raw_result.model_copy(update={"request": request})

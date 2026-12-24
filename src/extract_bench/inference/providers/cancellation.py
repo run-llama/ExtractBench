@@ -55,7 +55,7 @@ class _Closeable(Protocol):
     def close(self) -> None: ...
 
 
-class CloseOnceClient:
+class CloseOnceClient:  # noqa: PLW1641 - compares equal to a potentially unhashable client
     """Delegate a client while making concurrent ``close()`` calls exact-once."""
 
     def __init__(self, client: _Closeable) -> None:

@@ -77,20 +77,20 @@ def _effective(schema: dict[str, Any]) -> dict[str, Any]:
         return schema
     merged: dict[str, Any] = {k: v for k, v in schema.items() if k != union_key}
     types: list[str] = []
-    for b in schema[union_key]:
-        if not isinstance(b, dict):
+    for branch in schema[union_key]:
+        if not isinstance(branch, dict):
             continue
-        b = _effective(b)  # a branch may itself wrap allOf/$ref structure
-        bt = b.get("type")
-        for t in bt if isinstance(bt, list) else [bt]:
+        effective = _effective(branch)
+        branch_type = effective.get("type")
+        for t in branch_type if isinstance(branch_type, list) else [branch_type]:
             if t and t not in types:
                 types.append(t)
-        if b.get("type") != "null":
+        if branch_type != "null":
             for key in ("properties", "items", "required", "enum", "additionalProperties"):
-                if key in b and key not in merged:
-                    merged[key] = b[key]
-            if "description" not in merged and b.get("description"):
-                merged["description"] = b["description"]
+                if key in effective and key not in merged:
+                    merged[key] = effective[key]
+            if "description" not in merged and effective.get("description"):
+                merged["description"] = effective["description"]
     if types:
         merged["type"] = types
     return merged

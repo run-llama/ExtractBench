@@ -135,8 +135,8 @@ def _resolve_schema_ref(node: Any, root: dict[str, Any], seen: frozenset[str]) -
             return {}, seen
         seen = seen | {ref}
         target: Any = root
-        for part in ref[2:].split("/"):
-            part = part.replace("~1", "/").replace("~0", "~")
+        for raw_part in ref[2:].split("/"):
+            part = raw_part.replace("~1", "/").replace("~0", "~")
             if not isinstance(target, dict) or part not in target:
                 return {}, seen
             target = target[part]
