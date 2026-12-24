@@ -722,15 +722,15 @@ wheels = [
 
 [[package]]
 name = "google-auth"
-version = "2.49.1"
+version = "2.63.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cryptography" },
     { name = "pyasn1-modules" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/ea/80/6a696a07d3d3b0a92488933532f03dbefa4a24ab80fb231395b9a2a1be77/google_auth-2.49.1.tar.gz", hash = "sha256:16d40da1c3c5a0533f57d268fe72e0ebb0ae1cc3b567024122651c045d879b64", size = 333825, upload-time = "2026-03-12T19:30:58.135Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/26/2b/92aed12f9db3d91370db1d0b6245f13a98154a1606080fdf97c6cdca41dc/google_auth-2.63.7.tar.gz", hash = "sha256:98b2b03bdd951e643512e34d3da528c1a7af85d4d2fead61512c3f5a89a3b944", size = 450861, upload-time = "2026-12-15T19:15:48.526Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/e9/eb/c6c2478d8a8d633460be40e2a8a6f8f429171997a35a96f81d3b680dec83/google_auth-2.49.1-py3-none-any.whl", hash = "sha256:195ebe3dca18eddd1b3db5edc5189b76c13e96f29e73043b923ebcf3f1a860f7", size = 240737, upload-time = "2026-03-12T19:30:53.159Z" },
+    { url = "https://files.pythonhosted.org/packages/7a/f0/f735cbd6be62225e1ad0672eb96840dee2513dbe3ade2b69d69050abf0de/google_auth-2.63.7-py3-none-any.whl", hash = "sha256:f16b9bebc3ce358cbc1196d2ce052c8aad0742a0ab869ec07f85de586abb6058", size = 283441, upload-time = "2026-12-15T19:15:47.048Z" },
 ]
 
 [package.optional-dependencies]
@@ -740,13 +740,13 @@ requests = [
 
 [[package]]
 name = "google-genai"
-version = "1.57.0"
+version = "3.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
     { name = "distro" },
     { name = "google-auth", extra = ["requests"] },
-    { name = "httpx" },
+    { name = "httpx2" },
     { name = "pydantic" },
     { name = "requests" },
     { name = "sniffio" },
@@ -754,9 +754,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2b/b4/8251c2d2576224a4b51a8ab6159820f9200b8da28ff555c78ee15607096e/google_genai-1.57.0.tar.gz", hash = "sha256:0ff9c36b8d68abfbdbd13b703ece926de5f3e67955666b36315ecf669b94a826", size = 485648, upload-time = "2026-01-07T20:38:20.271Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/8c/47/e6300a3eacb9fe8bae0e275f588feeee9437975e6287e6cc3443a8c1b95b/google_genai-3.12.0.tar.gz", hash = "sha256:e233c0abebb06674a3f6f93ba1c98c6886f98b515e68b254a3f5a7d71962dd78", size = 939684, upload-time = "2026-12-18T16:51:05.432Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d6/02/858bdae08e2184b6afe0b18bc3113318522c9cf326a5a1698055edd31f88/google_genai-1.57.0-py3-none-any.whl", hash = "sha256:d63c7a89a1f549c4d14032f41a0cdb4b6fe3f565e2eee6b5e0907a0aeceabefd", size = 713323, upload-time = "2026-01-07T20:38:18.051Z" },
+    { url = "https://files.pythonhosted.org/packages/02/3a/48e21f0b28e4d7d6583bb2a8ce11a0d140a76f65defd0ddaf5c0cca2c66e/google_genai-3.12.0-py3-none-any.whl", hash = "sha256:5e4568139b26829212b5925462a3d3d17d76f68958289b44575a9c80fb01103c", size = 1581887, upload-time = "2026-12-18T16:51:03.161Z" },
 ]
 
 [[package]]
@@ -814,6 +814,19 @@ wheels = [
 ]
 
 [[package]]
+name = "httpcore2"
+version = "2.18.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "h11" },
+    { name = "truststore" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/b0/7d/326e14a6cefea596280dabd176cdd5c3dc81eb26e5df68105b74c6015661/httpcore2-2.18.2.tar.gz", hash = "sha256:a794e9d7aecebfa87b67cb0d1b4db07eb307ffb7775c6c95c7f9de2e7b1c791d", size = 72949, upload-time = "2026-12-23T19:01:52.039Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/83/18/be7c49a7aa79290e42d8458b6d011d6f10f08f5d2f610fe9a35ed973cf60/httpcore2-2.18.2-py3-none-any.whl", hash = "sha256:cd1679a427a9ae15145b8c5489d38f1a2e3eaf800c6172ad5047c4eb0fececf9", size = 87423, upload-time = "2026-12-23T19:01:49.031Z" },
+]
+
+[[package]]
 name = "httpx"
 version = "0.28.1"
 source = { registry = "https://pypi.org/simple" }
@@ -826,6 +839,32 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b1/df/48c586a5fe32a0f01324ee087459e112ebb7224f646c0b5023f5e79e9956/httpx-0.28.1.tar.gz", hash = "sha256:75e98c5f16b0f35b567856f597f06ff2270a374470a5c2392242528e3e3e42fc", size = 141406, upload-time = "2024-12-06T15:37:23.222Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/2a/39/e50c7c3a983047577ee07d2a9e53faf5a69493943ec3f6a384bdc792deb2/httpx-0.28.1-py3-none-any.whl", hash = "sha256:d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad", size = 73517, upload-time = "2024-12-06T15:37:21.509Z" },
+]
+
+[[package]]
+name = "httpx2"
+version = "2.18.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "anyio", marker = "sys_platform != 'emscripten'" },
+    { name = "httpcore2", marker = "sys_platform != 'emscripten'" },
+    { name = "httpx2-jsfetch", marker = "sys_platform == 'emscripten'" },
+    { name = "idna" },
+    { name = "truststore", marker = "sys_platform != 'emscripten'" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/87/14/df83a1a4c537d28c33ad5aaa023e3bfb8d30ba362b11786c13e3424dcf82/httpx2-2.18.2.tar.gz", hash = "sha256:2efbda213d2f2d3dc92516b7269b18f038fde2abdaaec9a57f14fa169fee22db", size = 107336, upload-time = "2026-12-23T19:01:53.317Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/89/cf/47238c5b6763fb4467dd13e2b5a2c17b95bf96838280421a8f9818655c9b/httpx2-2.18.2-py3-none-any.whl", hash = "sha256:fd5a5442460e9ee9ca8c20cb8a804353a6405b53ede0deb63eecc530e357acc9", size = 100319, upload-time = "2026-12-23T19:01:50.627Z" },
+]
+
+[[package]]
+name = "httpx2-jsfetch"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/cd/c4/0e5636363151a2a1795e0a77617168b9ca438e1748ec05fc9b5687f93d64/httpx2_jsfetch-1.0.tar.gz", hash = "sha256:70a0e3eabfef7cce5ad9c629f7d01ca05e418f586646f4ddf14782e4c1454c60", size = 6872, upload-time = "2026-08-07T00:13:07.492Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/9b/43/832f631d32e4f1211caa2ba368317739fe71f0b8530e4c9d15dc454bac2a/httpx2_jsfetch-1.0-py3-none-any.whl", hash = "sha256:cb916b707601e69a07721aabc8f3f6659be3a6893bc1ff5c6f9e02241df2da32", size = 6382, upload-time = "2026-08-07T00:13:06.567Z" },
 ]
 
 [[package]]
@@ -850,11 +889,11 @@ wheels = [
 
 [[package]]
 name = "idna"
-version = "3.11"
+version = "3.22"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/6f/6d/0703ccc57f3a7233505399edb88de3cbd678da106337b9fcde432b65ed60/idna-3.11.tar.gz", hash = "sha256:795dafcc9c04ed0c1fb032c2aa73654d8e8c5023a7df64a53f39190ada629902", size = 194582, upload-time = "2025-10-12T14:55:20.501Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/f4/93/83426e4c44739bb1a111a50d9bbb4a6153da9626b0a662a5abf646d95a02/idna-3.22.tar.gz", hash = "sha256:136575f565152762663bf6bd8c7f11b78fc2e31c9b7bc2305c5a7bc61b7788ed", size = 227462, upload-time = "2026-12-10T23:00:32.737Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0e/61/66938bbb5fc52dbdf84594873d5b51fb1f7c7794e9c0f5bd885f30bc507b/idna-3.11-py3-none-any.whl", hash = "sha256:771a87f49d9defaf64091e6e6fe9c18d4833f140bd19464795bc32d966ca37ea", size = 71008, upload-time = "2025-10-12T14:55:18.883Z" },
+    { url = "https://files.pythonhosted.org/packages/30/a7/caf58945e4b58d65a2e1600a58874c054186ed409c4ea39de423a0862dcb/idna-3.22-py3-none-any.whl", hash = "sha256:31a31af1332d71003834bba75d6ace36b5c68932a27e803d745d3fb0e78988e4", size = 70668, upload-time = "2026-12-10T23:00:31.536Z" },
 ]
 
 [[package]]
@@ -1308,15 +1347,25 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-anthropic = [
+anthropic-claude = [
     { name = "anthropic" },
-    { name = "pdf2image" },
+    { name = "httpx" },
+    { name = "llama-cloud" },
     { name = "pillow" },
-    { name = "pymupdf" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+anthropic-claude-claude-code = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 datalab = [
     { name = "datalab-python-sdk" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+deepseek = [
+    { name = "openai" },
+    { name = "pikepdf" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 dev = [
     { name = "mypy" },
@@ -1325,45 +1374,84 @@ dev = [
 ]
 extend = [
     { name = "extend-ai" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
-google = [
+extend-operator = [
+    { name = "extend-ai" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+google-gemini = [
     { name = "google-genai" },
-    { name = "httpx" },
-    { name = "pdf2image" },
+    { name = "llama-cloud" },
     { name = "pikepdf" },
     { name = "pillow" },
-    { name = "pymupdf" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+google-gemini-antigravity = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+google-gemini-cli = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 kynex = [
     { name = "filelock" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 landingai = [
     { name = "landingai-ade" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+lift = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 llamaextract = [
     { name = "httpx" },
-    { name = "llama-cloud" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+meta-muse-code = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+mistral = [
+    { name = "openai" },
+    { name = "pikepdf" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+moonshot-kimi = [
+    { name = "openai" },
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+nuextract3 = [
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 omniextractbench = [
     { name = "omni-extract-bench" },
 ]
-openai = [
+openai-gpt = [
+    { name = "llama-cloud" },
     { name = "openai" },
-    { name = "pdf2image" },
     { name = "pikepdf" },
     { name = "pillow" },
-    { name = "pymupdf" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
-openweights = [
-    { name = "openai" },
-    { name = "pdf2image" },
-    { name = "pillow" },
-    { name = "pymupdf" },
-    { name = "pypdf" },
+openai-gpt-codex = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+pageindex = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+parseur = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+pulse = [
+    { name = "pypdf", extra = ["crypto"] },
 ]
 reducto = [
+    { name = "pypdf", extra = ["crypto"] },
     { name = "reductoai" },
 ]
 runners = [
@@ -1379,67 +1467,118 @@ runners = [
     { name = "pdf2image" },
     { name = "pikepdf" },
     { name = "pillow" },
-    { name = "pymupdf" },
-    { name = "pypdf" },
+    { name = "pypdf", extra = ["crypto"] },
     { name = "reductoai" },
+]
+sarvam = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+tencent-hy-codebuddy = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+tencent-hy-pi = [
+    { name = "pypdf", extra = ["crypto"] },
+]
+vllm = [
+    { name = "openai" },
+    { name = "pdf2image" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
+]
+zai-glm = [
+    { name = "openai" },
+    { name = "pillow" },
+    { name = "pypdf", extra = ["crypto"] },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "aiohttp", specifier = ">=3.9.0" },
-    { name = "anthropic", marker = "extra == 'anthropic'", specifier = ">=0.77.1" },
+    { name = "anthropic", marker = "extra == 'anthropic-claude'", specifier = ">=0.77.1" },
     { name = "anthropic", marker = "extra == 'runners'", specifier = ">=0.77.1" },
     { name = "autoevals", specifier = ">=0.0.20" },
     { name = "beautifulsoup4", specifier = ">=4.12.0" },
     { name = "datalab-python-sdk", marker = "extra == 'datalab'", specifier = ">=0.10.0" },
     { name = "datalab-python-sdk", marker = "extra == 'runners'", specifier = ">=0.10.0" },
     { name = "extend-ai", marker = "extra == 'extend'", specifier = ">=1.16.0" },
+    { name = "extend-ai", marker = "extra == 'extend-operator'", specifier = ">=1.16.0" },
     { name = "extend-ai", marker = "extra == 'runners'", specifier = ">=1.16.0" },
     { name = "filelock", marker = "extra == 'kynex'", specifier = ">=3.13" },
     { name = "filelock", marker = "extra == 'runners'", specifier = ">=3.13" },
     { name = "fire", specifier = ">=0.7.1" },
-    { name = "google-genai", marker = "extra == 'google'", specifier = ">=1.0.0" },
-    { name = "google-genai", marker = "extra == 'runners'", specifier = ">=1.0.0" },
-    { name = "httpx", marker = "extra == 'google'", specifier = ">=0.28.0" },
+    { name = "google-genai", marker = "extra == 'google-gemini'", specifier = ">=3.12.0" },
+    { name = "google-genai", marker = "extra == 'runners'", specifier = ">=3.12.0" },
+    { name = "httpx", marker = "extra == 'anthropic-claude'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'llamaextract'", specifier = ">=0.28.0" },
     { name = "httpx", marker = "extra == 'runners'", specifier = ">=0.28.0" },
     { name = "huggingface-hub", specifier = ">=0.20.0" },
-    { name = "landingai-ade", marker = "extra == 'landingai'", specifier = ">=1.13.0" },
-    { name = "landingai-ade", marker = "extra == 'runners'", specifier = ">=1.13.0" },
-    { name = "llama-cloud", marker = "extra == 'llamaextract'", specifier = ">=1.4.1" },
+    { name = "landingai-ade", marker = "extra == 'landingai'", specifier = ">=1.18.1" },
+    { name = "landingai-ade", marker = "extra == 'runners'", specifier = ">=1.18.1" },
+    { name = "llama-cloud", marker = "extra == 'anthropic-claude'", specifier = ">=1.4.1" },
+    { name = "llama-cloud", marker = "extra == 'google-gemini'", specifier = ">=1.4.1" },
+    { name = "llama-cloud", marker = "extra == 'openai-gpt'", specifier = ">=1.4.1" },
     { name = "llama-cloud", marker = "extra == 'runners'", specifier = ">=1.4.1" },
     { name = "lxml", specifier = ">=5.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.18.2" },
     { name = "numpy", specifier = ">=1.24.0" },
     { name = "omni-extract-bench", marker = "extra == 'omniextractbench'", specifier = ">=1.5.0,<2" },
-    { name = "openai", marker = "extra == 'openai'", specifier = ">=1.58.0" },
-    { name = "openai", marker = "extra == 'openweights'", specifier = ">=1.26.0" },
-    { name = "openai", marker = "extra == 'runners'", specifier = ">=1.58.0" },
+    { name = "openai", marker = "extra == 'deepseek'", specifier = ">=3.76.1" },
+    { name = "openai", marker = "extra == 'mistral'", specifier = ">=3.76.1" },
+    { name = "openai", marker = "extra == 'moonshot-kimi'", specifier = ">=3.76.1" },
+    { name = "openai", marker = "extra == 'openai-gpt'", specifier = ">=3.76.1" },
+    { name = "openai", marker = "extra == 'runners'", specifier = ">=3.76.1" },
+    { name = "openai", marker = "extra == 'vllm'", specifier = ">=3.76.1" },
+    { name = "openai", marker = "extra == 'zai-glm'", specifier = ">=3.76.1" },
     { name = "parse-bench", specifier = ">=1.0.7" },
-    { name = "pdf2image", marker = "extra == 'anthropic'", specifier = ">=1.16.0" },
-    { name = "pdf2image", marker = "extra == 'google'", specifier = ">=1.16.0" },
-    { name = "pdf2image", marker = "extra == 'openai'", specifier = ">=1.16.0" },
-    { name = "pdf2image", marker = "extra == 'openweights'", specifier = ">=1.16.0" },
+    { name = "pdf2image", marker = "extra == 'moonshot-kimi'", specifier = ">=1.16.0" },
+    { name = "pdf2image", marker = "extra == 'nuextract3'", specifier = ">=1.16.0" },
     { name = "pdf2image", marker = "extra == 'runners'", specifier = ">=1.16.0" },
-    { name = "pikepdf", marker = "extra == 'google'", specifier = "==10.17.0" },
-    { name = "pikepdf", marker = "extra == 'openai'", specifier = "==10.17.0" },
+    { name = "pdf2image", marker = "extra == 'vllm'", specifier = ">=1.16.0" },
+    { name = "pikepdf", marker = "extra == 'deepseek'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'google-gemini'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'mistral'", specifier = "==10.17.0" },
+    { name = "pikepdf", marker = "extra == 'openai-gpt'", specifier = "==10.17.0" },
     { name = "pikepdf", marker = "extra == 'runners'", specifier = "==10.17.0" },
-    { name = "pillow", marker = "extra == 'anthropic'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'google'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'openai'", specifier = ">=10.0.0" },
-    { name = "pillow", marker = "extra == 'openweights'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'anthropic-claude'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'deepseek'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'google-gemini'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'mistral'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'moonshot-kimi'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'nuextract3'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'openai-gpt'", specifier = ">=10.0.0" },
     { name = "pillow", marker = "extra == 'runners'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'vllm'", specifier = ">=10.0.0" },
+    { name = "pillow", marker = "extra == 'zai-glm'", specifier = ">=10.0.0" },
     { name = "pydantic", specifier = ">=2.0.0" },
-    { name = "pymupdf", marker = "extra == 'anthropic'", specifier = ">=1.24.0" },
-    { name = "pymupdf", marker = "extra == 'google'", specifier = ">=1.24.0" },
-    { name = "pymupdf", marker = "extra == 'openai'", specifier = ">=1.24.0" },
-    { name = "pymupdf", marker = "extra == 'openweights'", specifier = ">=1.24.0" },
-    { name = "pymupdf", marker = "extra == 'runners'", specifier = ">=1.24.0" },
-    { name = "pypdf", marker = "extra == 'anthropic'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'google'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'openai'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'openweights'", specifier = ">=6.4.0" },
-    { name = "pypdf", marker = "extra == 'runners'", specifier = ">=6.4.0" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude-claude-code'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'datalab'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend-operator'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini-antigravity'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini-cli'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'kynex'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'landingai'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'lift'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'llamaextract'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'meta-muse-code'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'mistral'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'moonshot-kimi'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'nuextract3'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'openai-gpt'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'openai-gpt-codex'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'pageindex'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'parseur'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'pulse'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'reducto'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'runners'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'sarvam'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'tencent-hy-codebuddy'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'tencent-hy-pi'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'vllm'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'zai-glm'", specifier = ">=7.4.2" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0.0" },
     { name = "python-dateutil", specifier = ">=2.9.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
@@ -1451,7 +1590,7 @@ requires-dist = [
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.14.5" },
     { name = "scipy", specifier = ">=1.16.3" },
 ]
-provides-extras = ["anthropic", "datalab", "dev", "extend", "google", "kynex", "landingai", "llamaextract", "omniextractbench", "openai", "openweights", "reducto", "runners"]
+provides-extras = ["anthropic-claude", "anthropic-claude-claude-code", "datalab", "deepseek", "dev", "extend", "extend-operator", "google-gemini", "google-gemini-antigravity", "google-gemini-cli", "kynex", "landingai", "lift", "llamaextract", "meta-muse-code", "mistral", "moonshot-kimi", "nuextract3", "omniextractbench", "openai-gpt", "openai-gpt-codex", "pageindex", "parseur", "pulse", "reducto", "runners", "sarvam", "tencent-hy-codebuddy", "tencent-hy-pi", "vllm", "zai-glm"]
 
 [[package]]
 name = "lxml"
@@ -1855,21 +1994,19 @@ wheels = [
 
 [[package]]
 name = "openai"
-version = "2.15.0"
+version = "3.76.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
-    { name = "distro" },
-    { name = "httpx" },
+    { name = "httpx2" },
     { name = "jiter" },
     { name = "pydantic" },
     { name = "sniffio" },
-    { name = "tqdm" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/94/f4/4690ecb5d70023ce6bfcfeabfe717020f654bde59a775058ec6ac4692463/openai-2.15.0.tar.gz", hash = "sha256:42eb8cbb407d84770633f31bf727d4ffb4138711c670565a41663d9439174fba", size = 627383, upload-time = "2026-01-09T22:10:08.603Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b5/6e/ef3676470109552dd10d01c767ac68cb1cdcf8cef4c0ec08509b9920d43c/openai-3.76.1.tar.gz", hash = "sha256:04d08c01d7ed55cee7adb92476b4832f17f153e361acd8c7beb7f719cde89201", size = 2804357, upload-time = "2026-12-23T03:13:13.377Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/b5/df/c306f7375d42bafb379934c2df4c2fa3964656c8c782bac75ee10c102818/openai-2.15.0-py3-none-any.whl", hash = "sha256:6ae23b932cd7230f7244e52954daa6602716d6b9bf235401a107af731baea6c3", size = 1067879, upload-time = "2026-01-09T22:10:06.446Z" },
+    { url = "https://files.pythonhosted.org/packages/f3/61/ece77de9ae7836ad65189d32c01ad19cb646e65fb3255d77ba7e7c919796/openai-3.76.1-py3-none-any.whl", hash = "sha256:7f19d5b371e35f9b95d78b1c2102ce50081dae78ff322d920bdc5b1a9de25eb8", size = 2812457, upload-time = "2026-12-23T03:13:11.474Z" },
 ]
 
 [[package]]
@@ -2499,27 +2636,17 @@ wheels = [
 ]
 
 [[package]]
-name = "pymupdf"
-version = "1.26.7"
+name = "pypdf"
+version = "7.4.2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/48/d6/09b28f027b510838559f7748807192149c419b30cb90e6d5f0cf916dc9dc/pymupdf-1.26.7.tar.gz", hash = "sha256:71add8bdc8eb1aaa207c69a13400693f06ad9b927bea976f5d5ab9df0bb489c3", size = 84327033, upload-time = "2025-12-11T21:48:50.694Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/34/eb/29d0fc2724ebf0d78be78e6d3f48b2eb3bb44440136b666a0becc2ce99b9/pypdf-7.4.2.tar.gz", hash = "sha256:f1051628b0743fbbb547b7d2a2cfac8a66dafd038605502b8a0f5fd815ce9f59", size = 7301874, upload-time = "2026-12-19T09:25:11.256Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/94/35/cd74cea1787b2247702ef8522186bdef32e9cb30a099e6bb864627ef6045/pymupdf-1.26.7-cp310-abi3-macosx_10_9_x86_64.whl", hash = "sha256:07085718dfdae5ab83b05eb5eb397f863bcc538fe05135318a01ea353e7a1353", size = 23179369, upload-time = "2025-12-11T21:47:21.587Z" },
-    { url = "https://files.pythonhosted.org/packages/72/74/448b6172927c829c6a3fba80078d7b0a016ebbe2c9ee528821f5ea21677a/pymupdf-1.26.7-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:31aa9c8377ea1eea02934b92f4dcf79fb2abba0bf41f8a46d64c3e31546a3c02", size = 22470101, upload-time = "2025-12-11T21:47:37.105Z" },
-    { url = "https://files.pythonhosted.org/packages/65/e7/47af26f3ac76be7ac3dd4d6cc7ee105948a8355d774e5ca39857bf91c11c/pymupdf-1.26.7-cp310-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:e419b609996434a14a80fa060adec72c434a1cca6a511ec54db9841bc5d51b3c", size = 23502486, upload-time = "2025-12-12T09:51:25.824Z" },
-    { url = "https://files.pythonhosted.org/packages/2a/6b/3de1714d734ff949be1e90a22375d0598d3540b22ae73eb85c2d7d1f36a9/pymupdf-1.26.7-cp310-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:69dfc78f206a96e5b3ac22741263ebab945fdf51f0dbe7c5757c3511b23d9d72", size = 24115727, upload-time = "2025-12-11T21:47:51.274Z" },
-    { url = "https://files.pythonhosted.org/packages/62/9b/f86224847949577a523be2207315ae0fd3155b5d909cd66c274d095349a3/pymupdf-1.26.7-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:1d5106f46e1ca0d64d46bd51892372a4f82076bdc14a9678d33d630702abca36", size = 24324386, upload-time = "2025-12-12T14:58:45.483Z" },
-    { url = "https://files.pythonhosted.org/packages/85/8e/a117d39092ca645fde8b903f4a941d9aa75b370a67b4f1f435f56393dc5a/pymupdf-1.26.7-cp310-abi3-win32.whl", hash = "sha256:7c9645b6f5452629c747690190350213d3e5bbdb6b2eca227d82702b327f6eee", size = 17203888, upload-time = "2025-12-12T13:59:57.613Z" },
-    { url = "https://files.pythonhosted.org/packages/dd/c3/d0047678146c294469c33bae167c8ace337deafb736b0bf97b9bc481aa65/pymupdf-1.26.7-cp310-abi3-win_amd64.whl", hash = "sha256:425b1befe40d41b72eb0fe211711c7ae334db5eb60307e9dd09066ed060cceba", size = 18405952, upload-time = "2025-12-11T21:48:02.947Z" },
+    { url = "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl", hash = "sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7", size = 441183, upload-time = "2026-12-19T09:25:08.781Z" },
 ]
 
-[[package]]
-name = "pypdf"
-version = "6.8.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/b4/a3/e705b0805212b663a4c27b861c8a603dba0f8b4bb281f96f8e746576a50d/pypdf-6.8.0.tar.gz", hash = "sha256:cb7eaeaa4133ce76f762184069a854e03f4d9a08568f0e0623f7ea810407833b", size = 5307831, upload-time = "2026-03-09T13:37:40.591Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8c/ec/4ccf3bb86b1afe5d7176e1c8abcdbf22b53dd682ec2eda50e1caadcf6846/pypdf-6.8.0-py3-none-any.whl", hash = "sha256:2a025080a8dd73f48123c89c57174a5ff3806c71763ee4e49572dc90454943c7", size = 332177, upload-time = "2026-03-09T13:37:38.774Z" },
+[package.optional-dependencies]
+crypto = [
+    { name = "cryptography" },
 ]
 
 [[package]]
@@ -3065,6 +3192,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/09/a9/6ba95a270c6f1fbcd8dac228323f2777d886cb206987444e4bce66338dd4/tqdm-4.67.3.tar.gz", hash = "sha256:7d825f03f89244ef73f1d4ce193cb1774a8179fd96f31d7e1dcde62092b960bb", size = 169598, upload-time = "2026-02-03T17:35:53.048Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/16/e1/3079a9ff9b8e11b846c6ac5c8b5bfb7ff225eee721825310c91b3b50304f/tqdm-4.67.3-py3-none-any.whl", hash = "sha256:ee1e4c0e59148062281c49d80b25b67771a127c85fc9676d3be5f243206826bf", size = 78374, upload-time = "2026-02-03T17:35:50.982Z" },
+]
+
+[[package]]
+name = "truststore"
+version = "0.10.5"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ee/9f/c5201d42a484c061e528825fc8e2d565f5abd50a4ced6fb7d29c4ec99b2b/truststore-0.10.5.tar.gz", hash = "sha256:30d36967ccaded5cbb38d602c433f53600036c79d502f4533a49b60a03bbefcd", size = 28091, upload-time = "2026-10-12T22:27:31.808Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/51/e9/3a7820be2bb0fe53b6bc9c3be26d3d1158004e4c3ab953aa6840b955b1e9/truststore-0.10.5-py3-none-any.whl", hash = "sha256:9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c", size = 19017, upload-time = "2026-10-12T22:27:30.377Z" },
 ]
 
 [[package]]

@@ -13,6 +13,8 @@ from rich.console import Console
 from rich.table import Table
 
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
+from extract_bench.inference.providers.base import ProviderConfigError
+from extract_bench.inference.providers.extract import PROVIDER_EXTRAS
 from extract_bench.inference.providers.extract.cli_harness import AGENTS, HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.registry import create_provider
 from extract_bench.inference.renormalize import renormalize_results
@@ -25,14 +27,15 @@ class InferenceCLI:
     """Command-line interface for running inference on PDFs."""
 
     def list_pipelines(self) -> None:
-        """List extraction pipelines and their providers."""
+        """List extraction pipelines, their providers and the extras that install them."""
         table = Table(title="Extract", header_style="bold magenta", box=None)
         table.add_column("Pipeline Name", style="cyan", overflow="fold")
         table.add_column("Provider", style="green", no_wrap=True)
+        table.add_column("Install extra", no_wrap=True)
         for name in list_pipelines():
             spec = get_pipeline(name)
             if spec.product_type == ProductType.EXTRACT:
-                table.add_row(name, spec.provider_name)
+                table.add_row(name, spec.provider_name, PROVIDER_EXTRAS.get(spec.provider_name))
         Console().print(table)
 
     def run(
@@ -229,6 +232,8 @@ class InferenceCLI:
             )
 
             with ExitStack() as resources:
+                resources.callback(runner.shutdown)
+                runner.check_run_dependencies(test_cases)
                 if isinstance(provider_instance, CodingAgentProvider):
                     resources.enter_context(provider_instance.install(pipeline_spec, actual_output_dir))
 
@@ -249,12 +254,6 @@ class InferenceCLI:
                     summary = runner._run_test_cases_sync(test_cases, product_type_enum, test_cases_dir)
                 else:
                     summary = asyncio.run(runner.run_test_cases(test_cases, product_type_enum, test_cases_dir))
-
-                # Shutdown the thread pool to prevent zombie threads from blocking exit.
-                # When per-file timeouts fire, the underlying threads keep running
-                # (Python threads can't be interrupted). Without this, the atexit handler
-                # waits forever for those zombie threads to finish.
-                runner.shutdown()
 
             # Print summary
             print("\n" + "=" * 60)
@@ -311,7 +310,7 @@ class InferenceCLI:
                 os._exit(exit_code)
             return exit_code
 
-        except ValueError as e:
+        except (ProviderConfigError, ValueError) as e:
             print(f"Error: {e}", file=sys.stderr)
             return 1
         except KeyboardInterrupt:

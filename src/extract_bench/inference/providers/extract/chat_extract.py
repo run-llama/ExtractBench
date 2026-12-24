@@ -78,7 +78,6 @@ class ChatExtractProvider(Provider):
     RATES: Mapping[str, Rates]
     PRICING_BASIS: str
     LABEL: str
-    PAGE_DPI: int | None = None
     _fit_document = True
     _pdf_max_bytes: int | None = None
     _allow_arithmetic_pdf = False

@@ -2,6 +2,7 @@ import asyncio
 import json
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,7 +14,7 @@ from extract_bench.inference.runner import InferenceRunner
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductType
 
-pymupdf = pytest.importorskip("pymupdf")
+pypdf = pytest.importorskip("pypdf")
 
 
 class RecordingRunner(InferenceRunner):
@@ -52,10 +53,10 @@ def pdf_cases(tmp_path, counts):
     cases = []
     for i, pages in enumerate(counts):
         path = tmp_path / f"doc-{i}.pdf"
-        with pymupdf.open() as pdf:
+        with pypdf.PdfWriter() as pdf:
             for _ in range(pages):
-                pdf.new_page()
-            pdf.save(path)
+                pdf.add_blank_page(width=100, height=100)
+            pdf.write(path)
         cases.append(SimpleNamespace(test_id=f"doc-{i}", file_path=path))
     return cases
 
@@ -203,13 +204,35 @@ def test_invalid_budget_rejected(tmp_path, pages):
         PageBudget([], 8, pages, tmp_path)
 
 
-def test_unreadable_pdf_fails_before_any_submission(tmp_path):
+def test_invalid_header_fails_before_submission_even_with_readable_pages(tmp_path: Path) -> None:
     cases = pdf_cases(tmp_path, [1])
     bad = tmp_path / "bad.pdf"
-    bad.write_text("not a PDF")
-    with pytest.raises(pymupdf.FileDataError):
+    bad.write_bytes(cases[0].file_path.read_bytes().replace(b"%PDF-", b"%BAD-", 1))
+    with pytest.raises(ValueError, match="bad.pdf"):
         PageBudget([(cases[0].test_id, cases[0].file_path), ("bad", bad)], 8, 100, tmp_path)
     assert not (tmp_path / "_admission_events.jsonl").exists()
+
+
+@pytest.mark.parametrize(("pages", "password"), [(0, None), (1, "secret")])
+def test_empty_or_locked_pdf_cannot_enter_admission_plan(tmp_path: Path, pages: int, password: str | None) -> None:
+    path = tmp_path / "unreadable.pdf"
+    with pypdf.PdfWriter() as pdf:
+        for _ in range(pages):
+            pdf.add_blank_page(width=100, height=100)
+        if password is not None:
+            pdf.encrypt(password)
+        pdf.write(path)
+    with pytest.raises(ValueError, match="unreadable.pdf"):
+        PageBudget([("doc", path)], 1, 1, tmp_path)
+
+
+def test_owner_restrictions_allow_counting_readable_pages(tmp_path: Path) -> None:
+    path = tmp_path / "restricted.pdf"
+    with pypdf.PdfWriter() as pdf:
+        pdf.add_blank_page(width=100, height=100)
+        pdf.encrypt("", owner_password="owner")
+        pdf.write(path)
+    assert PageBudget([("doc", path)], 1, 1, tmp_path).pages == {"doc": 1}
 
 
 def test_cli_forwards_budget_and_single_worker_uses_gate(tmp_path):

@@ -44,36 +44,72 @@ dependencies = [
 [project.optional-dependencies]
 omniextractbench = ["omni-extract-bench>=1.5.0,<2"]
 
-# Every provider SDK. Per-provider extras below are for users who only need one
-# system; `runners` is their union.
+# The runners extra includes all provider dependencies.
 runners = [
     "anthropic>=0.77.1",
     "datalab-python-sdk>=0.10.0",
     "extend-ai>=1.16.0",
     "filelock>=3.13",
-    "google-genai>=1.0.0",
+    "google-genai>=3.12.0",
     "httpx>=0.28.0",
-    "landingai-ade>=1.13.0",
+    "landingai-ade>=1.18.1",
     "llama-cloud>=1.4.1",
-    "openai>=1.58.0",
+    "openai>=3.76.1",
     "pdf2image>=1.16.0",
     "pikepdf==10.17.0",
     "pillow>=10.0.0",
-    "pymupdf>=1.24.0",
-    "pypdf>=6.4.0",
+    "pypdf[crypto]>=7.4.2",
     "reductoai>=0.13.0",
 ]
-llamaextract = ["llama-cloud>=1.4.1", "httpx>=0.28.0"]
-kynex = ["filelock>=3.13"]
-openai = ["openai>=1.58.0", "pdf2image>=1.16.0", "pikepdf==10.17.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-anthropic = ["anthropic>=0.77.1", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-google = ["google-genai>=1.0.0", "httpx>=0.28.0", "pdf2image>=1.16.0", "pikepdf==10.17.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-# Self-hosted open-weight models served over an OpenAI-compatible endpoint (vLLM).
-openweights = ["openai>=1.26.0", "pdf2image>=1.16.0", "pillow>=10.0.0", "pymupdf>=1.24.0", "pypdf>=6.4.0"]
-reducto = ["reductoai>=0.13.0"]
-extend = ["extend-ai>=1.16.0"]
-datalab = ["datalab-python-sdk>=0.10.0"]
-landingai = ["landingai-ade>=1.13.0"]
+
+# Each provider supports PDF page budgeting. Direct model APIs with two-stage
+# pipelines also need the LlamaParse SDK.
+anthropic-claude = [
+    "anthropic>=0.77.1",
+    "httpx>=0.28.0",
+    "llama-cloud>=1.4.1",
+    "pillow>=10.0.0",
+    "pypdf[crypto]>=7.4.2",
+]
+anthropic-claude-claude-code = ["pypdf[crypto]>=7.4.2"]
+datalab = ["datalab-python-sdk>=0.10.0", "pypdf[crypto]>=7.4.2"]
+deepseek = [
+    "openai>=3.76.1",
+    "pikepdf==10.17.0",
+    "pillow>=10.0.0",
+    "pypdf[crypto]>=7.4.2",
+]
+extend = ["extend-ai>=1.16.0", "pypdf[crypto]>=7.4.2"]
+extend-operator = ["extend-ai>=1.16.0", "pypdf[crypto]>=7.4.2"]
+google-gemini = [
+    "google-genai>=3.12.0",
+    "llama-cloud>=1.4.1",
+    "pikepdf==10.17.0",
+    "pillow>=10.0.0",
+    "pypdf[crypto]>=7.4.2",
+]
+google-gemini-antigravity = ["pypdf[crypto]>=7.4.2"]
+google-gemini-cli = ["pypdf[crypto]>=7.4.2"]
+kynex = ["filelock>=3.13", "pypdf[crypto]>=7.4.2"]
+landingai = ["landingai-ade>=1.18.1", "pypdf[crypto]>=7.4.2"]
+lift = ["pypdf[crypto]>=7.4.2"]
+llamaextract = ["httpx>=0.28.0", "pypdf[crypto]>=7.4.2"]
+meta-muse-code = ["pypdf[crypto]>=7.4.2"]
+mistral = ["openai>=3.76.1", "pikepdf==10.17.0", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
+moonshot-kimi = ["openai>=3.76.1", "pdf2image>=1.16.0", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
+nuextract3 = ["pdf2image>=1.16.0", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
+openai-gpt = ["llama-cloud>=1.4.1", "openai>=3.76.1", "pikepdf==10.17.0", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
+openai-gpt-codex = ["pypdf[crypto]>=7.4.2"]
+pageindex = ["pypdf[crypto]>=7.4.2"]
+parseur = ["pypdf[crypto]>=7.4.2"]
+pulse = ["pypdf[crypto]>=7.4.2"]
+reducto = ["pypdf[crypto]>=7.4.2", "reductoai>=0.13.0"]
+sarvam = ["pypdf[crypto]>=7.4.2"]
+tencent-hy-codebuddy = ["pypdf[crypto]>=7.4.2"]
+tencent-hy-pi = ["pypdf[crypto]>=7.4.2"]
+vllm = ["openai>=3.76.1", "pdf2image>=1.16.0", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
+zai-glm = ["openai>=3.76.1", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
+
 dev = [
     "mypy>=1.18.2",
     "pytest>=8.0.0",
@@ -188,7 +224,6 @@ module = [
     "dateutil.*",
     "dateutil",
     "fire",
-    "fitz",
     "lxml.*",
     "scipy.*",
 ]

@@ -137,9 +137,9 @@ The rows each CSV needs are described in [ExtractBench: submitting results](docs
 **Prerequisites:** Create a `.env` file with the API key for the extraction system you want to evaluate (see [Configuration](#configuration)).
 
 ```bash
-# Install from PyPI (pick the extras for the systems you want to run)
+# Run `extract-bench pipelines` to look up each provider’s install extra.
 pip install "llama-extract-bench[runners]"    # every provider SDK
-pip install "llama-extract-bench[llamaextract]" # or just one, e.g. llamaextract / openai / anthropic / google
+pip install "llama-extract-bench[llamaextract]" # or one provider from the Install extra column
 
 # Or, from a checkout of this repo
 uv sync --extra runners

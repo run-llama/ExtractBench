@@ -6,7 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-pytest.importorskip("pypdf", reason="runners extra required")
+pytest.importorskip("anthropic", reason="anthropic-claude or runners extra required")
+pytest.importorskip("pypdf", reason="anthropic-claude or runners extra required")
 
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider

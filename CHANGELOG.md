@@ -13,11 +13,16 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Changed
 
+- Provider errors now include the install command for missing extras. The new SDK minimums are `openai>=3.76.1`, `google-genai>=3.12.0` and `landingai-ade>=1.18.1`.
+- Choose the provider extra shown by `extract-bench pipelines`. Replace `openai`, `anthropic`, and `google` with `openai-gpt`, `anthropic-claude`, and `google-gemini` for direct API calls. Replace `openweights` with `vllm`, `nuextract3`, or `lift`. The `runners` extra still installs all providers.
+- Page budgeting uses `pypdf`. Lossless PDF compression no longer renders and compares every page before upload. Version 2 of `pdf_preflight` omits `render_dpi` and `pymupdf_version`.
 - `Confidence_AUGRC` ranks only the cells a provider returns. A correctly omitted blank field is no longer added as a correct cell at zero confidence, which ranked it below the provider's errors. Published scores are unchanged until results are re-scored.
 - Future Claude Code benchmarks use `--bare` for all pipelines, including those that return citations. Previously published scores are unchanged.
 
 ### Removed
 
+- Retired the DeepSeek page-image pipeline. The published DeepSeek V4.1 Flash score used page images with thinking off. New runs use the `deepseek` extra and native PDF parsing with thinking on.
+- Removed `landingai_extract` (LandingAI ADE v1). Use `landingai_ade_v2_extract` for new runs. The two pipelines use different models and citation formats.
 - Removed `field_iou`. Use `compute_standard_iou_metrics(gt, pred).iou` for intersection over union. The previous best-box coverage score remains available as `compute_bbox_metrics(gt, pred).iou`.
 - Import `set_path` directly from `parse_bench.test_cases.extract_field_paths`. ExtractBench no longer re-exports it.
 - Extract field rules reject `expected_value`, `bboxes` and `max_evidence`. Remove `max_evidence` from custom annotations. It never limited scoring. Keep the canonical answer in `expected_output` and use `evidence` entries with `value`, `page` and `bbox` for each location. Use `FieldEvidence` in place of `ExtractFieldBbox`. The loader no longer reconstructs answers from field rules for drift checks.

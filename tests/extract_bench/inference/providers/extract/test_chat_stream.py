@@ -9,20 +9,20 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-import httpx
 import pytest
 
 pytest.importorskip("pypdf", reason="runners extra required")
 pytest.importorskip("openai", reason="runners extra required")
 
-from openai import APIConnectionError, OpenAI
+import httpx2 as httpx
+from openai import APITimeoutError, OpenAI
 from pypdf import PdfReader, PdfWriter
 
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract import chat_extract
-from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
+from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekPDFExtractProvider
 from extract_bench.inference.providers.extract.glm_zai_extract import GLMZaiExtractProvider
 from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
 from extract_bench.inference.providers.extract.vllm_extract import VLLMExtractProvider
@@ -219,12 +219,12 @@ def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytes
     ("provider_class", "usage_on_finish"),
     [
         (KimiMoonshotExtractProvider, False),
-        (DeepSeekOneshotExtractProvider, True),
+        (DeepSeekPDFExtractProvider, True),
         (GLMZaiExtractProvider, True),
     ],
 )
 def test_streamed_length_stop_keeps_json_values_reasoning_and_terminal_usage(
-    provider_class: type[KimiMoonshotExtractProvider | DeepSeekOneshotExtractProvider | GLMZaiExtractProvider],
+    provider_class: type[KimiMoonshotExtractProvider | DeepSeekPDFExtractProvider | GLMZaiExtractProvider],
     usage_on_finish: bool,
 ) -> None:
     requests: list[dict[str, Any]] = []
@@ -365,7 +365,7 @@ def test_size_rejection_retries_with_the_full_compressed_pdf(
     pipeline_name: str,
     key: str,
 ) -> None:
-    pikepdf = pytest.importorskip("pikepdf", reason="openai extra required")
+    pikepdf = pytest.importorskip("pikepdf", reason="PDF preparation dependencies required")
     pdf_path = tmp_path / "oversized.pdf"
     with pikepdf.Pdf.new() as pdf:
         for _ in range(3):
@@ -459,8 +459,10 @@ def test_stream_timeout_before_generation_preserves_retryable_connection_error()
         http_client=httpx.Client(transport=httpx.MockTransport(handle)),
     ) as client:
         provider._client = client
-        with pytest.raises(APIConnectionError, match="timed out before the first generated token"):
+        with pytest.raises(APITimeoutError) as error:
             provider._call_api({}, ["cGFnZQ=="])
+        assert isinstance(error.value.__cause__, httpx.ReadTimeout)
+        assert chat_extract.is_transient(error.value)
 
 
 def test_malformed_event_after_answer_delta_preserves_partial_json() -> None:
@@ -527,6 +529,7 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
         assert body["messages"][1]["content"][0] == {"type": "file", "file_id": "file-api-test"}
         assert body["thinking"] == {"type": "enabled"}
         if len(calls) == 2:
+            assert body["max_tokens"] == 393_216
             error = (
                 "maximum context length is 400000 tokens. However, you requested 403216 tokens "
                 "(10000 in the messages, 393216 in the completion)"

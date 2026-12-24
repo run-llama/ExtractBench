@@ -91,6 +91,9 @@ class Provider(ABC):
     #: timeout limits how long it takes.
     retries_transient_errors: bool = True
 
+    # Set by providers that render PDF pages locally before inference.
+    PAGE_DPI: int | None = None
+
     # Polling providers inherit one cadence; subclasses can retain their API's
     # config key or an explicit latency-experiment default.
     _poll_interval_config_key: str = "poll_interval"

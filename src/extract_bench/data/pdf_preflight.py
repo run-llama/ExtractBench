@@ -19,20 +19,17 @@ if TYPE_CHECKING:
 
 PDF_PREFLIGHT_METADATA = "pdf_preflight"
 FIFTY_MB = 50_000_000
-_RENDER_DPI = 150
 
 
 class PdfPreflightRecord(BaseModel):
-    version: Literal[1] = 1
+    version: Literal[2] = 2
     source_sha256: str
     source_bytes: int
     prepared_sha256: str
     prepared_bytes: int
     pages: int
-    render_dpi: int
     arithmetic_jpeg: bool
     qpdf_version: str
-    pymupdf_version: str
     jpegtran_version: str | None
     elapsed_ms: float
 
@@ -79,23 +76,6 @@ def _optimize_jpeg_streams(
             obj.write(smallest, filter=pikepdf.Name.DCTDecode, decode_parms=decode_parms)
 
 
-def _verify_pages(original: Path, candidate: Path, budget: ExecutionBudget) -> int:
-    import fitz
-
-    with fitz.open(original) as source, fitz.open(candidate) as prepared:
-        if len(source) != len(prepared):
-            raise ValueError("PDF preflight changed the page count.")
-        for before, after in zip(source, prepared, strict=True):
-            budget.remaining()
-            if (
-                (before.mediabox, before.cropbox, before.rotation) != (after.mediabox, after.cropbox, after.rotation)
-                or before.get_text() != after.get_text()
-                or before.get_pixmap(dpi=_RENDER_DPI).digest != after.get_pixmap(dpi=_RENDER_DPI).digest
-            ):
-                raise ValueError(f"PDF preflight changed page {before.number + 1} geometry, text, or rendered pixels.")
-        return len(source)
-
-
 def prepare_pdf(
     source: Path,
     candidate: Path,
@@ -104,17 +84,16 @@ def prepare_pdf(
     *,
     allow_arithmetic: bool = False,
 ) -> PdfPreflightRecord | None:
-    """Write and verify a smaller PDF in the caller's temporary directory."""
+    """Write a smaller PDF in the caller's temporary directory."""
     started = time.monotonic()
     source_bytes = source.stat().st_size
     if source.suffix.lower() != ".pdf" or not 0 < max_bytes < source_bytes:
         raise ValueError("PDF preflight requires a .pdf source and a smaller positive byte limit.")
 
     try:
-        import fitz
         import pikepdf
     except ImportError as error:
-        raise ValueError("Install the openai, google, or runners extra to compress PDFs.") from error
+        raise ValueError("Install the provider's extra or the runners extra to compress PDFs.") from error
 
     source_hash = _sha256(source)
     with pikepdf.Pdf.open(source) as pdf:
@@ -161,7 +140,7 @@ def prepare_pdf(
         candidate_bytes = candidate.stat().st_size
         if candidate_bytes > max_bytes:
             return None
-        pages = _verify_pages(source, candidate, budget)
+        budget.remaining()
         if source.stat().st_size != source_bytes or _sha256(source) != source_hash:
             raise ValueError("Source PDF changed during preflight.")
         return PdfPreflightRecord(
@@ -169,11 +148,9 @@ def prepare_pdf(
             source_bytes=source_bytes,
             prepared_sha256=_sha256(candidate),
             prepared_bytes=candidate_bytes,
-            pages=pages,
-            render_dpi=_RENDER_DPI,
+            pages=len(pdf.pages),
             arithmetic_jpeg=arithmetic_jpeg,
             qpdf_version=pikepdf.__libqpdf_version__,
-            pymupdf_version=fitz.__version__,
             jpegtran_version=jpegtran_version,
             elapsed_ms=(time.monotonic() - started) * 1000,
         )

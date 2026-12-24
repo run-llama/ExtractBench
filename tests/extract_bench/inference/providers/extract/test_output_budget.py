@@ -12,7 +12,7 @@ pytest.importorskip("pypdf", reason="runners extra required")
 pytest.importorskip("openai", reason="runners extra required")
 
 from extract_bench.inference.pipelines import get_pipeline, list_pipelines
-from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekOneshotExtractProvider
+from extract_bench.inference.providers.extract.deepseek_oneshot_extract import DeepSeekPDFExtractProvider
 from extract_bench.inference.providers.extract.kimi_extract import KimiMoonshotExtractProvider
 from extract_bench.inference.providers.extract.vllm_extract import VLLMExtractProvider
 from extract_bench.schemas.product import ProductType
@@ -25,35 +25,16 @@ def completion() -> SimpleNamespace:
     )
 
 
-def test_deepseek_one_shot_requests_full_non_thinking_output_window(
-    tmp_path: Path,
-    chat_stream: Any,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    pipeline = get_pipeline("deepseek_v4_1_flash_extract_oneshot_structured_output_file")
-    provider = DeepSeekOneshotExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
-    api = Mock(return_value=chat_stream(completion()))
-    monkeypatch.setattr(provider._client.chat.completions, "create", api)
-    image = tmp_path / "page.png"
-    image.write_bytes(b"page")
-
-    provider._call_api({}, image)
-
-    assert api.call_args.kwargs["max_tokens"] == 393_216
-    assert api.call_args.kwargs["extra_body"]["thinking"] == {"type": "disabled"}
-
-
 @pytest.mark.parametrize("prompt_tokens", [900_000, 1_048_576])
 def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(
-    tmp_path: Path,
     prompt_tokens: int,
     chat_stream: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    import httpx
+    import httpx2 as httpx
     from openai import BadRequestError
 
-    provider = DeepSeekOneshotExtractProvider("deepseek_oneshot_extract", {"api_key": "test"})
+    provider = DeepSeekPDFExtractProvider("deepseek_pdf_extract", {"api_key": "test"})
     limit = 1_048_576
     message = (
         f"This model's maximum context length is {limit} tokens. However, you requested "
@@ -64,15 +45,14 @@ def test_deepseek_refits_only_when_the_complete_prompt_leaves_room(
     )
     api = Mock(side_effect=[error, chat_stream(completion())])
     monkeypatch.setattr(provider._client.chat.completions, "create", api)
-    image = tmp_path / "page.png"
-    image.write_bytes(b"page")
+    uploaded = {"type": "file", "file_id": "file-api-test"}
 
     if prompt_tokens == limit:
         with pytest.raises(BadRequestError):
-            provider._call_api({}, image)
+            provider._call_api({}, uploaded)
         assert api.call_count == 1
     else:
-        result = provider._call_api({}, image)
+        result = provider._call_api({}, uploaded)
         first, retry = [call.kwargs for call in api.call_args_list]
         assert first["messages"] == retry["messages"]
         assert retry["max_tokens"] == result["_config"]["max_tokens"] == limit - prompt_tokens
@@ -168,6 +148,8 @@ def test_hosted_pdf_retries_page_limit_then_stops_on_first_partial_answer(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    pytest.importorskip("anthropic")
+
     import base64
     import io
 
@@ -367,6 +349,8 @@ def test_claude_retries_only_transient_interruptions_before_output_and_retains_i
 
 
 def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("anthropic")
+
     from extract_bench.inference.limits import ExecutionBudget
     from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
     from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText, render_paged_markdown
@@ -405,13 +389,13 @@ def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monk
 
 @pytest.mark.parametrize("status", [400, 429, 503])
 def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status: int) -> None:
-    import httpx
+    import httpx2 as httpx
 
     from extract_bench.inference.providers.base import ProviderPermanentError, ProviderTransientError
     from extract_bench.schemas.pipeline_io import InferenceRequest
 
-    pipeline = get_pipeline("deepseek_v4_1_flash_extract_oneshot_structured_output_file")
-    provider = DeepSeekOneshotExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
+    pipeline = get_pipeline("deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file")
+    provider = DeepSeekPDFExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
     source = tmp_path / "doc.png"
     source.write_bytes(b"page")
     message = "invalid schema at property 503" if status == 400 else "temporary context window service error"
@@ -446,7 +430,7 @@ def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status:
     ],
 )
 def test_hosted_size_rejections_shrink_inputs_and_respect_exact_image_caps(message: str, expected_pages: int) -> None:
-    import httpx
+    import httpx2 as httpx
     from openai import BadRequestError
 
     from extract_bench.inference.providers.extract.input_fitting import fit_input

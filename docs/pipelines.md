@@ -1,10 +1,17 @@
 # Available Pipelines
 
-To see the full list:
+Find your pipeline in `extract-bench pipelines` and install the name in its **Install extra** column.
+For example, the OpenAI GPT pipelines use `openai-gpt`. The Codex pipelines use `openai-gpt-codex`.
 
 ```bash
-uv run extract-bench pipelines
+pip install "llama-extract-bench[openai-gpt]"
+# From a checkout
+uv sync --extra openai-gpt
 ```
+
+The same extra covers all model versions and settings for a provider, including its two-stage
+pipelines. Use `runners` for all providers. Page-image pipelines also need Poppler on your
+`PATH`. Coding agents require [additional setup](#coding-agent-setup).
 
 ## Extract Pipelines (ExtractBench)
 
@@ -30,9 +37,8 @@ uv run extract-bench run <pipeline_name>
 | `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
 | `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
 | `glm_5_4_extract_oneshot_structured_output_file` | GLM (Z.ai) | native PDF, JSON object, [default reasoning effort](https://docs.z.ai/api-reference/llm/chat-completion) (`max`), `GLM_ZAI_API_KEY` |
-| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY` and the `openai` extra. |
-| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY` and the `openai` extra. |
-| `deepseek_v4_1_flash_extract_oneshot_structured_output_file` | DeepSeek | Historical page-image baseline, JSON object mode, thinking off. Uses `DEEPSEEK_API_KEY` |
+| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY`. |
+| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY`. |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `kimi_k3_moonshot_extract_oneshot_structured_output_file` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
 | `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
@@ -58,7 +64,6 @@ uv run extract-bench run <pipeline_name>
 | `extend_extract_max` | Extend Max Context + Review Agent | same settings as Performance, with `large_array_max_context` |
 | `extend_extract_operator` | Extend | Operator extraction (`baseVersion: 0.2.0`, `parse_performance` `2.5.0`) on the 2026-02-09 API with word-level citations and native review confidence scores; cost from the run's reported usage (`EXTEND_API_KEY`) |
 | `sarvam_extract_basic` / `sarvam_extract_advanced` | Sarvam Extract | Document AI Extract API (`/doc-ai/v1/job/extract`), job-poll; Basic reads page by page, Advanced adds a whole-document pass; page citations with boxes and confidence; flat per-page price (`SARVAM_API_KEY`) |
-| `landingai_extract` | LandingAI ADE | |
 | `pageindex_page_extract_2` | PageIndex Page Extract 2 | `page-extract-2` model; the PDF sent with its extraction job; page/box citations and confidence scores; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
 | `pageindex_page_extract_2_pro` | PageIndex Page Extract 2 Pro | `page-extract-2-pro` model; the PDF sent with its extraction job; page/box citations and confidence scores; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
 | `pageindex_extract_standard` / `pageindex_extract_pro` / `pageindex_extract_max` | PageIndex Page Extract 1 | Standard, Pro or Max tier; the PDF sent with its extraction job; page citations; cost from the job's reported usage (`PAGEINDEX_API_KEY`) |
@@ -142,11 +147,12 @@ cp .env.example .env
 
 DeepSeek native PDF uses lossless compression above 100 MiB. Mistral and Gemini do so above 50 MB. First-party OpenAI Responses
 does so at 50 MB or above. An explicit byte-size rejection on the original PDF can trigger one
-compression retry, including on OpenAI-compatible gateways. Compression and verification count
-toward extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
+compression retry, including on OpenAI-compatible gateways. Compression counts toward
+extraction latency. [Mistral limits](https://docs.mistral.ai/resources/known-limitations) · [OpenAI file inputs](https://developers.openai.com/api/docs/guides/file-inputs#usage-considerations) · [Gemini PDF limits](https://ai.google.dev/gemini-api/docs/document-processing)
 
 The runner needs libjpeg-turbo's `jpegtran` only when it must shrink embedded JPEGs to meet the byte
-limit. It verifies the repacked PDF and records both hashes and preparation time under `pdf_preflight`.
+limit. It records the original and compressed file hashes and sizes, page count, tool versions, and
+preparation time under `pdf_preflight`.
 
 ### Coding-agent setup
 

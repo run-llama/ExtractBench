@@ -8,10 +8,11 @@ import shutil
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime
+from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
@@ -60,7 +61,9 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract import PROVIDER_EXTRAS
 from extract_bench.inference.providers.extract.cli_harness import AGENTS
+from extract_bench.inference.providers.registry import unavailable_provider_error
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import (
     EXECUTION_TIMEOUT_S,
@@ -635,6 +638,24 @@ class InferenceRunner:
         except (TimeoutError, concurrent.futures.CancelledError, asyncio.CancelledError, Exception):
             pass
         return True
+
+    def check_run_dependencies(self, test_cases: Sequence[TestCase]) -> None:
+        """Check lazy imports before submitting any documents."""
+        name = self.pipeline.provider_name
+        if name not in PROVIDER_EXTRAS:
+            return
+        # Page admission counts every input. Rendering and parsing only run on cache misses.
+        if self.max_concurrent_pages is not None and find_spec("pypdf") is None:
+            raise unavailable_provider_error(name, missing_module="pypdf")
+        if self.provider.PAGE_DPI is not None and find_spec("pdf2image") is None:
+            if any(
+                case.file_path.suffix.lower() == ".pdf" and not self._is_already_processed(case.test_id)
+                for case in test_cases
+            ):
+                raise unavailable_provider_error(name, missing_module="pdf2image")
+        if self.pipeline.config.get("input_mode") == "parsed_text" and find_spec("llama_cloud") is None:
+            if any(not self._is_already_processed(case.test_id) for case in test_cases):
+                raise unavailable_provider_error(name, missing_module="llama_cloud")
 
     def _is_already_processed(self, example_id: str) -> bool:
         """Check if a file has already been processed."""
