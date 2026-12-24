@@ -58,7 +58,7 @@ _DEFAULT_COMPLETION_MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 class AzureContentUnderstandingProvider(Provider):
     """Run Azure Content Understanding analyzer-backed extraction."""
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         endpoint = self.base_config.get("endpoint") or os.getenv("AZURE_CONTENT_UNDERSTANDING_ENDPOINT")

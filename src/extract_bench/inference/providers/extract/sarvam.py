@@ -63,7 +63,7 @@ PENDING_JOB_STATUSES = frozenset({"pending", "running"})
 
 
 class _ApiError(Exception):
-    def __init__(self, status: int | None, message: str):
+    def __init__(self, status: int | None, message: str) -> None:
         super().__init__(message)
         self.status = status
 
@@ -123,7 +123,7 @@ class SarvamExtractProvider(Provider):
     for the mode) and ``poll_interval``.
     """
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         api_key = os.getenv(API_KEY_ENV)
         if not api_key:

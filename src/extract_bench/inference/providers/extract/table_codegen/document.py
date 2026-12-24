@@ -51,7 +51,7 @@ def _table_label(page_num: int | None, table_index: int) -> str:
 class Page:
     """One document page: raw text, prose-with-tables-lifted, and its tables."""
 
-    def __init__(self, page_num: int, text: str):
+    def __init__(self, page_num: int, text: str) -> None:
         self.page_num = page_num
         self.text = text
         self._tables = parse_html_tables(text, page_num=page_num)
@@ -68,7 +68,7 @@ class Document:
     """A parsed document: page access (``.page(n)`` / ``.pages``) and a flat
     ``.tables()`` view across every page."""
 
-    def __init__(self, pages: list[dict]):
+    def __init__(self, pages: list[dict]) -> None:
         self.pages: list[Page] = [Page(pg.get("page_num", i), pg.get("text", "")) for i, pg in enumerate(pages)]
         self._by_num = {p.page_num: p for p in self.pages}
 

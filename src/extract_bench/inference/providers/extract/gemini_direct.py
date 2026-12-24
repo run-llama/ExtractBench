@@ -64,7 +64,7 @@ class GeminiDirectExtractProvider(Provider):
 
     DEFAULT_MODEL = "gemini-3-flash-preview"
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         self._api_key = (

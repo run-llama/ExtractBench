@@ -24,7 +24,7 @@ class ProviderError(Exception):
         *,
         debug_payload: dict[str, Any] | None = None,
         job_id: str | None = None,
-    ):
+    ) -> None:
         super().__init__(message)
         self.debug_payload = debug_payload
         self.job_id = job_id
@@ -103,7 +103,7 @@ class Provider(ABC):
         self,
         provider_name: str,
         base_config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """
         Initialize a provider.
 

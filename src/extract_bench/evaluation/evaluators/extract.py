@@ -245,7 +245,7 @@ class ExtractEvaluator(BaseEvaluator):
         collect_grounding: bool = False,
         omniextractbench: bool = False,
         auxiliary_metrics: bool = False,
-    ):
+    ) -> None:
         """
         Initialize the extract evaluator.
 

@@ -84,7 +84,7 @@ class ExtendOperatorProvider(ExtendProvider):
 
     _attach_cost_stats = staticmethod(_attach_operator_cost_stats)
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         self._active_runs: dict[str, threading.Event] = {}
         self._active_runs_lock = threading.Lock()

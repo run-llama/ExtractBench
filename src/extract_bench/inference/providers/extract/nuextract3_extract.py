@@ -450,7 +450,7 @@ class NuExtract3ExtractProvider(Provider):
 
     PAGE_DPI = 150
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         # No default endpoint: the deployment is yours. `endpoint_env_var` lets

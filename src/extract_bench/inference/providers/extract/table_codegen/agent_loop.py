@@ -60,7 +60,7 @@ class Tool:
 class ToolLoopDone(Exception):  # noqa: N818 - Signals successful completion with a result.
     """Raised by a handler to stop the loop, carrying a final payload."""
 
-    def __init__(self, payload: Any = None):
+    def __init__(self, payload: Any = None) -> None:
         super().__init__("tool loop done")
         self.payload = payload
 

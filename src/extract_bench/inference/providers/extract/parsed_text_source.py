@@ -101,7 +101,7 @@ class LlamaParseTextSource:
         "version": "latest",
     }
 
-    def __init__(self, config: dict[str, Any] | None = None):
+    def __init__(self, config: dict[str, Any] | None = None) -> None:
         self._parse_config: dict[str, Any] = {**self.DEFAULT_PARSE_CONFIG, **(config or {})}
 
     @property

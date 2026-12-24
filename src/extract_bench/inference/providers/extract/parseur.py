@@ -541,7 +541,7 @@ class ParseurProvider(Provider):
 
     _poll_interval_config_key = "poll_interval_s"
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         api_key = os.getenv("PARSEUR_API_KEY")
         if not api_key:

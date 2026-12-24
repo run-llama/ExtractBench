@@ -141,7 +141,7 @@ class AnthropicDirectExtractProvider(Provider):
 
     DEFAULT_MODEL = "claude-haiku-4-5-20251001"
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         self._api_key = self.base_config.get("api_key") or os.getenv("ANTHROPIC_API_KEY")

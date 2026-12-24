@@ -97,7 +97,7 @@ class Item:
     aren't lost.
     """
 
-    def __init__(self, raw: dict[str, Any], page_num: int):
+    def __init__(self, raw: dict[str, Any], page_num: int) -> None:
         self.raw = raw
         self.page_num = page_num
         self.type: str = raw.get("type") or ""
@@ -117,7 +117,7 @@ class Item:
 class ItemsPage:
     """One document page: its number and its items in reading order."""
 
-    def __init__(self, page_num: int, items: list[dict[str, Any]]):
+    def __init__(self, page_num: int, items: list[dict[str, Any]]) -> None:
         self.page_num = page_num
         self._items = [Item(raw, page_num) for raw in items]
 
@@ -141,7 +141,7 @@ class ItemsDocument:
     order, optionally filtered in (``types=``) or out (``exclude=``) by type.
     """
 
-    def __init__(self, pages: list[dict[str, Any]], normalize_quotes: bool = False):
+    def __init__(self, pages: list[dict[str, Any]], normalize_quotes: bool = False) -> None:
         self._raw_pages: list[dict[str, Any]] = []
         self.pages: list[ItemsPage] = []
         for i, pg in enumerate(pages):

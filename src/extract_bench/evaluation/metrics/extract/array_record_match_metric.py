@@ -960,7 +960,7 @@ class ArrayRecordMatchMetric:
         self,
         fuzzy_field_thresholds: Mapping[str, float] | None = None,
         normalize_dates: bool = True,
-    ):
+    ) -> None:
         self._fuzzy_field_thresholds = fuzzy_field_thresholds
         self._normalize_dates = normalize_dates
 

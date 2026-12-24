@@ -281,7 +281,7 @@ class ReductoExtractProvider(Provider):
             record_response_cost(cost, cost_usage, component_id=component_id)
         return snapshot
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         """
         Initialize the provider.
 

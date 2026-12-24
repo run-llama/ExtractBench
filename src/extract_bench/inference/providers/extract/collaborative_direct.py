@@ -61,7 +61,7 @@ _STAGE_META_KEYS = {"provider_name", "pipeline_name", "config"}
 class CollaborativeDirectExtractProvider(Provider):
     """Two-stage direct extraction wrapper with simple fallback semantics."""
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         self._first_stage = self._parse_stage_spec("first_stage")
         self._second_stage = self._parse_stage_spec("second_stage")

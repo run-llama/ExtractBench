@@ -77,7 +77,7 @@ class PulseExtractProvider(Provider):
 
     CREDIT_RATE_USD = _CREDIT_RATE_USD
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
 
         api_key = self.base_config.get("api_key") or os.getenv("PULSE_API_KEY")

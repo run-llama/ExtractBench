@@ -450,7 +450,7 @@ class ExtendProvider(Provider):
         self,
         provider_name: str,
         base_config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """
         Initialize the provider.
 

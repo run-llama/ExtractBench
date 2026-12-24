@@ -93,7 +93,7 @@ def _billing_credits(metadata: Mapping[str, Any] | None) -> float | None:
 class _JobFailedError(Exception):
     """A v2 job reached a terminal non-success state."""
 
-    def __init__(self, stage: str, job_id: str, status: str, code: str | None, message: str | None):
+    def __init__(self, stage: str, job_id: str, status: str, code: str | None, message: str | None) -> None:
         self.stage = stage
         self.job_id = job_id
         self.status = status
@@ -112,7 +112,7 @@ class LandingAIADEV2ExtractProvider(Provider):
         self,
         provider_name: str,
         base_config: dict[str, Any] | None = None,
-    ):
+    ) -> None:
         """
         Initialize the provider.
 
