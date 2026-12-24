@@ -337,13 +337,11 @@ def _adapt_result_from_extend(
 
 
 def _restore_adapted_citation_path(
-    path: str | None,
+    path: str,
     primitive_array_paths: dict[str, list[str]],
     renamed_props: dict[str, dict[str, str]] | None = None,
-) -> str | None:
+) -> str:
     """Undo Extend schema adaptations (wrapped primitive arrays, aliased keys) on citation paths."""
-    if not path:
-        return path
     renamed_props = renamed_props or {}
     parts = re.findall(r"[^.\[\]]+|\[\d+\]", path)
     restored: list[str] = []

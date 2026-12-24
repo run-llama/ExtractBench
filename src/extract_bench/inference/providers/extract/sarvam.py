@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -89,13 +90,16 @@ def _citations(extracted: Any, annotations: Any) -> list[FieldCitation]:
                 walk(child, annotation[index] if index < len(annotation) else None, [*path, f"[{index}]"])
         elif _is_scalar(value) and isinstance(annotation, dict):
             sources = annotation.get("sources") or []
-            source = sources[0] if sources and isinstance(sources[0], dict) else None
-            page = source.get("page_num") if source else None
-            if not isinstance(page, int) or page < 1:
-                # No place on a page (often an empty value): keep its confidence, page unknown.
-                page = None
+            source = sources[0] if len(sources) > 0 else None
+            # Keep confidence even when the first source has no usable page.
+            page = None
+            box = None
+            if isinstance(source, Mapping):
+                page_num = source.get("page_num")
+                if isinstance(page_num, int) and page_num >= 1:
+                    page = page_num
+                    box = source.get("bbox_norm")
             bbox = None
-            box = source.get("bbox_norm") if page is not None else None
             if isinstance(box, list) and len(box) == 4 and all(isinstance(v, (int, float)) for v in box):
                 x1, y1, x2, y2 = (float(v) for v in box)
                 bbox = [x1, y1, max(x2 - x1, 0.0), max(y2 - y1, 0.0)]
