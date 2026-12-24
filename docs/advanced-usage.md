@@ -11,6 +11,17 @@ Omit the flag to preserve discovery order. Each inference output directory saves
 `_submission_order.json` with the seed and ordered IDs; cached results are still
 skipped normally. Parallel requests can complete in a different order.
 
+## Source page counts
+
+The next minor dataset releases of ExtractBench (v1.3) and ExtractBench Pro
+will include `num_pages` in each JSONL row and downloaded `.test.json` file.
+This positive integer counts every physical PDF page, including blank pages.
+With current releases, the runner still counts PDF pages as needed.
+
+The runner uses `num_pages` for page limits and provider cost estimates.
+Provider-reported usage and billed pages still take precedence for pricing.
+If you replace the PDF, update or remove this field.
+
 ## Limit concurrent source pages
 
 With `pypdf` installed (included in `runners`), add `--max_concurrent_pages 100`

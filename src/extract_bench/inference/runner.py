@@ -819,6 +819,7 @@ class InferenceRunner:
             request = InferenceRequest(
                 example_id=test_case.test_id,
                 source_file_path=str(prepared_source),
+                num_pages=getattr(test_case, "num_pages", None),
                 product_type=product_type,
                 schema_override=getattr(test_case, "data_schema", None),
                 config_override=getattr(test_case, "config", None),
@@ -1361,6 +1362,12 @@ class InferenceRunner:
                 self.max_concurrent,
                 self.max_concurrent_pages,
                 self.output_dir,
+                known_pages={
+                    case.test_id: pages
+                    for case in test_cases
+                    if (pages := getattr(case, "num_pages", None)) is not None
+                    and case.file_path.suffix.lower() == ".pdf"
+                },
             )
             if self.max_concurrent_pages is not None
             else asyncio.Semaphore(self.max_concurrent)

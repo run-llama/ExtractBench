@@ -12,6 +12,7 @@ into the sidecar layout the test-case loader consumes natively:
     ├── medium/<stem>.pdf + <stem>.test.json
     └── long/<stem>.pdf + <stem>.test.json
 
+The optional integer ``num_pages`` counts physical pages in the source PDF.
 Row columns ``data_schema``, ``expected_output``, and ``field_rules`` are JSON-encoded strings.
 ``field_rules`` holds either the ``_field_rules`` dict shape or the
 ``test_rules`` list shape; it is written back to the matching sidecar key
@@ -188,6 +189,8 @@ def _write_sidecar(row: dict, split_dir: Path, snapshot_dir: Path, force: bool =
         "data_schema": json.loads(row["data_schema"]),
         "expected_output": json.loads(row["expected_output"]),
     }
+    if "num_pages" in row:
+        sidecar["num_pages"] = row["num_pages"]
     rules = json.loads(row.get("field_rules") or "{}")
     if isinstance(rules, dict) and rules:
         sidecar["_field_rules"] = rules

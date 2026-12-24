@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections import deque
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -23,6 +23,8 @@ class PageBudget:
         max_documents: int,
         max_pages: int,
         output_dir: Path,
+        *,
+        known_pages: Mapping[str, int] | None = None,
     ) -> None:
         if type(max_documents) is not int or max_documents < 1:
             raise ValueError("max_concurrent must be a positive integer")
@@ -34,10 +36,13 @@ class PageBudget:
         self.max_documents = max_documents
         self.max_pages = max_pages
         self.pages: dict[str, int] = {}
-        # Count every source before submitting anything. Never estimate an unreadable PDF.
+        # Resolve every count before admitting the first document.
         for example_id, path in documents:
             if example_id in self.pages:
                 raise ValueError(f"Duplicate document ID: {example_id}")
+            if known_pages is not None and example_id in known_pages:
+                self.pages[example_id] = known_pages[example_id]
+                continue
             if path.suffix.lower() != ".pdf":
                 raise ValueError(f"Page admission requires PDF input: {path}")
             try:

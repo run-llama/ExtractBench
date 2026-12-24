@@ -293,11 +293,12 @@ class ChatExtractProvider(Provider):
 
     def _extract(
         self,
-        path: Path,
+        request: InferenceRequest,
         schema: dict[str, Any],
         cleanup: ExitStack,
         trace: ChatTrace | None,
     ) -> dict[str, Any]:
+        path = Path(request.source_file_path)
         if self._dpi is not None and path.suffix.lower() == ".pdf":
             pages = render_pages(path, self._dpi, self._max_pages)
             return self._call_api_fitting_context(schema, pages, trace)
@@ -335,14 +336,16 @@ class ChatExtractProvider(Provider):
                 trace = None
                 if self.base_config.get("capture_response", False) and request.artifact_dir is not None:
                     trace = ChatTrace(Path(request.artifact_dir), request.example_id, cleanup)
-                raw_output = self._extract(path, self._prepare_schema(schema), cleanup, trace)
+                raw_output = self._extract(request, self._prepare_schema(schema), cleanup, trace)
                 completed_at = datetime.now()
         except ProviderError:
             raise
         except Exception as exc:
             raise _extraction_error(self.provider_name, exc) from exc
         cost_usd = raw_output[COST_USD]
-        num_pages = raw_output["num_pages"] if "num_pages" in raw_output else page_count(path)
+        num_pages = (
+            raw_output["num_pages"] if "num_pages" in raw_output else page_count(path, known_pages=request.num_pages)
+        )
         raw_output.setdefault(EXTRACT_COST_USD, cost_usd)
         raw_output["cost_exceeded_budget"] = (
             self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd

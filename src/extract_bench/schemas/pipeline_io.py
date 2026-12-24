@@ -8,6 +8,8 @@ from extract_bench.schemas.parse_output import ParseOutput
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductTypeName
 
+SourcePageCount = Annotated[int, Field(strict=True, gt=0, description="Physical pages in the source document")]
+
 
 class InputFile(BaseModel):
     """One role-tagged input file for a multi-file extract request.
@@ -31,6 +33,7 @@ class InferenceRequest(BaseModel):
     example_id: str = Field(description="Unique identifier for the example")
     source_file_path: str = Field(description="Path to the source file (PDF, etc.)")
     product_type: ProductTypeName = Field(description="Type of product task to run")
+    num_pages: SourcePageCount | None = None
     input_files: list[InputFile] | None = Field(
         default=None,
         description=(

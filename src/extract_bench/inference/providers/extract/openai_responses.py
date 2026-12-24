@@ -40,7 +40,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from openai import OpenAI
-from pypdf import PdfReader
 
 from extract_bench.data.pdf_preflight import FIFTY_MB
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
@@ -60,6 +59,7 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract.direct_model_utils import page_count
 from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
 from extract_bench.inference.providers.extract.parsed_text_source import (
     ParsedDocumentText,
@@ -235,14 +235,7 @@ class OpenAIResponsesExtractProvider(Provider):
             return add_additional_properties_false(schema)
         return schema
 
-    @staticmethod
-    def _page_count(source_path: Path) -> int:
-        if source_path.suffix.lower() in _IMAGE_EXTENSIONS:
-            return 1
-        try:
-            return len(PdfReader(str(source_path)).pages)
-        except Exception:
-            return 0
+    _page_count = staticmethod(page_count)
 
     def _build_user_content(
         self,
@@ -455,7 +448,11 @@ class OpenAIResponsesExtractProvider(Provider):
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
-        num_pages = parsed_doc.num_pages if parsed_doc and parsed_doc.num_pages > 0 else self._page_count(file_path)
+        num_pages = (
+            parsed_doc.num_pages
+            if parsed_doc and parsed_doc.num_pages > 0
+            else self._page_count(file_path, known_pages=request.num_pages)
+        )
         if parsed_doc is not None:
             raw_output[PARSE_COST_USD] = parsed_doc.parse_cost_usd
             raw_output["parse_metadata"] = parsed_doc.metadata

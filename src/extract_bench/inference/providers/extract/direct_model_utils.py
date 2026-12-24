@@ -114,8 +114,10 @@ def pricing_for_model(model: str, pricing: dict[str, tuple[float, float]]) -> tu
     return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0)
 
 
-def page_count(source_path: Path) -> int:
-    """Return the direct-extract page count for an image/PDF source."""
+def page_count(source_path: Path, *, known_pages: int | None = None) -> int:
+    """Use the source page count from the dataset when available."""
+    if known_pages is not None:
+        return known_pages
     if source_path.suffix.lower() in IMAGE_EXTENSIONS:
         return 1
     try:

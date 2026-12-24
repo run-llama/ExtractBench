@@ -523,7 +523,7 @@ class CodexCodeExtractProvider(CodingAgentProvider):
         started_at = datetime.now()
         harness, isolated = self._harness.prepare_attempt(pipeline, request)
         schema = self._prepare_schema(request.schema_override)
-        num_pages = page_count(src)
+        num_pages = page_count(src, known_pages=request.num_pages)
 
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp)

@@ -17,7 +17,7 @@ from pydantic import (
     model_validator,
 )
 
-from extract_bench.schemas.pipeline_io import InputFile
+from extract_bench.schemas.pipeline_io import InputFile, SourcePageCount
 
 ComparatorSpec = str | dict[str, str]
 
@@ -282,6 +282,7 @@ class BaseTestCase(BaseModel):
     test_id: str = Field(description="Unique identifier (e.g., 'group/pdf_name')")
     group: str = Field(description="Group/subfolder name")
     file_path: Path = Field(description="Path to the input file (PDF, image, etc.)")
+    num_pages: SourcePageCount | None = None
     tags: list[str] = Field(
         default_factory=list,
         description="Optional top-level tags for document-level provenance, filtering, and grouping.",

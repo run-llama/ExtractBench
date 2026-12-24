@@ -168,6 +168,7 @@ def attach_reducto_extract_cost(
     pipeline_config: dict[str, Any],
     source_file_path: str | None = None,
     *,
+    source_num_pages: int | None = None,
     max_fields_for_page_estimate: float = _REDUCTO_DENSE_FIELDS_PER_PAGE,
 ) -> None:
     """Price returned credits, then billed Extract pages, then reported document pages."""
@@ -183,7 +184,7 @@ def attach_reducto_extract_cost(
     billed_pages = _coerce_nonnegative_float(breakdown.get("extract_pages"))
     num_pages = reported_pages if reported_pages is not None else billed_pages
     if (num_pages is None or num_pages == 0) and source_file_path is not None:
-        num_pages = _coerce_positive_float(page_count(Path(source_file_path)))
+        num_pages = _coerce_positive_float(page_count(Path(source_file_path), known_pages=source_num_pages))
     if num_pages is not None:
         raw_output["num_pages"] = num_pages
 
@@ -263,11 +264,14 @@ class ReductoExtractProvider(Provider):
         config: dict[str, Any],
         component_id: str,
         source_file_path: str | None = None,
+        *,
+        source_num_pages: int | None = None,
     ) -> dict[str, Any]:
         attach_reducto_extract_cost(
             raw,
             config,
             source_file_path,
+            source_num_pages=source_num_pages,
             max_fields_for_page_estimate=REDUCTO_BENCHMARK_FIELD_LIMIT,
         )
         cost = raw.get(COST_USD)
@@ -340,6 +344,7 @@ class ReductoExtractProvider(Provider):
         deep_extract: bool = False,
         cancel_event: threading.Event | None = None,
         extract_model: str | None = None,
+        source_num_pages: int | None = None,
     ) -> dict[str, Any]:
         """
         Extract data from a PDF using Reducto API (async).
@@ -413,6 +418,7 @@ class ReductoExtractProvider(Provider):
                                     {"deep_extract": deep_extract},
                                     f"reducto/{job_id}",
                                     pdf_path if job.status == "Completed" else None,
+                                    source_num_pages=source_num_pages,
                                 )
                             if job.status == "Completed":
                                 emit_provider_event(
@@ -483,7 +489,13 @@ class ReductoExtractProvider(Provider):
                     # present; a local ID keeps separate calls distinct when absent.
                     response_id = last_response.get("job_id")
                     component_id = f"reducto/{response_id if response_id is not None else uuid4().hex}"
-                    accounting = self._record_cost(last_response, {"deep_extract": False}, component_id, pdf_path)
+                    accounting = self._record_cost(
+                        last_response,
+                        {"deep_extract": False},
+                        component_id,
+                        pdf_path,
+                        source_num_pages=source_num_pages,
+                    )
                     emit_provider_event(
                         "stage.completed",
                         provider="reducto",
@@ -628,6 +640,7 @@ class ReductoExtractProvider(Provider):
                 raw_output = asyncio.run(
                     self._extract_pdf_async(
                         pdf_path=str(file_path),
+                        source_num_pages=request.num_pages,
                         schema=request.schema_override,
                         system_prompt=system_prompt,
                         citations=citations,
@@ -648,6 +661,7 @@ class ReductoExtractProvider(Provider):
                 raw_output,
                 extract_config,
                 str(file_path),
+                source_num_pages=request.num_pages,
                 max_fields_for_page_estimate=REDUCTO_BENCHMARK_FIELD_LIMIT,
             )
 
@@ -702,6 +716,7 @@ class ReductoExtractProvider(Provider):
             raw_result.raw_output,
             extract_config,
             raw_result.request.source_file_path,
+            source_num_pages=raw_result.request.num_pages,
             max_fields_for_page_estimate=REDUCTO_BENCHMARK_FIELD_LIMIT,
         )
 

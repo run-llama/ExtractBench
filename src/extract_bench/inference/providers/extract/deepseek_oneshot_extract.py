@@ -25,6 +25,7 @@ from extract_bench.inference.providers.extract.chat_stream import ChatTrace
 from extract_bench.inference.providers.extract.direct_model_utils import page_count
 from extract_bench.inference.providers.extract.input_fitting import fit_input
 from extract_bench.inference.providers.registry import register_provider
+from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.utils.model_prices import DEEPSEEK_BASE_URL, DEEPSEEK_FLASH_MODEL, DEEPSEEK_FLASH_PEAK
 
 # https://api-docs.deepseek.com/quick_start/pricing/ (USD per 1,000 pages)
@@ -64,17 +65,18 @@ class DeepSeekPDFExtractProvider(ChatExtractProvider):
 
     def _extract(
         self,
-        path: Path,
+        request: InferenceRequest,
         schema: dict[str, Any],
         cleanup: ExitStack,
         trace: ChatTrace | None,
     ) -> dict[str, Any]:
+        path = Path(request.source_file_path)
         if path.suffix.lower() != ".pdf":
-            return super()._extract(path, schema, cleanup, trace)
+            return super()._extract(request, schema, cleanup, trace)
         raw = fit_input(
             schema,
             path,
-            partial(self._upload_and_extract, cleanup, trace),
+            partial(self._upload_and_extract, cleanup, trace, known_pages=request.num_pages),
             pdf_max_bytes=100 * 1024 * 1024,
             retry_pdf_compression=True,
             fit_rejected_input=False,
@@ -99,10 +101,12 @@ class DeepSeekPDFExtractProvider(ChatExtractProvider):
         schema: dict[str, Any],
         path: Path,
         compact: bool,
+        *,
+        known_pages: int | None,
     ) -> dict[str, Any]:
         # https://api-docs.deepseek.com/guides/document_parsing/
         # A successful upload is billable even when chat subsequently fails.
-        pages = page_count(path)
+        pages = page_count(path, known_pages=known_pages)
         if not 0 < pages <= 1000:
             raise ProviderPermanentError(f"DeepSeek requires a PDF with 1–1,000 pages, got {pages}")
         budget = execution_budget()

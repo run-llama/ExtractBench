@@ -99,7 +99,6 @@ def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
     endpoint_url = vendor_url(endpoint) + "/v1/messages"
     monkeypatch.setattr(claude_code_extract, "stream_proxy", lambda url, *args: proxy(endpoint_url, *args))
     config = {**agent_cli(fake_run), "api_key": "fixture"}
-    monkeypatch.setattr(claude_code_extract, "page_count", lambda _: 1)
     source = tmp_path / "source.pdf"
     source.write_bytes(b"test input")
     pipeline = PipelineSpec(pipeline_name="test", provider_name="claude_code_extract", product_type=ProductType.EXTRACT)
@@ -107,6 +106,7 @@ def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
         example_id="test",
         artifact_dir=str(tmp_path),
         source_file_path=str(source),
+        num_pages=1,
         product_type=ProductType.EXTRACT,
         schema_override={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
     )

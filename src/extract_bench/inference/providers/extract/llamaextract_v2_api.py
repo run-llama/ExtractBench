@@ -216,11 +216,12 @@ class LlamaExtractV2Provider(Provider):
         # Price the job before the result is handed on. Doing it here rather
         # than at request time means re-normalizing a stored result re-prices it
         # from the same inputs, with no second inference run.
+        pages = raw_result.request.num_pages
         apply_pricing_fields(
             raw_result.raw_output,
             raw_result.pipeline.config or {},
             data_schema=raw_result.request.schema_override,
-            fallback_page_count=local_page_count(raw_result.request.source_file_path),
+            fallback_page_count=pages if pages is not None else local_page_count(raw_result.request.source_file_path),
         )
 
         extracted_data = _extract_data_from_result(raw_data)
