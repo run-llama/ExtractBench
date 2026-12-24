@@ -10,13 +10,21 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Mapping
 from pathlib import Path
+from typing import TypedDict
 
 from extract_bench.data.pro_names import LEGACY_PRO_SPLITS, canonical_pro_path, canonical_pro_split, canonical_pro_tag
 from extract_bench.data.release_annotations import sanitize_release_row
 
 
-def stage_pro_snapshot(source: Path, output: Path, revision: str) -> dict:
+class ProSplitMigration(TypedDict):
+    source_revision: str
+    split_names: Mapping[str, str]
+    cases: list[Mapping[str, str]]
+
+
+def stage_pro_snapshot(source: Path, output: Path, revision: str) -> ProSplitMigration:
     source = source.resolve()
     output = output.resolve()
     if source == output or source in output.parents or output in source.parents:
@@ -24,7 +32,7 @@ def stage_pro_snapshot(source: Path, output: Path, revision: str) -> dict:
     if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
         raise ValueError("Source revision must be a full commit SHA")
     output.mkdir(parents=True, exist_ok=True)
-    migration = {"source_revision": revision, "split_names": dict(LEGACY_PRO_SPLITS), "cases": []}
+    migration: ProSplitMigration = {"source_revision": revision, "split_names": dict(LEGACY_PRO_SPLITS), "cases": []}
     for old in LEGACY_PRO_SPLITS:
         new = canonical_pro_split(old)
         rows = []

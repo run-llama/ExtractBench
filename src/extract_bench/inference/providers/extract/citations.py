@@ -387,17 +387,19 @@ def _landingai_v2_span(grounding: Any) -> dict[str, Any] | None:
     box = _as_mapping(grounding_map.get("box"))
     start = _coerce_int(text_range.get("start"))
     end = _coerce_int(text_range.get("end"))
+    if start is None or end is None or end <= start:
+        return None
     page = _coerce_int(grounding_map.get("page"))
     xmin = _coerce_float(box.get("xmin"))
     ymin = _coerce_float(box.get("ymin"))
     xmax = _coerce_float(box.get("xmax"))
     ymax = _coerce_float(box.get("ymax"))
-    if None in (start, end, xmin, ymin, xmax, ymax) or end <= start:  # type: ignore[operator]
+    if xmin is None or ymin is None or xmax is None or ymax is None:
         return None
-    bbox = _normalize_bbox([xmin, ymin, xmax - xmin, ymax - ymin], None)  # type: ignore[operator]
+    bbox = _normalize_bbox([xmin, ymin, xmax - xmin, ymax - ymin], None)
     if bbox is None:
         return None
-    return {"start": start, "end": end, "page": page if page and page >= 1 else None, "bbox": bbox}
+    return {"start": start, "end": end, "page": page if page is not None and page >= 1 else None, "bbox": bbox}
 
 
 def _landingai_v2_overlaps(

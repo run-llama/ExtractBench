@@ -11,6 +11,7 @@ warm editorial palette) as the other reports.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -138,6 +139,7 @@ def generate_leaderboard_report(
     # Build scores matrix and collect per-category metrics
     scores: dict[str, dict[str, dict[str, float]]] = {}
     metric_counts: dict[str, dict[str, dict[str, int]]] = {}
+    category_costs: dict[str, dict[str, Mapping[str, object]]] = {}
     category_files: dict[str, dict[str, int]] = {}
     category_failures: dict[str, dict[str, int]] = {}
     category_metrics: dict[str, list[str]] = {}
@@ -146,12 +148,14 @@ def generate_leaderboard_report(
     for cat_name in all_categories:
         scores[cat_name] = {}
         metric_counts[cat_name] = {}
+        category_costs[cat_name] = {}
         category_files[cat_name] = {}
         category_failures[cat_name] = {}
         metric_set: set[str] = set()
         for p in pipelines:
             cat_data = next((c for c in p["categories"] if c["name"] == cat_name), None)
-            if cat_data:
+            if cat_data is not None:
+                category_costs[cat_name][p["name"]] = cat_data["cost"]
                 scores[cat_name][p["name"]] = cat_data["metrics"]
                 metric_counts[cat_name][p["name"]] = cat_data.get("metricCounts", {})
                 category_files[cat_name][p["name"]] = cat_data["files"]
@@ -159,6 +163,7 @@ def generate_leaderboard_report(
                 metric_set.update(cat_data["metrics"].keys())
                 all_metric_names.update(cat_data["metrics"].keys())
             else:
+                category_costs[cat_name][p["name"]] = {}
                 scores[cat_name][p["name"]] = {}
                 metric_counts[cat_name][p["name"]] = {}
                 category_files[cat_name][p["name"]] = 0
@@ -225,13 +230,7 @@ def generate_leaderboard_report(
         # cost[category][pipeline] and overallCost[pipeline]. Every figure is a
         # mean over documents counted once; overall pools documents across
         # splits rather than averaging the per-split means.
-        "cost": {
-            cat_name: {
-                p["name"]: (next((c for c in p["categories"] if c["name"] == cat_name), {}) or {}).get("cost", {})
-                for p in pipelines
-            }
-            for cat_name in all_categories
-        },
+        "cost": category_costs,
         "overallCost": {p["name"]: p.get("overallCost", {}) for p in pipelines},
     }
 
