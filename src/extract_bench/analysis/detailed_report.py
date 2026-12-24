@@ -280,9 +280,10 @@ def _build_data_blob(
         for result_file in output_dir.rglob("*.result.json"):
             try:
                 data = json.loads(result_file.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    continue
                 lookup_keys = _lookup_keys_for_file(result_file, output_dir, suffix=".result.json")
                 output = data.get("output") or {}
-                data.get("raw_output") or {}
                 if isinstance(output, dict) and output.get("extracted_data") is not None:
                     _store_map_entry(
                         predicted_map,
@@ -302,6 +303,8 @@ def _build_data_blob(
         for test_file in test_cases_dir.rglob("*.test.json"):
             try:
                 data = json.loads(test_file.read_text(encoding="utf-8"))
+                if not isinstance(data, dict):
+                    continue
                 lookup_keys = _lookup_keys_for_file(test_file, test_cases_dir, suffix=".test.json")
                 if data.get("expected_output") is not None:
                     _store_map_entry(
