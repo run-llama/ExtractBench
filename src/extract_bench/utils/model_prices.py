@@ -33,6 +33,7 @@ _OPENAI_DIRECT = {
 OPENAI_RESPONSES_PER_M = {
     **_OPENAI_DIRECT,
     "gpt-6-astra": (OPENAI_STANDARD_PER_M["gpt-6-astra"][0], OPENAI_STANDARD_PER_M["gpt-6-astra"][2]),
+    "gpt-6.1-sol": (OPENAI_STANDARD_PER_M["gpt-6.1-sol"][0], OPENAI_STANDARD_PER_M["gpt-6.1-sol"][2]),
     "gpt-5.6-sol": (4.00, 20.00),
 }
 OPENAI_PARSE_PER_M = {
