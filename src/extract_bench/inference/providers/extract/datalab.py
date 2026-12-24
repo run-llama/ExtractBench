@@ -204,7 +204,7 @@ class DatalabExtractProvider(Provider):
                     pdf_path,
                     options=options,
                     max_polls=math.ceil(execution_budget().remaining() / self._poll_interval),
-                    poll_interval=self._poll_interval,  # type: ignore[arg-type]
+                    poll_interval=self._poll_interval,
                 )
 
             extraction_latency_ms = (time.perf_counter() - extraction_started) * 1000

@@ -57,6 +57,10 @@ jobs:
       - name: Sync dependencies (with runners)
         run: uv sync --locked --extra runners --extra dev --extra omniextractbench
 
+      - name: Type-check source and scripts
+        if: matrix.python-version == '3.12'
+        run: uv run --no-sync --with harbor==0.24.0 python -m mypy src scripts
+
       - name: Pytest with runners
         run: uv run pytest tests/ -q
 

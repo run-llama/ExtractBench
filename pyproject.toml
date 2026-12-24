@@ -226,8 +226,13 @@ known-first-party = ["extract_bench"]
 
 [tool.mypy]
 python_version = "3.12"
+check_untyped_defs = true
+extra_checks = true
+strict_equality = true
+warn_redundant_casts = true
 warn_return_any = true
 warn_unused_configs = true
+warn_unused_ignores = true
 
 [[tool.mypy.overrides]]
 module = [

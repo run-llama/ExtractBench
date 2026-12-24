@@ -116,7 +116,7 @@ class LlamaParseProvider(Provider):
                     "LlamaCloud API key is required. "
                     "Set LLAMA_CLOUD_API_KEY environment variable or pass api_key in base_config."
                 )
-            self._base_url = None  # type: ignore[assignment]  # Use default production URL
+            self._base_url = None  # Use default production URL
 
         # Build SDK config from user config (excluding provider-only params)
         self._sdk_config: dict[str, Any] = {}
