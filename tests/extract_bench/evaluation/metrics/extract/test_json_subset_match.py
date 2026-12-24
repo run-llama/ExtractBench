@@ -382,6 +382,31 @@ def test_declared_identity_tolerates_identity_surface_drift() -> None:
     assert json_subset_match_score(expected, actual, identity_keys_by_path=keys) == 0.0
 
 
+def test_declared_identity_distinguishes_long_numeric_ids() -> None:
+    keys = {("holdings",): ["cusip"]}
+    for cusips in (
+        [464287200, 464287465, 464287655],
+        ["464287200", "464287465", "464287655"],
+        [2**53, 2**53 + 1, 2**53 + 2],
+    ):
+        names = ("IVV", "EFA", "IWM")
+        expected = {"holdings": [{"cusip": c, "name": n} for c, n in zip(cusips, names, strict=True)]}
+        actual = {"holdings": list(reversed(expected["holdings"]))}
+        assert json_subset_match_score(expected, actual, identity_keys_by_path=keys) == 1.0, cusips
+
+
+def test_identity_cell_key_equates_equal_numbers_written_differently() -> None:
+    key = json_subset_match._identity_cell_key
+    assert key(100) == key("100.00") == key(100.0) == key("100.") == key("+100")
+    assert key("1,000") == key(1000) == key(1000.0)
+    assert key(0.1) == key("0.10")
+    assert key(464287200) == key("464,287,200") == key(464287200.0)
+    assert key(2**53 + 1) == key(str(2**53 + 1))
+    assert key(464287200) != key(464287465)
+    assert key(2**53) != key(2**53 + 1)
+    assert key("1" * 30) != key("1" * 29 + "2")
+
+
 def test_assignment_pairing_falls_back_to_index_beyond_pair_cap(monkeypatch: Any) -> None:
     """Use index pairing when the assignment matrix exceeds the pair budget."""
     import extract_bench.evaluation.metrics.extract.json_subset_match as jsm

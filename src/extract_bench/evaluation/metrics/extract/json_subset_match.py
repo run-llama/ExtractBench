@@ -5,7 +5,9 @@ Ports json_subset_match_score from extract-tests with date normalization support
 
 from __future__ import annotations
 
+import math
 import re
+from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
@@ -298,6 +300,13 @@ def _normalize_nullable_numeric(value: Any) -> Any:
 _ASSIGNMENT_MAX_PAIRS = 250_000
 
 
+def _exact_number_text(number: Decimal) -> str:
+    """Write a number out in full, without trailing decimal zeros."""
+    # Decimal.normalize() would round to 28 digits.
+    text = format(number, "f")
+    return text.rstrip("0").rstrip(".") if "." in text else text
+
+
 def _identity_cell_key(value: Any) -> str:
     """Normalize identity cells for row pairing.
 
@@ -306,18 +315,22 @@ def _identity_cell_key(value: Any) -> str:
     row — declared-identity strictness is about *wrong* identity, and the
     drifted cell still pays its own per-field score after pairing. Values
     that are entirely one number canonicalize numerically; everything else
-    uses ``stable_value_key``'s text normalization.
+    uses ``stable_value_key``'s text normalization. Numbers keep every digit,
+    so long IDs such as CUSIPs do not collide.
     """
     if value is None:
         return ""
+    if isinstance(value, float) and not math.isfinite(value):
+        return format(value, "g")
     if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return format(float(value), "g")
+        # repr gives the shortest text that round-trips, so 0.1 matches "0.1".
+        return _exact_number_text(Decimal(repr(value)))
     if isinstance(value, str):
         text = value.strip()
         if _FULL_NUMBER_RE.fullmatch(text):
             try:
-                return format(float(text.replace(",", "")), "g")
-            except ValueError:
+                return _exact_number_text(Decimal(text.replace(",", "")))
+            except InvalidOperation:
                 pass
     return stable_value_key(value)
 
