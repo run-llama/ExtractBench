@@ -13,11 +13,14 @@ skipped normally. Parallel requests can complete in a different order.
 
 ## Source page counts
 
-ExtractBench reads `num_pages` from the dataset row or local `.test.json` file.
+The next minor dataset releases of ExtractBench (v1.3) and ExtractBench Pro
+will include `num_pages` in each JSONL row and downloaded `.test.json` file.
 This positive integer counts every physical PDF page, including blank pages.
-When present, it replaces the PDF counting step for admission and provider
-cost estimates. If you replace the PDF, update or remove this field.
+With current releases, the runner still counts PDF pages as needed.
+
+The runner uses `num_pages` for page limits and provider cost estimates.
 Provider-reported usage and billed pages still take precedence for pricing.
+If you replace the PDF, update or remove this field.
 
 ## Limit concurrent source pages
 
