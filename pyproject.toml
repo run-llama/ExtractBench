@@ -114,6 +114,8 @@ dev = [
     "mypy>=1.18.2",
     "pytest>=8.0.0",
     "ruff>=0.14.5",
+    # 1.18.1.2 crashes mypy 1.19.1 in scipy.sparse._construct.
+    "scipy-stubs==1.18.1.1",
 ]
 
 [project.urls]
@@ -238,7 +240,6 @@ module = [
     "dateutil",
     "fire",
     "lxml.*",
-    "scipy.*",
 ]
 ignore_missing_imports = true
 

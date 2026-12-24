@@ -993,9 +993,9 @@ class Scorer:
             rows, cols = linear_sum_assignment(inner)
             paired = int(inner[rows, cols].sum())
             if len(actual) > len(expected):
-                paired += sum(actual) - sum(actual[i] for i in rows)
+                paired += sum(actual) - sum(actual[int(i)] for i in rows)
             elif len(expected) > len(actual):
-                paired += sum(expected) - sum(expected[i] for i in cols)
+                paired += sum(expected) - sum(expected[int(i)] for i in cols)
             return paired
 
         act_spans = prepare(predicted)
