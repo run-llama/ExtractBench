@@ -172,6 +172,7 @@ select = [
     "I",  # isort
     "PGH",  # pygrep-hooks
     "PYI",  # flake8-pyi
+    "TC",  # flake8-type-checking
 
     # Common pitfalls and control flow
     "ASYNC",  # flake8-async
@@ -199,6 +200,11 @@ select = [
 ignore = [
     "ANN401",  # Require annotations while allowing explicit Any at dynamic boundaries.
     "PIE790",  # Allow an explicit pass even when a docstring is present.
+    # Pydantic and get_type_hints resolve annotations at runtime.
+    "TC001",
+    "TC002",
+    "TC003",
+    "TC006",  # Allow cast() to reference types directly.
 ]
 
 [tool.ruff.lint.per-file-ignores]
