@@ -52,7 +52,7 @@ runners = [
     "filelock>=3.13",
     "google-genai>=3.12.0",
     "httpx>=0.28.0",
-    "landingai-ade>=1.13.0",
+    "landingai-ade>=1.18.1",
     "llama-cloud>=1.4.1",
     "openai>=3.76.1",
     "pdf2image>=1.16.0",
@@ -91,7 +91,7 @@ google-gemini = [
 google-gemini-antigravity = ["pypdf[crypto]>=7.4.2"]
 google-gemini-cli = ["pypdf[crypto]>=7.4.2"]
 kynex = ["filelock>=3.13", "pypdf[crypto]>=7.4.2"]
-landingai = ["landingai-ade>=1.13.0", "pypdf[crypto]>=7.4.2"]
+landingai = ["landingai-ade>=1.18.1", "pypdf[crypto]>=7.4.2"]
 lift = ["pypdf[crypto]>=7.4.2"]
 llamaextract = ["httpx>=0.28.0", "pypdf[crypto]>=7.4.2"]
 meta-muse-code = ["pypdf[crypto]>=7.4.2"]
