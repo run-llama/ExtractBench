@@ -209,7 +209,7 @@ class Provider(ABC):
         costs = self.recompute_cost(cost_info(raw_output))
         return with_costs(raw_output, costs)
 
-    def cancel(self, example_id: str) -> bool:
+    def cancel(self, example_id: str) -> bool:  # noqa: ARG002 - providers cancel by example ID
         """
         Cancel any in-flight inference work for the given ``example_id``.
 

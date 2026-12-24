@@ -8,7 +8,7 @@ import re
 import threading
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, override
 
 from extract_bench.inference.agents.pricing import MUSE_THRESHOLD, valid_cli_counts
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, stream_proxy
@@ -74,6 +74,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
         self._thread_state = threading.local()
         super().__init__(provider_name, cfg)
 
+    @override
     def _build_cmd(
         self,
         *,

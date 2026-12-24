@@ -552,6 +552,3 @@ class TableCodegenExtractProvider(Provider):
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
         return normalize_extract_result(raw_result)
-
-    def cancel(self, example_id: str) -> bool:
-        return False

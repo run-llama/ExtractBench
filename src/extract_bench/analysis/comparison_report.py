@@ -150,8 +150,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
     original_base_path = comparison_data.get("original_base_path", "")
     pdf_base_url = comparison_data.get("pdf_base_url", "")
 
-    metric_display_name = METRIC_DISPLAY_NAMES.get(comparison_metric, comparison_metric)
-
     # Embed input images as data URLs and compute relative paths
     test_cases_dir_str = comparison_data.get("original_base_path", "")
     test_cases_dir = Path(test_cases_dir_str) if test_cases_dir_str else None
@@ -167,7 +165,6 @@ def generate_comparison_html(comparison_data: dict[str, Any], output_path: Path 
         matched_results_sorted,
         stats,
         comparison_metric,
-        metric_display_name,
         pipeline_a_name,
         pipeline_b_name,
         original_base_path,
@@ -187,7 +184,6 @@ def _build_html(
     matched_results: list[dict[str, Any]],
     stats: dict[str, Any],
     comparison_metric: str,
-    metric_display_name: str,
     pipeline_a_name: str,
     pipeline_b_name: str,
     original_base_path: str,

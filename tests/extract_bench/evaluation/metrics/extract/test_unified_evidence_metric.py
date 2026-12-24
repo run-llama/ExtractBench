@@ -1411,7 +1411,6 @@ def _spy_on_peel(monkeypatch: Any) -> list[list[Any]]:
         *,
         subfields: Any,
         fuzzy_field_thresholds: Any,
-        field_schemas: Any = None,
     ) -> Any:
         calls.append(list(subfields))
         return original(
@@ -1419,7 +1418,6 @@ def _spy_on_peel(monkeypatch: Any) -> list[list[Any]]:
             exp_rows,
             subfields=subfields,
             fuzzy_field_thresholds=fuzzy_field_thresholds,
-            field_schemas=field_schemas,
         )
 
     monkeypatch.setattr(unified_evidence_metric, "peel_exact_row_matches", _spy)

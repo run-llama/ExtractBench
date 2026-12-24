@@ -153,7 +153,6 @@ def cell_match[K: CellKey](
     field: K,
     *,
     fuzzy_field_thresholds: Mapping[K, float],
-    field_schema: Any = None,
 ) -> bool:
     threshold = fuzzy_field_thresholds.get(field)
     if threshold is not None and isinstance(expected, str) and isinstance(actual, str):
@@ -233,19 +232,13 @@ def _ordered_element_key(value: Any) -> Any:
     return _eq_key(value)
 
 
-def _cell_key(
-    value: Any,
-    field_schema: Any = None,
-) -> Any:
+def _cell_key(value: Any) -> Any:
     """Hashable interning key that mirrors ``cell_match`` for non-fuzzy fields.
 
     String cells fold whitespace and quote glyphs. Array elements fold quote
     glyphs and keep their whitespace, and dictionaries use typed JSON equality.
     Type tags distinguish strings from look-alike scalars. A cell that cannot
     be interned returns ``_UNHASHABLE`` for pairwise comparison.
-
-    ``field_schema`` matches ``cell_match``'s keyword; intern keys come from
-    the value (normalized strings, tagged scalars, frozen JSON).
     """
     if isinstance(value, str):
         return ("s", normalize_ws(value))
@@ -258,7 +251,6 @@ def _intern_field[K: CellKey](
     actual_list: Sequence[Any],
     expected_list: Sequence[Any],
     field: K,
-    field_schema: Any = None,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Map each row's ``field`` cell to an int id shared across both sides.
 
@@ -270,14 +262,12 @@ def _intern_field[K: CellKey](
     return intern_cell_values(
         [row.get(field) if isinstance(row, dict) else None for row in actual_list],
         [row.get(field) if isinstance(row, dict) else None for row in expected_list],
-        field_schema,
     )
 
 
 def intern_cell_values(
     actual: Sequence[Any],
     expected: Sequence[Any],
-    field_schema: Any = None,
 ) -> tuple[np.ndarray, np.ndarray] | None:
     """Encode a pair of exact-match columns in one shared integer vocabulary."""
     keymap: dict[Any, int] = {}
@@ -285,7 +275,7 @@ def intern_cell_values(
     for values in (actual, expected):
         ids = np.empty(len(values), dtype=np.int64)
         for idx, value in enumerate(values):
-            key = _cell_key(value, field_schema)
+            key = _cell_key(value)
             if key is _UNHASHABLE:
                 return None
             slot = keymap.get(key)
@@ -329,15 +319,13 @@ def assign_rows_prefer_literal(
 def _row_match_key[K: CellKey](
     row: Any,
     subfields: Sequence[K],
-    field_schemas: Mapping[K, Any] | None = None,
 ) -> tuple[Any, ...] | None:
     """Hashable full-row key whose equality implies zero assignment cost."""
     row_dict = row if isinstance(row, dict) else {}
     parts: list[Any] = []
-    schemas: Mapping[K, Any] = field_schemas if field_schemas is not None else {}
     for field in subfields:
         value = row_dict.get(field)
-        cell_key = _cell_key(value, schemas.get(field))
+        cell_key = _cell_key(value)
         if cell_key is _UNHASHABLE:
             return None
         parts.append(cell_key)
@@ -357,7 +345,6 @@ def peel_exact_row_matches[K: CellKey](
     *,
     subfields: Sequence[K],
     fuzzy_field_thresholds: Mapping[K, float],
-    field_schemas: Mapping[K, Any] | None = None,
 ) -> _RowAssignment:
     """Pre-align zero-cost rows before building an expensive residual matrix.
 
@@ -374,7 +361,7 @@ def peel_exact_row_matches[K: CellKey](
 
     actual_by_key: defaultdict[tuple[Any, ...], deque[int]] = defaultdict(deque)
     for actual_idx, row in enumerate(actual_list):
-        key = _row_match_key(row, subfields, field_schemas)
+        key = _row_match_key(row, subfields)
         if key is not None:
             actual_by_key[key].append(actual_idx)
 
@@ -382,7 +369,7 @@ def peel_exact_row_matches[K: CellKey](
     matched_actual: set[int] = set()
     unmatched_expected_indices: list[int] = []
     for expected_idx, row in enumerate(expected_list):
-        key = _row_match_key(row, subfields, field_schemas)
+        key = _row_match_key(row, subfields)
         bucket = actual_by_key.get(key) if key is not None else None
         if bucket is not None and len(bucket) > 0:
             actual_idx = bucket.popleft()
@@ -446,7 +433,7 @@ def mismatch_cost_matrix[K: CellKey](
     *,
     subfields: Sequence[K],
     fuzzy_field_thresholds: Mapping[K, float],
-    field_schemas: Mapping[K, Any] | None = None,
+    field_schemas: Mapping[K, object] | None = None,  # noqa: ARG001 - external scorers pass this keyword
 ) -> np.ndarray:
     """Vectorized ``(n_actual, n_expected)`` matrix of mismatched-subfield counts.
 
@@ -469,7 +456,6 @@ def mismatch_cost_matrix[K: CellKey](
             expected_list,
             field,
             fuzzy_field_thresholds=fuzzy_field_thresholds,
-            field_schema=(field_schemas or {}).get(field),
         )
     return cost
 
@@ -486,7 +472,6 @@ def assign_flat_rows[K: CellKey](
     *,
     subfields: Sequence[K],
     fuzzy_field_thresholds: Mapping[K, float],
-    field_schemas: Mapping[K, Any],
     prefer_literal: bool,
     field_path: str,
     indexed: bool,
@@ -519,7 +504,6 @@ def assign_flat_rows[K: CellKey](
             else intern_cell_values(
                 [predicted_absent if row[field] is absent else row[field] for row in actual],
                 [row[field] for row in expected],
-                field_schemas.get(field),
             )
         )
         if column is None:
@@ -595,7 +579,6 @@ def assign_flat_rows[K: CellKey](
                 expected,
                 subfields=present,
                 fuzzy_field_thresholds=fuzzy_field_thresholds,
-                field_schemas=field_schemas,
             )[0]
             js = np.flatnonzero(mismatch < len(present))
             scores[js] += (len(present) - mismatch[js].astype(np.int64)) * value_scale
@@ -668,14 +651,13 @@ def add_column_mismatches[K: CellKey](
     field: K,
     *,
     fuzzy_field_thresholds: Mapping[K, float],
-    field_schema: Any = None,
 ) -> None:
     """Accumulate one field into the shared actual-by-expected cost matrix."""
     threshold = fuzzy_field_thresholds.get(field)
     if threshold is not None:
         _add_fuzzy_column_mismatches(cost, actual_list, expected_list, field, threshold=threshold)
         return
-    interned = _intern_field(actual_list, expected_list, field, field_schema)
+    interned = _intern_field(actual_list, expected_list, field)
     if interned is not None:
         act_ids, exp_ids = interned
         cost += act_ids[:, None] != exp_ids[None, :]
@@ -692,7 +674,6 @@ def add_column_mismatches[K: CellKey](
                 actual_value,
                 field,
                 fuzzy_field_thresholds=fuzzy_field_thresholds,
-                field_schema=field_schema,
             ):
                 cost_row[j] += 1
 
@@ -703,7 +684,6 @@ def _assign_rows(
     *,
     subfields: Sequence[str],
     fuzzy_field_thresholds: Mapping[str, float],
-    field_schemas: Mapping[str, Any] | None = None,
     identity_keys: Sequence[str] | None = None,
 ) -> list[tuple[int, int]]:
     assignment = peel_exact_row_matches(
@@ -711,7 +691,6 @@ def _assign_rows(
         expected_list,
         subfields=subfields,
         fuzzy_field_thresholds=fuzzy_field_thresholds,
-        field_schemas=field_schemas,
     )
     pairs = list(assignment.pairs)
     if len(assignment.unmatched_actual_indices) == 0 or len(assignment.unmatched_expected_indices) == 0:
@@ -742,7 +721,6 @@ def _assign_rows(
                 [residual_expected[idx] for idx in expected_indices],
                 subfields=subfields,
                 fuzzy_field_thresholds=fuzzy_field_thresholds,
-                field_schemas=field_schemas,
             )
             pairs.extend(
                 (
@@ -759,7 +737,6 @@ def _assign_rows(
         residual_expected,
         subfields=subfields,
         fuzzy_field_thresholds=fuzzy_field_thresholds,
-        field_schemas=field_schemas,
     )
     row_ind, col_ind = linear_sum_assignment(cost)
     pairs.extend(
@@ -826,7 +803,6 @@ def _score_array(
     *,
     subfields: Sequence[str],
     fuzzy_field_thresholds: Mapping[str, float],
-    field_schemas: Mapping[str, Any] | None = None,
     identity_keys: Sequence[str] | None = None,
 ) -> tuple[int, int, int, int, int]:
     expected_list = as_rows(expected_rows)
@@ -843,7 +819,6 @@ def _score_array(
         expected_list,
         subfields=subfields,
         fuzzy_field_thresholds=fuzzy_field_thresholds,
-        field_schemas=field_schemas,
         identity_keys=identity_keys,
     ):
         actual_dict = actual_list[actual_idx] if isinstance(actual_list[actual_idx], Mapping) else {}
@@ -854,7 +829,6 @@ def _score_array(
                 actual_dict.get(field),
                 field,
                 fuzzy_field_thresholds=fuzzy_field_thresholds,
-                field_schema=(field_schemas or {}).get(field),
             )
             for field in subfields
         )
@@ -926,7 +900,6 @@ def compute_array_record_match_counts(
             subfield_names = array_subfield_names(field_schema)
             if len(subfield_names) == 0:
                 continue
-            field_schemas = array_item_properties(field_schema)
             identity_keys = None if identity_keys_by_field is None else identity_keys_by_field.get(field)
             expected_list = as_rows(expected_value)
             actual_list = as_rows(actual_value)
@@ -935,7 +908,6 @@ def compute_array_record_match_counts(
                 actual_list,
                 subfields=subfield_names,
                 fuzzy_field_thresholds=fuzzy,
-                field_schemas=field_schemas,
                 identity_keys=identity_keys,
             )
             (
@@ -964,7 +936,6 @@ def compute_array_record_match_counts(
                 actual_value,
                 field,
                 fuzzy_field_thresholds=fuzzy,
-                field_schema=field_schema,
             ):
                 correct += 1
 

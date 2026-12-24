@@ -85,7 +85,7 @@ class PipelineCLI:
             max_concurrent: Maximum concurrent inference requests (default: 20)
             shuffle_seed: Shuffle sorted test IDs reproducibly; None preserves discovery order.
             max_concurrent_pages: Source PDF page budget; oversized PDFs run alone.
-            force: Force regeneration even if results already exist (default: False)
+            force: Rerun inference even if predictions already exist (default: False)
             verbose: Enable verbose output (default: False)
             group: Optional group name to filter test cases (e.g., 'chart')
             tags: Tags for this run - comma-separated string or list
@@ -213,7 +213,6 @@ class PipelineCLI:
                     pipeline_output_dir=pipeline_output_dir,
                     input_path=input_path,
                     verbose=verbose,
-                    force=force,
                     group=group,
                     open_report=open_report,
                 )
@@ -225,7 +224,6 @@ class PipelineCLI:
                 input_path=input_path,
                 pipeline_name=pipeline,
                 verbose=verbose,
-                force=force,
                 open_report=open_report,
             )
 
@@ -241,7 +239,6 @@ class PipelineCLI:
         pipeline_output_dir: Path,
         input_path: Path,
         verbose: bool,
-        force: bool,
         group: str | None = None,
         open_report: bool = True,
         report_dir: Path | None = None,
@@ -254,7 +251,6 @@ class PipelineCLI:
             pipeline_output_dir: Directory containing inference results.
             input_path: Directory containing test cases.
             verbose: Enable verbose output.
-            force: Force re-evaluation.
             group: Optional group filter.
             open_report: Open report in browser.
             report_dir: Directory for report output (default: pipeline_output_dir).
@@ -275,7 +271,6 @@ class PipelineCLI:
             output_dir=pipeline_output_dir,
             test_cases_dir=input_path,
             verbose=verbose,
-            force=force,
             group=group,
             report_dir=str(actual_report_dir),
         )
@@ -326,7 +321,6 @@ class PipelineCLI:
         input_path: Path,
         pipeline_name: str,
         verbose: bool,
-        force: bool,
         open_report: bool = True,
         omniextractbench: bool = False,
         auxiliary_metrics: bool = False,
@@ -347,7 +341,6 @@ class PipelineCLI:
                 pipeline_output_dir=pipeline_output_dir,
                 input_path=input_path,
                 verbose=verbose,
-                force=force,
                 open_report=open_report,
             )
 
@@ -360,7 +353,6 @@ class PipelineCLI:
                 pipeline_output_dir=pipeline_output_dir,
                 input_path=input_path,
                 verbose=verbose,
-                force=force,
                 group=groups[0],
                 open_report=open_report,
             )
@@ -383,7 +375,6 @@ class PipelineCLI:
                 output_dir=pipeline_output_dir,
                 test_cases_dir=input_path,
                 verbose=verbose,
-                force=force,
                 group=g,
                 report_dir=str(group_report_dir),
             )
@@ -559,7 +550,6 @@ class PipelineCLI:
                 output_dir=pipeline_output_dir,
                 test_cases_dir=temp_path,
                 verbose=verbose,
-                force=force,
             )
 
             if exit_code != 0:

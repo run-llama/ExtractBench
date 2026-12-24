@@ -1223,7 +1223,7 @@ class InferenceRunner:
             if progress and task_id is not None:
                 progress.update(task_id, advance=1, refresh=True)
 
-    def _create_status_table(self, summary: RunSummary) -> Table:
+    def _create_status_table(self) -> Table:
         """Create a table showing current job statuses."""
         table = Table(title="Active Jobs", show_header=True, header_style="bold magenta")
         table.add_column("Example ID", style="cyan", no_wrap=True)
@@ -1293,7 +1293,7 @@ class InferenceRunner:
         if stats_panel is None:
             stats_panel = self._create_stats_panel(summary, total_files)
         if status_table is None:
-            status_table = self._create_status_table(summary)
+            status_table = self._create_status_table()
 
         # Use Group to combine all elements
         # IMPORTANT: Progress object must be the same instance throughout
@@ -1411,7 +1411,7 @@ class InferenceRunner:
         if self.use_rich and self.console:
             # Create initial UI components
             stats_panel = self._create_stats_panel(summary, len(test_cases))
-            status_table = self._create_status_table(summary)
+            status_table = self._create_status_table()
             last_update_time = datetime.now()
             update_interval = 0.2  # Update UI every 200ms to reduce flickering
 
@@ -1447,7 +1447,7 @@ class InferenceRunner:
                         if should_refresh_stats:
                             nonlocal stats_panel, status_table
                             stats_panel = self._create_stats_panel(summary, len(test_cases))
-                            status_table = self._create_status_table(summary)
+                            status_table = self._create_status_table()
                             last_update_time[0] = now  # type: ignore[index]
 
                         # Always update Live UI to show current status
@@ -1486,7 +1486,7 @@ class InferenceRunner:
 
                             if should_refresh_stats:
                                 stats_panel = self._create_stats_panel(summary, len(test_cases))
-                                status_table = self._create_status_table(summary)
+                                status_table = self._create_status_table()
                                 last_update_time[0] = now  # type: ignore[index]
 
                             # Update Live UI immediately on task completion
@@ -1509,7 +1509,7 @@ class InferenceRunner:
 
                 # Final update
                 stats_panel = self._create_stats_panel(summary, len(test_cases))
-                status_table = self._create_status_table(summary)
+                status_table = self._create_status_table()
                 live.update(
                     self._create_rich_ui(
                         summary,
