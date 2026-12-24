@@ -149,7 +149,7 @@ def test_gemini_requests_only_explicit_output_limits(
 ) -> None:
     models = _FakeModels()
     _patch_client(monkeypatch, models)
-    pipeline = get_pipeline("gemini_3_6_flash_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline("gemini_3_6_flash_extract")
     config = {**pipeline.config, "api_key": "test"}
     if explicit_limit is not None:
         config["max_tokens"] = explicit_limit
