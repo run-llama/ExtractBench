@@ -1,6 +1,7 @@
 """Direct DeepSeek Flash with native document parsing."""
 
 import logging
+from collections.abc import Mapping
 from contextlib import ExitStack, suppress
 from functools import partial
 from pathlib import Path
@@ -20,7 +21,7 @@ from extract_bench.inference.cost_contract import (
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderError, ProviderPermanentError
-from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider, _extraction_error
+from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider, Rates, _extraction_error
 from extract_bench.inference.providers.extract.chat_stream import ChatTrace
 from extract_bench.inference.providers.extract.direct_model_utils import page_count
 from extract_bench.inference.providers.extract.input_fitting import fit_input
@@ -41,7 +42,7 @@ class DeepSeekPDFExtractProvider(ChatExtractProvider):
     DEFAULT_MAX_TOKENS = 393_216
     BASE_URL = DEEPSEEK_BASE_URL
     API_KEY_ENV = "DEEPSEEK_API_KEY"
-    RATES = {DEFAULT_MODEL: DEEPSEEK_FLASH_PEAK}
+    RATES: Mapping[str, Rates] = {DEFAULT_MODEL: DEEPSEEK_FLASH_PEAK}
     PRICING_BASIS = "deepseek_flash_peak"
     LABEL = "deepseek"
 

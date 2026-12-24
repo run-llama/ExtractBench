@@ -113,7 +113,7 @@ def test_claude_retains_known_terminal_cost_when_output_cannot_be_used(
     events = []
     with (
         bind_provider_event_sink(lambda name, payload: events.append((name, payload))),
-        pytest.raises(ProviderPermanentError, match="error_during_execution|output.json") as excinfo,
+        pytest.raises(ProviderPermanentError, match=r"error_during_execution|output\.json") as excinfo,
     ):
         ClaudeCodeExtractProvider("claude_code_extract", config).run_inference(pipeline, request)
 

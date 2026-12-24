@@ -44,12 +44,12 @@ from extract_bench.inference.providers.extract.table_codegen.schema_utils import
 from extract_bench.test_cases.extract_field_paths import get_path, parse_field_path
 from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence, is_finite_number
 
-__all__ = [
+__all__ = (
     "FIELD_RULES_KEY",
     "LEGACY_RULES_KEY",
     "LintFinding",
     "lint_extract_sidecar",
-]
+)
 
 FIELD_RULES_KEY = "_field_rules"
 LEGACY_RULES_KEY = "test_rules"

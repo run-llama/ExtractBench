@@ -16,18 +16,18 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.registry import create_provider, register_provider
 from extract_bench.inference.runner import InferenceRunner, RunSummary
 
-__all__ = [
+__all__ = (
+    "InferenceRunner",
     "Provider",
     "ProviderConfigError",
     "ProviderError",
     "ProviderPermanentError",
     "ProviderRateLimitError",
     "ProviderTransientError",
-    "create_provider",
-    "register_provider",
-    "InferenceRunner",
     "RunSummary",
+    "create_provider",
     "get_pipeline",
     "list_pipelines",
     "register_pipeline",
-]
+    "register_provider",
+)

@@ -10,7 +10,7 @@ from extract_bench.test_cases.schema import (
     TestCase,
 )
 
-__all__ = [
+__all__ = (
     "BaseTestCase",
     "ExtractFieldTestRule",
     "ExtractTestCase",
@@ -20,4 +20,4 @@ __all__ = [
     "is_verified_rule",
     "load_test_case",
     "load_test_cases",
-]
+)

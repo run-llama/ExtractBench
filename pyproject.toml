@@ -182,6 +182,7 @@ select = [
     "PIE",  # flake8-pie
     "PLE",  # Pylint errors
     "RET",  # flake8-return
+    "RUF",  # Ruff-specific rules
     "T10",  # flake8-debugger
 
     # Logging
@@ -200,6 +201,10 @@ select = [
 ignore = [
     "ANN401",  # Require annotations while allowing explicit Any at dynamic boundaries.
     "PIE790",  # Allow an explicit pass even when a docstring is present.
+    # Preserve Unicode in document matching, test fixtures and mathematical notation.
+    "RUF001",
+    "RUF002",
+    "RUF003",
     # Pydantic and get_type_hints resolve annotations at runtime.
     "TC001",
     "TC002",

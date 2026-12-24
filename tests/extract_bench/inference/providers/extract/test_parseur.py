@@ -891,7 +891,7 @@ def test_failed_upload_is_permanent(provider: tuple[ParseurProvider, _FakeSessio
     """The server may have stored the file before the error: a runner retry would bill it again."""
     prov, fake = provider
     fake.script[UPLOAD] = [error]
-    with pytest.raises(ProviderPermanentError, match="Upload of doc.pdf failed"):
+    with pytest.raises(ProviderPermanentError, match=r"Upload of doc\.pdf failed"):
         prov.run_inference(*_request(tmp_path))
     assert _uploads(fake) == 1
 

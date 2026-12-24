@@ -2088,7 +2088,7 @@ def test_sparse_assignment_preserves_global_optimum_or_reports_budget_exhaustion
     assert _val(metrics, "extract_unified_value_f1") == pytest.approx(2 * 3 / (6 + 9))
     monkeypatch.setattr(array_record_match_metric, "_MAX_SPARSE_EDGES", 3)
     monkeypatch.setattr(array_record_match_metric, "_MAX_RESIDUAL_ASSIGNMENT_CELLS", 1)
-    with pytest.raises(ValueError, match="holdings.*3 predicted × 2 expected.*edge memory budget"):
+    with pytest.raises(ValueError, match=r"holdings.*3 predicted × 2 expected.*edge memory budget"):
         compute_unified_evidence_metrics(expected, actual, [], [], _schema())
 
 

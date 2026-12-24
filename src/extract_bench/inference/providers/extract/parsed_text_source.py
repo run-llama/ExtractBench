@@ -18,6 +18,7 @@ base_config, so LlamaParse options (``api_key``,
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -96,7 +97,7 @@ def render_paged_markdown(pages: list[tuple[int, str]]) -> str:
 class LlamaParseTextSource:
     """Runs LlamaParse and renders the result as per-page markdown."""
 
-    DEFAULT_PARSE_CONFIG: dict[str, Any] = {
+    DEFAULT_PARSE_CONFIG: Mapping[str, str] = {
         "tier": "agentic",
         "version": "latest",
     }

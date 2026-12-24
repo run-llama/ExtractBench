@@ -11,7 +11,7 @@ from .document import Document, Page, load_document, render_document
 from .harness import generate_extractor
 from .items_document import Item, ItemsDocument, ItemsPage, render_items_document
 
-__all__ = [
+__all__ = (
     "Document",
     "Item",
     "ItemsDocument",
@@ -21,4 +21,4 @@ __all__ = [
     "load_document",
     "render_document",
     "render_items_document",
-]
+)

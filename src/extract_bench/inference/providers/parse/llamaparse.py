@@ -1,6 +1,7 @@
 """LlamaParse stage for extraction pipelines."""
 
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -44,14 +45,14 @@ class LlamaParseProvider(Provider):
     CREDIT_RATE_USD = 0.00125  # $1.25 per 1,000 credits
 
     # Credits per page by tier
-    _CREDITS_PER_PAGE = {
+    _CREDITS_PER_PAGE: Mapping[str, int] = {
         "agentic": 10,
         "agentic_plus": 45,
         "cost_effective": 3,
     }
 
     # Parameters that are handled by the provider and should not be forwarded to the SDK
-    _PROVIDER_ONLY_PARAMS = {"use_europe", "api_key", "base_url"}
+    _PROVIDER_ONLY_PARAMS = frozenset({"use_europe", "api_key", "base_url"})
 
     def __init__(
         self,

@@ -16,7 +16,7 @@ from extract_bench.schemas.pipeline_io import (
 )
 from extract_bench.schemas.product import ProductType
 
-__all__ = [
+__all__ = (
     "EvaluationResult",
     "EvaluationSummary",
     "ExtractOutput",
@@ -24,10 +24,10 @@ __all__ = [
     "InferenceRequest",
     "InferenceResult",
     "MetricValue",
-    "RunStat",
     "PageIR",
     "ParseOutput",
     "PipelineSpec",
     "ProductType",
     "RawInferenceResult",
-]
+    "RunStat",
+)

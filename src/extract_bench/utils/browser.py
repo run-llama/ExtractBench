@@ -47,4 +47,4 @@ def _open_quietly(url: str) -> None:
         pass
 
 
-__all__ = ["open_browser"]
+__all__ = ("open_browser",)

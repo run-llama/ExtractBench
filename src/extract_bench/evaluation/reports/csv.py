@@ -22,19 +22,17 @@ def export_csv(summary: EvaluationSummary, report_dir: Path) -> Path:
     sorted_stat_names = sorted(all_stat_names)
 
     # Write CSV
-    fieldnames = (
-        [
-            "test_id",
-            "example_id",
-            "pipeline_name",
-            "product_type",
-            "success",
-            "error",
-            "tags",
-        ]
-        + sorted_stat_names
-        + sorted_metric_names
-    )
+    fieldnames = [
+        "test_id",
+        "example_id",
+        "pipeline_name",
+        "product_type",
+        "success",
+        "error",
+        "tags",
+        *sorted_stat_names,
+        *sorted_metric_names,
+    ]
 
     with csv_path.open("w", newline="", encoding="utf-8") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=fieldnames)

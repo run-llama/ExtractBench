@@ -16,7 +16,7 @@ from typing import Any, Self
 from parse_bench.schemas.evaluation import MetricValue, RunStat
 from pydantic import BaseModel, Field, ValidationError
 
-__all__ = ["EvaluationResult", "EvaluationSummary", "MetricValue", "RunStat"]
+__all__ = ("EvaluationResult", "EvaluationSummary", "MetricValue", "RunStat")
 
 
 type ReportLocation = tuple[int, tuple[float, float, float, float] | None]

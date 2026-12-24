@@ -14,11 +14,11 @@ from parse_bench.schemas.product import (
     registered_product_types,
 )
 
-__all__ = [
+__all__ = (
     "ExtensionProductType",
     "ProductType",
     "ProductTypeName",
     "coerce_product_type",
     "register_product_type",
     "registered_product_types",
-]
+)

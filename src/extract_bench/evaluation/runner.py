@@ -280,7 +280,7 @@ def _evaluate_single_worker(
             "pipeline_name": inference_result_dict.get("pipeline_name", "unknown"),
             "product_type": inference_result_dict.get("product_type", "unknown"),
             "success": False,
-            "error": f"Worker error: {str(e)}",
+            "error": f"Worker error: {e!s}",
             "metrics": [],
             "stats": [],
         }

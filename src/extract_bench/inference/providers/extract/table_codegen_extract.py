@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -176,7 +177,7 @@ class TableCodegenExtractProvider(Provider):
     # tables default to HTML in the normalized page markdown (the parse provider's
     # _output_tables_as_markdown() is False unless asked otherwise), which is what
     # table_parser consumes.
-    DEFAULT_PARSE_CONFIG: dict[str, Any] = {
+    DEFAULT_PARSE_CONFIG: Mapping[str, str] = {
         "tier": "agentic",
         "version": "latest",
     }

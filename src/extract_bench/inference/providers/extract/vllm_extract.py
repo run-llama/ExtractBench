@@ -2,10 +2,11 @@
 
 import os
 import re
+from collections.abc import Mapping
 from typing import Any
 
 from extract_bench.inference.providers.base import ProviderConfigError
-from extract_bench.inference.providers.extract.chat_extract import PageImageChatProvider
+from extract_bench.inference.providers.extract.chat_extract import PageImageChatProvider, Rates
 from extract_bench.inference.providers.registry import register_provider
 
 _THINK_RE = re.compile(r"^\s*<think>.*?(?:</think>\s*|\Z)", re.DOTALL)
@@ -38,7 +39,7 @@ class VLLMExtractProvider(PageImageChatProvider):
     DEFAULT_MODEL = ""
     API_KEY_ENV = "VLLM_API_KEY"
     BASE_URL = ""
-    RATES = {}
+    RATES: Mapping[str, Rates] = {}
     PRICING_BASIS = "self_hosted"
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:

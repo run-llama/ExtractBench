@@ -2,4 +2,4 @@
 
 from extract_bench.evaluation.metrics.base import Metric
 
-__all__ = ["Metric"]
+__all__ = ("Metric",)

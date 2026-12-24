@@ -856,7 +856,7 @@ class InferenceRunner:
         except ProviderError as e:
             import traceback
 
-            error_msg = f"Provider error: {str(e)}"
+            error_msg = f"Provider error: {e!s}"
             if raw_result is not None:
                 self._save_result(raw_result, None)
             debug_payload_path = None
@@ -874,7 +874,7 @@ class InferenceRunner:
         except Exception as e:  # noqa: BLE001 - retain the raw result and record this document as failed
             import traceback
 
-            error_msg = f"Unexpected error: {str(e)}"
+            error_msg = f"Unexpected error: {e!s}"
             if raw_result is not None:
                 self._save_result(raw_result, None)
             error_traceback = traceback.format_exc()
@@ -1456,7 +1456,7 @@ class InferenceRunner:
                             summary.failed += 1
                             summary.errors.append(
                                 {
-                                    "error": f"Task execution error: {str(e)}",
+                                    "error": f"Task execution error: {e!s}",
                                     "timestamp": datetime.now().isoformat(),
                                 }
                             )
@@ -1510,7 +1510,7 @@ class InferenceRunner:
                     completed_count += 1
                     summary.errors.append(
                         {
-                            "error": f"Task execution error: {str(e)}",
+                            "error": f"Task execution error: {e!s}",
                             "timestamp": datetime.now().isoformat(),
                         }
                     )

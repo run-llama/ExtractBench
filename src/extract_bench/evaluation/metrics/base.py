@@ -6,4 +6,4 @@ Re-exported from ``parse-bench`` so a metric written against either package's
 
 from parse_bench.evaluation.metrics.base import Metric
 
-__all__ = ["Metric"]
+__all__ = ("Metric",)

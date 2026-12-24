@@ -260,7 +260,7 @@ def test_proxy_charge_survives_missing_output_and_disagreeing_cli(
         assert raw["proxy"]["agreement"] is False and raw[RAW_COST_COMPLETE]
         assert raw[COST_USD] == pytest.approx(0.0012)
     else:
-        with pytest.raises(ProviderPermanentError, match="output.json") as info:
+        with pytest.raises(ProviderPermanentError, match=r"output\.json") as info:
             provider.run_inference(_spec(config), request)
         assert info.value.debug_payload is not None
         assert info.value.debug_payload["cost_accounting"]["known_cost_usd"] == pytest.approx(0.0012)

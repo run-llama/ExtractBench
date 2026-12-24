@@ -14,7 +14,7 @@ from extract_bench.inference.providers.base import (
 )
 from extract_bench.inference.providers.registry import create_provider, register_provider
 
-__all__ = [
+__all__ = (
     "Provider",
     "ProviderConfigError",
     "ProviderError",
@@ -23,4 +23,4 @@ __all__ = [
     "ProviderTransientError",
     "create_provider",
     "register_provider",
-]
+)

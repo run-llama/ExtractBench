@@ -1,6 +1,6 @@
 """Evaluation package exports."""
 
-__all__ = ["EvaluationRunner"]
+__all__ = ("EvaluationRunner",)
 
 
 def __getattr__(name: str) -> object:  # pragma: no cover - simple lazy import shim.

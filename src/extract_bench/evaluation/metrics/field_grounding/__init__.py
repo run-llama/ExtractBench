@@ -9,11 +9,11 @@ from extract_bench.evaluation.metrics.field_grounding.core import (
     normalize_text,
 )
 
-__all__ = [
+__all__ = (
     "BBox",
     "BBoxMetrics",
     "ValueComparison",
     "bbox_recall",
     "compare_field_value",
     "normalize_text",
-]
+)

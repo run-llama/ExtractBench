@@ -1,6 +1,8 @@
 """Kimi K3 on Moonshot uses page images and a JSON object prompt."""
 
-from extract_bench.inference.providers.extract.chat_extract import PageImageChatProvider
+from collections.abc import Mapping
+
+from extract_bench.inference.providers.extract.chat_extract import PageImageChatProvider, Rates
 from extract_bench.inference.providers.registry import register_provider
 
 
@@ -16,5 +18,5 @@ class KimiMoonshotExtractProvider(PageImageChatProvider):
     DEFAULT_MAX_TOKENS = 1_048_576
     TOKEN_LIMIT_PARAM = "max_completion_tokens"
     # https://www.kimi.ai/resources/model-api (default 5-minute writes cost the uncached rate)
-    RATES = {DEFAULT_MODEL: (3.0, 0.30, 15.0)}
+    RATES: Mapping[str, Rates] = {DEFAULT_MODEL: (3.0, 0.30, 15.0)}
     PRICING_BASIS = "moonshot_kimi_k3"
