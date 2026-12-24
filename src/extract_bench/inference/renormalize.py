@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from rich.console import Console
@@ -21,7 +22,7 @@ def _has_normalized_result(path: Path) -> bool:
             data = json.load(f)
     except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
         return False
-    return isinstance(data, dict) and "request" in data and "output" in data
+    return isinstance(data, Mapping) and "request" in data and "output" in data
 
 
 def renormalize_results(
