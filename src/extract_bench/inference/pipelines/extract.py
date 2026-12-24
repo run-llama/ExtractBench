@@ -76,7 +76,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="openai_gpt_6_astra_reasoning_low_extract_oneshot_structured_output_file",
+            pipeline_name="openai_gpt_6_astra_reasoning_low_extract",
             provider_name="openai_extract",
             config={
                 "model": "gpt-6-astra",
@@ -103,7 +103,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
         slug = model.replace("-", "_").replace(".", "_")
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"openai_{slug}_extract_oneshot_structured_output_file",
+                pipeline_name=f"openai_{slug}_extract",
                 provider_name="openai_extract",
                 config={"model": model, "additional_properties_false": True},
             )
@@ -123,7 +123,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
             gemini_config["thinking_level"] = thinking_level
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"gemini_{slug}_extract_oneshot_structured_output_file",
+                pipeline_name=f"gemini_{slug}_extract",
                 provider_name="gemini_extract",
                 config=gemini_config,
             )
@@ -132,7 +132,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     for slug, model in (("sonnet_4_6", "claude-sonnet-4-6"), ("opus_4_8", "claude-opus-4-8")):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"anthropic_{slug}_extract_oneshot_structured_output_file",
+                pipeline_name=f"anthropic_{slug}_extract",
                 provider_name="anthropic_extract",
                 config={
                     "model": model,
@@ -145,7 +145,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="anthropic_haiku_4_5_extract_oneshot_structured_output_file",
+            pipeline_name="anthropic_haiku_4_5_extract",
             provider_name="anthropic_extract",
             config={
                 "model": "claude-haiku-4-5-20251001",
@@ -158,7 +158,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     for family in ("opus", "sonnet"):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"anthropic_{family}_5_6_extract_oneshot_structured_output_file",
+                pipeline_name=f"anthropic_{family}_5_6_extract",
                 provider_name="anthropic_extract",
                 config={
                     "model": f"claude-{family}-5-6",
@@ -177,7 +177,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # response_format=json_object with the schema in the prompt.
     register_fn(
         _pipeline_spec(
-            pipeline_name="glm_5_3_flash_extract_oneshot_structured_output_file",
+            pipeline_name="glm_5_3_flash_extract",
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.3-flash",
@@ -189,7 +189,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="glm_5_4_extract_oneshot_structured_output_file",
+            pipeline_name="glm_5_4_extract",
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.4",
@@ -206,7 +206,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     for _variant in ("flash", "nano"):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"mistral_5_{_variant}_extract_oneshot_structured_output_file",
+                pipeline_name=f"mistral_5_{_variant}_extract",
                 provider_name="mistral_extract",
                 config={
                     "model": f"mistral-5-0-{_variant}",
@@ -217,7 +217,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file",
+            pipeline_name="deepseek_v4_1_flash_extract",
             provider_name="deepseek_pdf_extract",
             config={
                 "model": "deepseek-flash",
@@ -230,7 +230,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # =========================================================================
     # Two-stage baselines (LlamaParse agentic markdown -> text extract)
     # =========================================================================
-    # Same models and structured-output settings as the *_oneshot_*_file
+    # Same models and structured-output settings as the one-shot
     # pipelines above, but the model receives per-page parsed markdown as text
     # instead of the uploaded/inlined file. cost_usd totals parse + extract,
     # with parse_cost_usd / extract_cost_usd breakdowns.
@@ -759,7 +759,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     ):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"{prefix}_vllm_extract_oneshot_structured_output_file",
+                pipeline_name=f"{prefix}_vllm_extract",
                 provider_name="vllm_extract",
                 config={
                     "model": model,
@@ -774,7 +774,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # Moonshot's file-extract returns text for a second stage. Use page images for one-shot vision.
     register_fn(
         _pipeline_spec(
-            pipeline_name="kimi_k3_moonshot_extract_oneshot_structured_output_file",
+            pipeline_name="kimi_k3_extract",
             provider_name="kimi_moonshot_extract",
             config={"model": "kimi-k3", "reasoning_effort": "max", "additional_properties_false": True},
         )

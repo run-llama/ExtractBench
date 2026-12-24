@@ -245,7 +245,7 @@ def test_recompute_cost_reprices_a_saved_run_from_its_recorded_usage(
         "openai_extract", {"api_key": "test-key", "model": "gpt-5.6-terra"}
     )
     pipeline = PipelineSpec(
-        pipeline_name="openai_gpt_5_6_terra_extract_oneshot_structured_output_file",
+        pipeline_name="openai_gpt_5_6_terra_extract",
         provider_name="openai_extract",
         product_type=ProductType.EXTRACT,
         config={"model": "gpt-5.6-terra"},
