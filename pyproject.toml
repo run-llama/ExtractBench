@@ -111,9 +111,10 @@ vllm = ["openai>=3.76.1", "pdf2image>=1.16.0", "pillow>=10.0.0", "pypdf[crypto]>
 zai-glm = ["openai>=3.76.1", "pillow>=10.0.0", "pypdf[crypto]>=7.4.2"]
 
 dev = [
-    "mypy>=1.18.2",
+    "mypy>=2.5.0",
     "pytest>=8.0.0",
     "ruff>=0.14.5",
+    "scipy-stubs>=1.18.1.2",
 ]
 
 [project.urls]
@@ -238,7 +239,6 @@ module = [
     "dateutil",
     "fire",
     "lxml.*",
-    "scipy.*",
 ]
 ignore_missing_imports = true
 

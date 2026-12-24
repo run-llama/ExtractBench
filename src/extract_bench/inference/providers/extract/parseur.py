@@ -94,7 +94,7 @@ def _is_null_schema(node: Any) -> bool:
     return isinstance(node, dict) and node.get("type") == "null"
 
 
-def _simplify(node: Any) -> dict[str, Any]:
+def _simplify(node: object) -> dict[str, Any]:
     """Collapse nullable unions to the non-null branch (``$ref`` is already resolved).
 
     Multi-branch unions of different non-null shapes fall back to a plain
