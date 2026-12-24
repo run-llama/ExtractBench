@@ -14,6 +14,7 @@ It should be run as a separate step after evaluation to explore results in detai
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, TypeGuard
 
@@ -55,16 +56,6 @@ def _lookup_keys_for_file(file_path: Path, root: Path | None, *, suffix: str) ->
 def _store_map_entry(store: dict[str, Any], keys: list[str], value: Any) -> None:
     for key in keys:
         store[key] = value
-
-
-def _load_gt_grounding_annotations(test_data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Load GT evidence boxes from ``_field_rules`` and legacy ``test_rules``."""
-    return load_gt_grounding_annotations(test_data)
-
-
-def _load_pred_grounding_citations(result_data: dict[str, Any]) -> list[dict[str, Any]]:
-    """Load predicted field citations from an inference result file."""
-    return load_pred_grounding_citations(result_data)
 
 
 # Which rule_results key backs each metric's numerator. The v0.2 evidence
@@ -280,19 +271,22 @@ def _build_data_blob(
         for result_file in output_dir.rglob("*.result.json"):
             try:
                 data = json.loads(result_file.read_text(encoding="utf-8"))
+                if not isinstance(data, Mapping):
+                    continue
+                output = data.get("output")
+                if not isinstance(output, Mapping):
+                    continue
                 lookup_keys = _lookup_keys_for_file(result_file, output_dir, suffix=".result.json")
-                output = data.get("output") or {}
-                data.get("raw_output") or {}
-                if isinstance(output, dict) and output.get("extracted_data") is not None:
+                if output.get("extracted_data") is not None:
                     _store_map_entry(
                         predicted_map,
                         lookup_keys,
                         json.dumps(output["extracted_data"], indent=2, ensure_ascii=False),
                     )
-                citations = _load_pred_grounding_citations(data) if load_annotations else []
+                citations = load_pred_grounding_citations(data) if load_annotations else []
                 if citations:
                     _store_map_entry(pred_citations_map, lookup_keys, citations)
-                if isinstance(output, dict) and output.get("job_id"):
+                if output.get("job_id"):
                     for key in lookup_keys:
                         job_id_map[key] = output["job_id"]
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -302,6 +296,8 @@ def _build_data_blob(
         for test_file in test_cases_dir.rglob("*.test.json"):
             try:
                 data = json.loads(test_file.read_text(encoding="utf-8"))
+                if not isinstance(data, Mapping):
+                    continue
                 lookup_keys = _lookup_keys_for_file(test_file, test_cases_dir, suffix=".test.json")
                 if data.get("expected_output") is not None:
                     _store_map_entry(
@@ -309,7 +305,7 @@ def _build_data_blob(
                         lookup_keys,
                         json.dumps(data["expected_output"], indent=2, ensure_ascii=False),
                     )
-                gt_annotations = _load_gt_grounding_annotations(data) if load_annotations else []
+                gt_annotations = load_gt_grounding_annotations(data) if load_annotations else []
                 if gt_annotations:
                     _store_map_entry(gt_grounding_map, lookup_keys, gt_annotations)
             except (OSError, UnicodeDecodeError, json.JSONDecodeError):

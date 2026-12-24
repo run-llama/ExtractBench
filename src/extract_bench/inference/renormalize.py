@@ -2,6 +2,7 @@
 
 import json
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 from rich.console import Console
@@ -13,6 +14,15 @@ from extract_bench.inference.providers.registry import create_provider
 from extract_bench.schemas.pipeline_io import RawInferenceResult
 
 console = Console()
+
+
+def _has_normalized_result(path: Path) -> bool:
+    try:
+        with path.open(encoding="utf-8") as f:
+            data = json.load(f)
+    except (FileNotFoundError, UnicodeDecodeError, json.JSONDecodeError):
+        return False
+    return isinstance(data, Mapping) and "request" in data and "output" in data
 
 
 def renormalize_results(
@@ -96,21 +106,11 @@ def renormalize_results(
                 # Fallback: just replace .json with .result.json
                 normalized_file = raw_file.with_suffix(".result.json")
 
-            # Check if already normalized (unless force)
-            if not force and normalized_file.exists():
-                try:
-                    # Verify it's valid
-                    with normalized_file.open(encoding="utf-8") as f:
-                        data = json.load(f)
-                    if isinstance(data, dict) and "request" in data and "output" in data:
-                        skipped_count += 1
-                        progress.update(task, advance=1)
-                        continue
-                except (UnicodeDecodeError, json.JSONDecodeError):
-                    # Invalid file, re-normalize
-                    pass
-
             try:
+                if not force and _has_normalized_result(normalized_file):
+                    skipped_count += 1
+                    continue
+
                 # Load raw result
                 with raw_file.open(encoding="utf-8") as f:
                     raw_data = json.load(f)
@@ -128,8 +128,8 @@ def renormalize_results(
             except Exception as e:  # noqa: BLE001 - report each failed document and finish the batch
                 error_count += 1
                 console.print(f"[red]Error processing {raw_file.name}: {e}", style="dim")
-
-            progress.update(task, advance=1)
+            finally:
+                progress.update(task, advance=1)
 
     # Summary
     console.print("\n[bold]Re-normalization Summary:")

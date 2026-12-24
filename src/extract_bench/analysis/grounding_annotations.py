@@ -7,11 +7,12 @@ comparison keeps HTML small (bbox-only); detailed keeps text metadata.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 
 def load_pred_grounding_citations(
-    result_data: dict[str, Any] | None,
+    result_data: Mapping[str, object] | None,
     *,
     require_bbox: bool = False,
     include_reference_text: bool = True,
@@ -19,34 +20,34 @@ def load_pred_grounding_citations(
     """Load predicted field citations from an inference result payload.
 
     Args:
-        result_data: Parsed ``*.result.json`` (or equivalent) dict.
+        result_data: Parsed ``*.result.json`` (or equivalent) mapping.
         require_bbox: When True, drop page-only citations that lack a bbox.
         include_reference_text: When True, keep non-empty ``referenceText``.
     """
-    if not result_data:
+    if not isinstance(result_data, Mapping):
         return []
-    output = result_data.get("output") or {}
-    citations = output.get("field_citations") if isinstance(output, dict) else None
+    output = result_data.get("output")
+    citations = output.get("field_citations") if isinstance(output, Mapping) else None
     if not isinstance(citations, list):
         return []
 
     annotations: list[dict[str, Any]] = []
     for citation in citations:
-        if not isinstance(citation, dict):
+        if not isinstance(citation, Mapping):
             continue
         field_path = citation.get("field_path")
         page = citation.get("page")
-        bbox = citation.get("bbox")
+        raw_bbox = citation.get("bbox")
         if not field_path or page is None:
             continue
-        has_bbox = isinstance(bbox, list) and len(bbox) >= 4
-        if require_bbox and not has_bbox:
+        bbox = raw_bbox if isinstance(raw_bbox, list) and len(raw_bbox) >= 4 else None
+        if require_bbox and bbox is None:
             continue
         entry: dict[str, Any] = {
             "fieldPath": str(field_path),
             "page": int(page),
         }
-        if has_bbox:
+        if bbox is not None:
             entry["bbox"] = [float(v) for v in bbox[:4]]
         if include_reference_text:
             reference_text = citation.get("reference_text")
@@ -57,7 +58,7 @@ def load_pred_grounding_citations(
 
 
 def load_gt_grounding_annotations(
-    test_data: dict[str, Any] | None,
+    test_data: Mapping[str, object] | None,
     *,
     include_verified: bool = True,
     include_quote: bool = True,
@@ -66,18 +67,18 @@ def load_gt_grounding_annotations(
 
     Only evidence entries with both ``page`` and a 4+ float ``bbox`` are kept.
     """
-    if not test_data:
+    if not isinstance(test_data, Mapping):
         return []
 
     annotations: list[dict[str, Any]] = []
 
-    def _append_from_rule(field_path: str, rule: dict[str, Any]) -> None:
+    def _append_from_rule(field_path: str, rule: Mapping[str, Any]) -> None:
         verified = bool(rule.get("verified", False))
         entries = rule.get("evidence")
         if entries is None:
             return
         for evidence in entries:
-            if not isinstance(evidence, dict):
+            if not isinstance(evidence, Mapping):
                 continue
             page = evidence.get("page")
             bbox = evidence.get("bbox")
@@ -94,16 +95,16 @@ def load_gt_grounding_annotations(
                 entry["quote"] = evidence.get("quote")
             annotations.append(entry)
 
-    field_rules = test_data.get("_field_rules") or {}
-    if isinstance(field_rules, dict):
+    field_rules = test_data.get("_field_rules")
+    if isinstance(field_rules, Mapping):
         for field_path, rule in field_rules.items():
-            if isinstance(rule, dict):
+            if isinstance(rule, Mapping):
                 _append_from_rule(str(field_path), rule)
 
-    test_rules = test_data.get("test_rules") or []
+    test_rules = test_data.get("test_rules")
     if isinstance(test_rules, list):
         for rule in test_rules:
-            if not isinstance(rule, dict):
+            if not isinstance(rule, Mapping):
                 continue
             rule_type = rule.get("type")
             if rule_type not in (None, "extract_field"):

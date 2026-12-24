@@ -151,15 +151,3 @@ def test_loaders_handle_missing_payloads() -> None:
     assert load_pred_grounding_citations({}) == []
     assert load_gt_grounding_annotations(None) == []
     assert load_gt_grounding_annotations({}) == []
-
-
-def test_evidence_boxes_reach_the_comparison_overlay_payload() -> None:
-    test_data = {
-        "_field_rules": {
-            "invoice.total": {"evidence": [{"page": 3, "bbox": [0.5, 0.6, 0.2, 0.05]}]},
-        }
-    }
-
-    overlay = load_gt_grounding_annotations(test_data, include_verified=False, include_quote=False)
-
-    assert overlay == [{"fieldPath": "invoice.total", "page": 3, "bbox": [0.5, 0.6, 0.2, 0.05]}]

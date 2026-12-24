@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,7 +12,7 @@ from extract_bench.analysis.detailed_report import (
     _normalize_grounding_rule,
     _select_grounding_rules,
 )
-from extract_bench.schemas.evaluation import EvaluationSummary
+from extract_bench.schemas.evaluation import EvaluationResult, EvaluationSummary
 
 
 def test_normalize_grounding_rule_maps_keys_and_bboxes() -> None:
@@ -106,3 +107,16 @@ def test_lookup_keys_for_file_stem_only_at_root() -> None:
     keys = _lookup_keys_for_file(file_path, root, suffix=".test.json")
 
     assert keys == ["invoice_001"]
+
+
+def test_non_object_sidecars_leave_other_report_examples_intact(tmp_path: Path) -> None:
+    (tmp_path / "bad.result.json").write_text("null", encoding="utf-8")
+    (tmp_path / "bad.test.json").write_text("[]", encoding="utf-8")
+    (tmp_path / "doc.result.json").write_text('{"output":{"extracted_data":{"n":1}}}', encoding="utf-8")
+    (tmp_path / "doc.test.json").write_text('{"expected_output":{"n":2}}', encoding="utf-8")
+    result = EvaluationResult(test_id="doc", example_id="doc", pipeline_name="p", product_type="extract", success=True)
+    summary = EvaluationSummary(total_examples=1, successful=1, failed=0, skipped=0, per_example_results=[result])
+
+    (example,) = _build_data_blob(summary, output_dir=tmp_path, test_cases_dir=tmp_path)["examples"]
+    assert json.loads(example["predictedOutput"]) == {"n": 1}
+    assert json.loads(example["expectedOutput"]) == {"n": 2}

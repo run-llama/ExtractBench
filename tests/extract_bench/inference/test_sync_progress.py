@@ -9,6 +9,7 @@ import pytest
 from rich.console import Console
 from rich.progress import Progress
 
+from extract_bench.inference import renormalize
 from extract_bench.inference.providers.base import Provider, ProviderPermanentError
 from extract_bench.inference.runner import InferenceRunner
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -188,3 +189,22 @@ def test_sync_progress_context_stops_cleanly_on_keyboard_interrupt(
         assert created[0].live.is_started is False
     finally:
         runner.shutdown()
+
+
+def test_renormalize_counts_unreadable_result_and_finishes_batch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = _FakeProvider()
+    pipeline = _pipeline()
+    monkeypatch.setattr(renormalize, "get_pipeline", lambda name: pipeline)
+    monkeypatch.setattr(renormalize, "create_provider", lambda spec: provider)
+    for name in ("blocked", "valid"):
+        request = InferenceRequest(example_id=name, source_file_path=f"{name}.pdf", product_type=ProductType.EXTRACT)
+        raw = provider.run_inference(pipeline, request)
+        (tmp_path / f"{name}.raw.json").write_text(raw.model_dump_json(), encoding="utf-8")
+    (tmp_path / "blocked.result.json").mkdir()
+
+    assert renormalize.renormalize_results(tmp_path, pipeline.pipeline_name) == 1
+    result = InferenceResult.model_validate_json((tmp_path / "valid.result.json").read_bytes())
+    assert result.request.example_id == "valid"
