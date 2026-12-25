@@ -64,7 +64,7 @@ def test_glm_preserves_stream_before_repair_and_across_attempts(
 
     monkeypatch.setenv("GLM_ZAI_API_KEY", "fixture-zai-key")
     name = model.replace("-", "_").replace(".", "_")
-    pipeline = get_pipeline(f"{name}_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline(f"{name}_extract")
     document = tmp_path / "doc.pdf"
     writer = PdfWriter()
     writer.add_blank_page(width=100, height=100)
@@ -146,7 +146,7 @@ def test_glm_deadline_retains_trace_identity_and_received_bill_without_accepting
     from extract_bench.inference.runner import InferenceRunner
 
     monkeypatch.setenv("GLM_ZAI_API_KEY", "fixture-key")
-    pipeline = get_pipeline("glm_5_4_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline("glm_5_4_extract")
     image = tmp_path / "doc.png"
     image.write_bytes(b"image")
     request = InferenceRequest(
@@ -205,7 +205,7 @@ def test_moonshot_uses_its_own_key_and_full_completion_window(monkeypatch: pytes
         stream = event + _event(None, usage) + b"data: [DONE]\n\n"
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=stream)
 
-    pipeline = get_pipeline("kimi_k3_moonshot_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline("kimi_k3_extract")
     with httpx.Client(transport=httpx.MockTransport(handle)) as client:
         monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=client, **kwargs))
         provider = create_provider(pipeline)
@@ -313,7 +313,7 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
     with httpx.Client(transport=httpx.MockTransport(handle)) as http_client:
         monkeypatch.setenv("MISTRAL_API_KEY", "test-key")
         monkeypatch.setattr(chat_extract, "OpenAI", lambda **kwargs: OpenAI(http_client=http_client, **kwargs))
-        pipeline = get_pipeline(f"mistral_5_{variant}_extract_oneshot_structured_output_file")
+        pipeline = get_pipeline(f"mistral_5_{variant}_extract")
         provider = create_provider(pipeline)
         raw = provider.run_inference(
             pipeline,
@@ -355,8 +355,8 @@ def test_mistral_pipeline_streams_original_pdf_and_prices_cached_usage(
 @pytest.mark.parametrize(
     ("pipeline_name", "key"),
     [
-        ("mistral_5_flash_extract_oneshot_structured_output_file", "MISTRAL_API_KEY"),
-        ("deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file", "DEEPSEEK_API_KEY"),
+        ("mistral_5_flash_extract", "MISTRAL_API_KEY"),
+        ("deepseek_v4_1_flash_extract", "DEEPSEEK_API_KEY"),
     ],
 )
 def test_size_rejection_retries_with_the_full_compressed_pdf(
@@ -549,7 +549,7 @@ def test_deepseek_native_pdf_reuses_paid_upload_and_counts_parse_on_failure(
         return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=event + b"data: [DONE]\n\n")
 
     monkeypatch.setenv("DEEPSEEK_API_KEY", "test")
-    pipeline = get_pipeline("deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline("deepseek_v4_1_flash_extract")
     request = InferenceRequest.model_validate(
         {
             "example_id": "report",
@@ -599,7 +599,7 @@ def test_page_image_route_keeps_jpeg_media_type(
     )
     api = Mock(return_value=chat_stream(answer))
     monkeypatch.setattr(provider._client.chat.completions, "create", api)
-    pipeline = get_pipeline("kimi_k3_moonshot_extract_oneshot_structured_output_file")
+    pipeline = get_pipeline("kimi_k3_extract")
     request = InferenceRequest.model_validate(
         {
             "example_id": "image",

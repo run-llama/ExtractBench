@@ -140,16 +140,19 @@ def test_gemini_direct_returns_normalized_extract_output(
     assert getattr(thinking_level, "value", str(thinking_level)).upper() == "MEDIUM"
 
 
-@pytest.mark.parametrize("mode", ["oneshot_structured_output_file", "twostage_parse_agentic_structured_output_text"])
+@pytest.mark.parametrize(
+    "pipeline_name",
+    ["gemini_3_6_flash_extract", "gemini_3_6_flash_extract_twostage_parse_agentic_structured_output_text"],
+)
 @pytest.mark.parametrize("explicit_limit", [None, 128])
 def test_gemini_requests_only_explicit_output_limits(
     monkeypatch: pytest.MonkeyPatch,
-    mode: str,
+    pipeline_name: str,
     explicit_limit: int | None,
 ) -> None:
     models = _FakeModels()
     _patch_client(monkeypatch, models)
-    pipeline = get_pipeline(f"gemini_3_6_flash_extract_{mode}")
+    pipeline = get_pipeline(pipeline_name)
     config = {**pipeline.config, "api_key": "test"}
     if explicit_limit is not None:
         config["max_tokens"] = explicit_limit

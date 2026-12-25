@@ -76,7 +76,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="openai_gpt_6_astra_reasoning_low_extract_oneshot_structured_output_file",
+            pipeline_name="openai_gpt_6_astra_reasoning_low_extract",
             provider_name="openai_extract",
             config={
                 "model": "gpt-6-astra",
@@ -86,79 +86,66 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
         )
     )
 
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="openai_gpt_5_4_extract_oneshot_structured_output_file",
-            provider_name="openai_extract",
-            config={
-                "model": "gpt-5.4",
-                "additional_properties_false": True,
-            },
+    for model in (
+        "gpt-4.1",
+        "gpt-4.1-mini",
+        "gpt-4.1-nano",
+        "gpt-5-nano",
+        "gpt-5.4",
+        "gpt-5.4-mini",
+        "gpt-5.4-nano",
+        "gpt-5.5",
+        "gpt-5.6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-6.1-sol",
+    ):
+        slug = model.replace("-", "_").replace(".", "_")
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"openai_{slug}_extract",
+                provider_name="openai_extract",
+                config={"model": model, "additional_properties_false": True},
+            )
         )
-    )
+
+    for slug, model, thinking_level in (
+        ("3_flash", "gemini-3-flash-preview", "low"),
+        ("3_1_flash_lite", "gemini-3.1-flash-lite-preview", None),
+        ("3_1_pro", "gemini-3.1-pro-preview", None),
+        ("3_5_flash", "gemini-3.5-flash", "low"),
+        ("3_6_flash", "gemini-3.6-flash", "medium"),
+        ("3_7_flash", "gemini-3.7-flash", "medium"),
+        ("3_8_flash", "gemini-3.8-flash", "low"),
+    ):
+        gemini_config: dict[str, Any] = {"model": model, "additional_properties_false": True}
+        if thinking_level is not None:
+            gemini_config["thinking_level"] = thinking_level
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"gemini_{slug}_extract",
+                provider_name="gemini_extract",
+                config=gemini_config,
+            )
+        )
+
+    for slug, model in (("sonnet_4_6", "claude-sonnet-4-6"), ("opus_4_8", "claude-opus-4-8")):
+        register_fn(
+            _pipeline_spec(
+                pipeline_name=f"anthropic_{slug}_extract",
+                provider_name="anthropic_extract",
+                config={
+                    "model": model,
+                    "additional_properties_false": True,
+                    "all_properties_required": True,
+                    "max_tokens": 32_768,
+                },
+            )
+        )
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="openai_gpt_5_4_nano_extract_oneshot_structured_output_file",
-            provider_name="openai_extract",
-            config={
-                "model": "gpt-5.4-nano",
-                "additional_properties_false": True,
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_5_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.5-flash",
-                "additional_properties_false": True,
-                "thinking_level": "low",
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_6_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.6-flash",
-                "additional_properties_false": True,
-                "thinking_level": "medium",
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_7_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.7-flash",
-                "additional_properties_false": True,
-                "thinking_level": "medium",
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_3_8_flash_extract_oneshot_structured_output_file",
-            provider_name="gemini_extract",
-            config={
-                "model": "gemini-3.8-flash",
-                "additional_properties_false": True,
-                "thinking_level": "low",
-            },
-        )
-    )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="anthropic_haiku_4_5_extract_oneshot_structured_output_file",
+            pipeline_name="anthropic_haiku_4_5_extract",
             provider_name="anthropic_extract",
             config={
                 "model": "claude-haiku-4-5-20251001",
@@ -171,7 +158,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     for family in ("opus", "sonnet"):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"anthropic_{family}_5_6_extract_oneshot_structured_output_file",
+                pipeline_name=f"anthropic_{family}_5_6_extract",
                 provider_name="anthropic_extract",
                 config={
                     "model": f"claude-{family}-5-6",
@@ -190,7 +177,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # response_format=json_object with the schema in the prompt.
     register_fn(
         _pipeline_spec(
-            pipeline_name="glm_5_3_flash_extract_oneshot_structured_output_file",
+            pipeline_name="glm_5_3_flash_extract",
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.3-flash",
@@ -202,7 +189,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="glm_5_4_extract_oneshot_structured_output_file",
+            pipeline_name="glm_5_4_extract",
             provider_name="glm_zai_extract",
             config={
                 "model": "glm-5.4",
@@ -219,7 +206,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     for _variant in ("flash", "nano"):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"mistral_5_{_variant}_extract_oneshot_structured_output_file",
+                pipeline_name=f"mistral_5_{_variant}_extract",
                 provider_name="mistral_extract",
                 config={
                     "model": f"mistral-5-0-{_variant}",
@@ -230,7 +217,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     register_fn(
         _pipeline_spec(
-            pipeline_name="deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file",
+            pipeline_name="deepseek_v4_1_flash_extract",
             provider_name="deepseek_pdf_extract",
             config={
                 "model": "deepseek-flash",
@@ -243,7 +230,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # =========================================================================
     # Two-stage baselines (LlamaParse agentic markdown -> text extract)
     # =========================================================================
-    # Same models and structured-output settings as the *_oneshot_*_file
+    # Same models and structured-output settings as the one-shot
     # pipelines above, but the model receives per-page parsed markdown as text
     # instead of the uploaded/inlined file. cost_usd totals parse + extract,
     # with parse_cost_usd / extract_cost_usd breakdowns.
@@ -772,7 +759,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     ):
         register_fn(
             _pipeline_spec(
-                pipeline_name=f"{prefix}_vllm_extract_oneshot_structured_output_file",
+                pipeline_name=f"{prefix}_vllm_extract",
                 provider_name="vllm_extract",
                 config={
                     "model": model,
@@ -787,7 +774,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # Moonshot's file-extract returns text for a second stage. Use page images for one-shot vision.
     register_fn(
         _pipeline_spec(
-            pipeline_name="kimi_k3_moonshot_extract_oneshot_structured_output_file",
+            pipeline_name="kimi_k3_extract",
             provider_name="kimi_moonshot_extract",
             config={"model": "kimi-k3", "reasoning_effort": "max", "additional_properties_false": True},
         )

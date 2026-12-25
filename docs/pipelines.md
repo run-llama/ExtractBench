@@ -15,6 +15,14 @@ pipelines. Use `runners` for all providers. Page-image pipelines also need Poppl
 
 ## Extract Pipelines (ExtractBench)
 
+Default one-shot pipelines end in `_extract`. Historical results retain the longer
+`_extract_oneshot_structured_output_file` suffix. For new runs, shorten that suffix
+to `_extract` and drop `_moonshot` for Kimi K3 or `_native_pdf` for DeepSeek V4.1 Flash.
+The current DeepSeek pipeline accepts native PDFs. Historical page-image runs used
+a different input format.
+When re-normalizing a saved run with a matching configuration, pass the current ID
+using `extract-bench inference renormalize <output_dir> --pipeline_name=<current_id>`.
+
 Extraction pipelines run per split over the ExtractBench dataset:
 
 ```bash
@@ -27,20 +35,28 @@ uv run extract-bench run <pipeline_name>
 | `llamaextract_cost_effective` / `llamaextract_agentic` | LlamaExtract V2 API | Extract v2.6 with citations enabled (`LLAMA_CLOUD_API_KEY`) |
 | `llamaextract_agentic_plus` | LlamaExtract V2 API | Extract v2.6, citations enabled |
 | `llamaextract_agentic_plus_max_effort` | LlamaExtract V2 API | Agentic Plus with `effort=max`, `latest`, citations and confidence scores enabled |
-| `openai_gpt_5_4_extract_oneshot_structured_output_file` (+ `_nano`) | OpenAI Responses | one-shot structured output over the uploaded file |
-| `openai_gpt_6_astra_reasoning_low_extract_oneshot_structured_output_file` | OpenAI Responses | one-shot structured output over the uploaded file (reasoning: low) |
-| `gemini_3_5_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
-| `gemini_3_6_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
-| `gemini_3_7_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: medium) |
-| `gemini_3_8_flash_extract_oneshot_structured_output_file` | Gemini | one-shot structured output (thinking: low) |
-| `anthropic_opus_5_6_extract_oneshot_structured_output_file` / `anthropic_sonnet_5_6_extract_oneshot_structured_output_file` | Anthropic | native PDF, streamed JSON schema output, medium effort, 128,000 output tokens |
-| `anthropic_haiku_4_5_extract_oneshot_structured_output_file` | Anthropic | one-shot structured output |
-| `glm_5_3_flash_extract_oneshot_structured_output_file` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
-| `glm_5_4_extract_oneshot_structured_output_file` | GLM (Z.ai) | native PDF, JSON object, [default reasoning effort](https://docs.z.ai/api-reference/llm/chat-completion) (`max`), `GLM_ZAI_API_KEY` |
-| `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY`. |
-| `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY`. |
+| `openai_gpt_4_1_extract` / `openai_gpt_4_1_mini_extract` / `openai_gpt_4_1_nano_extract` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_nano_extract` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_4_extract` / `openai_gpt_5_4_mini_extract` / `openai_gpt_5_4_nano_extract` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_5_extract` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_5_6_luna_extract` / `openai_gpt_5_6_sol_extract` / `openai_gpt_5_6_terra_extract` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_6_1_sol_extract` | OpenAI Responses | structured output over the uploaded file |
+| `openai_gpt_6_astra_reasoning_low_extract` | OpenAI Responses | one-shot structured output over the uploaded file (reasoning: low) |
+| `gemini_3_flash_extract` | Gemini | Flash preview, low thinking |
+| `gemini_3_1_flash_lite_extract` / `gemini_3_1_pro_extract` | Gemini | Flash Lite and Pro preview IDs, default thinking |
+| `gemini_3_5_flash_extract` | Gemini | one-shot structured output (thinking: low) |
+| `gemini_3_6_flash_extract` | Gemini | one-shot structured output (thinking: medium) |
+| `gemini_3_7_flash_extract` | Gemini | one-shot structured output (thinking: medium) |
+| `gemini_3_8_flash_extract` | Gemini | one-shot structured output (thinking: low) |
+| `anthropic_sonnet_4_6_extract` / `anthropic_opus_4_8_extract` | Anthropic | native PDF, structured output, 32,768 output tokens |
+| `anthropic_opus_5_6_extract` / `anthropic_sonnet_5_6_extract` | Anthropic | native PDF, streamed JSON schema output, medium effort, 128,000 output tokens |
+| `anthropic_haiku_4_5_extract` | Anthropic | one-shot structured output |
+| `glm_5_3_flash_extract` | GLM (z.ai) | one-shot structured output over the file, json_object mode; uses `GLM_ZAI_API_KEY` |
+| `glm_5_4_extract` | GLM (Z.ai) | native PDF, JSON object, [default reasoning effort](https://docs.z.ai/api-reference/llm/chat-completion) (`max`), `GLM_ZAI_API_KEY` |
+| `mistral_5_flash_extract` / `mistral_5_nano_extract` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY`. |
+| `deepseek_v4_1_flash_extract` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY`. |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
-| `kimi_k3_moonshot_extract_oneshot_structured_output_file` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
+| `kimi_k3_extract` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
 | `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
 | `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
 | `agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Antigravity CLI 1.5.9 | Hydrogen high thinking with page/box citations, same prompt as Gemini CLI; [setup](#coding-agent-setup) |
@@ -76,24 +92,24 @@ uv run extract-bench run <pipeline_name>
 | `datalab_extract_accurate` | Datalab Lumen Extract | Accurate mode with source citations and inline per-field confidence from 0 to 1 |
 | `pulse_schema_non_effort` / `pulse_schema_effort` | Pulse | Pulse API v2: `/parse` with Ultra 2 and word boxes, then `/extract` with effort low/high (`PULSE_API_KEY`) |
 | `lift_extract` | Self-hosted lift SDK | requires `LIFT_ENDPOINT_URL` |
-| `qwen3_6_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.6-35B-A3B-FP8, json_object mode; requires `QWEN35_SERVER_URL` |
-| `gemma4_26b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-26B-A4B, json_object mode; requires `GEMMA4_SERVER_URL` |
-| `nuextract_2_8b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | NuExtract-2.0-8B, json_object mode; requires `NUEXTRACT2_SERVER_URL` |
-| `internvl3_5_8b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | InternVL3.5-8B, json_object mode; requires `INTERNVL35_8B_SERVER_URL` |
-| `internvl3_5_14b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | InternVL3.5-14B, json_object mode; requires `INTERNVL35_14B_SERVER_URL` |
-| `minicpm_v_4_5_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | MiniCPM-V-4.5, json_object mode; requires `MINICPM_V_SERVER_URL` |
-| `qwen3_5_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-35B-A3B-FP8, json_object mode; requires `QWEN3_5_35B_SERVER_URL` |
-| `qwen3_5_9b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-9B, json_object mode; requires `QWEN3_5_9B_SERVER_URL` |
-| `gemma4_e4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-E4B, json_object mode; requires `GEMMA4_E4B_SERVER_URL` |
-| `gemma4_e2b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-E2B, json_object mode; requires `GEMMA4_E2B_SERVER_URL` |
-| `kimi_vl_a3b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Kimi-VL-A3B-Instruct, json_object mode; requires `KIMI_VL_SERVER_URL` |
-| `glm_4_6v_flash_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | GLM-4.6V-Flash, json_object mode; requires `GLM_4_6V_SERVER_URL` |
-| `qwen3_8_27b_fp8_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.8-27B-FP8, json_object mode; requires `QWEN3_8_27B_SERVER_URL` |
-| `qwen3_8_flash_next_fp8_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.8-Flash-Next-FP8, json_object mode; requires `QWEN3_8_FLASH_NEXT_SERVER_URL` |
-| `qwen3_5_2b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-2B, json_object mode; requires `QWEN3_5_2B_SERVER_URL` |
-| `qwen3_5_0_8b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-0.8B, json_object mode; requires `QWEN3_5_0_8B_SERVER_URL` |
-| `gemma4_12b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-12B, json_object mode; requires `GEMMA4_12B_SERVER_URL` |
-| `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
+| `qwen3_6_35b_a3b_fp8_vllm_extract` | Self-hosted vLLM | Qwen3.6-35B-A3B-FP8, json_object mode; requires `QWEN35_SERVER_URL` |
+| `gemma4_26b_vllm_extract` | Self-hosted vLLM | Gemma-4-26B-A4B, json_object mode; requires `GEMMA4_SERVER_URL` |
+| `nuextract_2_8b_vllm_extract` | Self-hosted vLLM | NuExtract-2.0-8B, json_object mode; requires `NUEXTRACT2_SERVER_URL` |
+| `internvl3_5_8b_vllm_extract` | Self-hosted vLLM | InternVL3.5-8B, json_object mode; requires `INTERNVL35_8B_SERVER_URL` |
+| `internvl3_5_14b_vllm_extract` | Self-hosted vLLM | InternVL3.5-14B, json_object mode; requires `INTERNVL35_14B_SERVER_URL` |
+| `minicpm_v_4_5_vllm_extract` | Self-hosted vLLM | MiniCPM-V-4.5, json_object mode; requires `MINICPM_V_SERVER_URL` |
+| `qwen3_5_35b_a3b_fp8_vllm_extract` | Self-hosted vLLM | Qwen3.5-35B-A3B-FP8, json_object mode; requires `QWEN3_5_35B_SERVER_URL` |
+| `qwen3_5_9b_vllm_extract` | Self-hosted vLLM | Qwen3.5-9B, json_object mode; requires `QWEN3_5_9B_SERVER_URL` |
+| `gemma4_e4b_vllm_extract` | Self-hosted vLLM | Gemma-4-E4B, json_object mode; requires `GEMMA4_E4B_SERVER_URL` |
+| `gemma4_e2b_vllm_extract` | Self-hosted vLLM | Gemma-4-E2B, json_object mode; requires `GEMMA4_E2B_SERVER_URL` |
+| `kimi_vl_a3b_vllm_extract` | Self-hosted vLLM | Kimi-VL-A3B-Instruct, json_object mode; requires `KIMI_VL_SERVER_URL` |
+| `glm_4_6v_flash_vllm_extract` | Self-hosted vLLM | GLM-4.6V-Flash, json_object mode; requires `GLM_4_6V_SERVER_URL` |
+| `qwen3_8_27b_fp8_vllm_extract` | Self-hosted vLLM | Qwen3.8-27B-FP8, json_object mode; requires `QWEN3_8_27B_SERVER_URL` |
+| `qwen3_8_flash_next_fp8_vllm_extract` | Self-hosted vLLM | Qwen3.8-Flash-Next-FP8, json_object mode; requires `QWEN3_8_FLASH_NEXT_SERVER_URL` |
+| `qwen3_5_2b_vllm_extract` | Self-hosted vLLM | Qwen3.5-2B, json_object mode; requires `QWEN3_5_2B_SERVER_URL` |
+| `qwen3_5_0_8b_vllm_extract` | Self-hosted vLLM | Qwen3.5-0.8B, json_object mode; requires `QWEN3_5_0_8B_SERVER_URL` |
+| `gemma4_12b_vllm_extract` | Self-hosted vLLM | Gemma-4-12B, json_object mode; requires `GEMMA4_12B_SERVER_URL` |
+| `qwen3_5_4b_vllm_extract` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
 ### Direct model API conventions

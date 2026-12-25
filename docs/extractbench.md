@@ -73,12 +73,12 @@ The 14 paper baselines and their pipeline names:
 | `datalab_extract_balanced` | Datalab Balanced |
 | `codex_code_extract_gpt_5_5_low` | Codex (GPT-5.5) |
 | `claude_code_extract_opus_4_8` | Claude Code (Opus 4.8) |
-| `qwen3_6_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file` | Qwen3.6 35B (self-hosted) |
-| `gemma4_26b_vllm_extract_oneshot_structured_output_file` | Gemma4 26B (self-hosted) |
+| `qwen3_6_35b_a3b_fp8_vllm_extract` | Qwen3.6 35B (self-hosted) |
+| `gemma4_26b_vllm_extract` | Gemma4 26B (self-hosted) |
 | `nuextract3_extract` | NuExtract3 (self-hosted) |
 | `lift_extract` | Lift Datalab 9B (self-hosted) |
-| `gemini_3_5_flash_extract_oneshot_structured_output_file` | Google Gemini 3.5 Flash |
-| `openai_gpt_5_4_nano_extract_oneshot_structured_output_file` | OpenAI GPT-5.4 Nano |
+| `gemini_3_5_flash_extract` | Google Gemini 3.5 Flash |
+| `openai_gpt_5_4_nano_extract` | OpenAI GPT-5.4 Nano |
 
 The four self-hosted pipelines need an endpoint you run yourself; see [.env.example](../.env.example). Other configurations of the same systems are registered too (`reducto_extract`, `extend_extract`, `codex_code_extract_gpt_5_5_high`, the two-stage parse baselines, and more). Run `uv run extract-bench pipelines` for the full roster, or see [pipelines.md](pipelines.md).
 

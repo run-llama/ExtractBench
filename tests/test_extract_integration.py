@@ -177,19 +177,19 @@ def test_public_extract_pipelines_registered() -> None:
     assert llamaextract.config["cite_sources"] is True
     assert "use_staging" not in llamaextract.config
 
-    openai_oneshot = get_pipeline("openai_gpt_5_4_extract_oneshot_structured_output_file")
+    openai_oneshot = get_pipeline("openai_gpt_5_4_extract")
     assert openai_oneshot.provider_name == "openai_extract"
     assert openai_oneshot.config["model"] == "gpt-5.4"
 
-    gemini_3_5 = get_pipeline("gemini_3_5_flash_extract_oneshot_structured_output_file")
+    gemini_3_5 = get_pipeline("gemini_3_5_flash_extract")
     assert gemini_3_5.provider_name == "gemini_extract"
 
-    gemini_3_6 = get_pipeline("gemini_3_6_flash_extract_oneshot_structured_output_file")
+    gemini_3_6 = get_pipeline("gemini_3_6_flash_extract")
     assert gemini_3_6.provider_name == "gemini_extract"
     assert gemini_3_6.config["model"] == "gemini-3.6-flash"
     assert gemini_3_6.config["thinking_level"] == "medium"
 
-    gemini_3_7 = get_pipeline("gemini_3_7_flash_extract_oneshot_structured_output_file")
+    gemini_3_7 = get_pipeline("gemini_3_7_flash_extract")
     assert gemini_3_7.provider_name == "gemini_extract"
     assert gemini_3_7.config["model"] == "gemini-3.7-flash"
     assert gemini_3_7.config["thinking_level"] == "medium"
