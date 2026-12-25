@@ -36,7 +36,7 @@ dependencies = [
     "python-dateutil>=2.9.0",
     "python-dotenv>=1.0.0",
     "rapidfuzz>=3.0.0",
-    "requests>=2.31.0",
+    "requests>=2.34.2",
     "rich>=13.7.0",
     "scipy>=1.16.3",
 ]
@@ -115,7 +115,6 @@ dev = [
     "pytest>=8.0.0",
     "ruff>=0.14.5",
     "scipy-stubs>=1.18.1.2",
-    "types-requests>=2.33.0.20261030",
 ]
 
 [project.urls]
