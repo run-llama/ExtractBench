@@ -707,7 +707,7 @@ class EvaluationRunner:
 
         # Stamp tags from test cases onto evaluation results
         for result in evaluation_results:
-            tc = test_cases_dict.get(result.test_id)  # type: ignore[assignment]
+            tc = test_cases_dict.get(result.test_id)
             if tc is not None:
                 result.tags = list(tc.tags)
 
