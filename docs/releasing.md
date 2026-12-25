@@ -25,8 +25,9 @@ traced to the code that produced them.
 3. Refresh the lockfile and run the checks:
    ```bash
    uv lock
-   uv sync --extra runners --extra fast --extra dev
+   uv sync --locked --extra runners --extra dev --extra omniextractbench
    uv run ruff check src tests && uv run ruff format --check src tests
+   uv run --no-sync --with harbor==0.24.0 python -m mypy src scripts
    uv run pytest -q
    uv build
    ```
