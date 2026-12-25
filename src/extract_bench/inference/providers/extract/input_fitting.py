@@ -15,7 +15,7 @@ from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import ProviderError, ProviderPermanentError
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
 
-# Native files, parsed markdown, or one base64 PNG per page.
+# Native files or one base64 PNG per page.
 _Schema = dict[str, Any]
 
 # Keep the same reduction schedule across hosted and self-hosted models.
@@ -23,7 +23,6 @@ _MAX_DOWNSCALE_ROUNDS = 4
 _DROP_BEFORE_SCALE_PAGES = 16
 _HUGE_SCHEMA_CHARS = 100_000
 _MAX_SCHEMA_PRUNE_ROUNDS = 12
-_PAGE_MARKER = re.compile(r"(?m)^<!-- Page [0-9]+ -->$")
 _PAGE_LIMIT = re.compile(
     r"(?:at most|maximum of|up to|more than|limit of) (\d+) (?:image|page)"
     r"|limit the number of images per conversation to (\d+)",
@@ -201,7 +200,7 @@ def _keep(count: int, limit: int | None) -> int:
     return count * 3 // 4
 
 
-def fit_input[Source: (Path, str, list[str])](
+def fit_input[Source: (Path, list[str])](
     schema: _Schema,
     source: Source,
     send: Callable[[_Schema, Source, bool], dict[str, Any]],
@@ -214,7 +213,7 @@ def fit_input[Source: (Path, str, list[str])](
 ) -> dict[str, Any]:
     """Compress oversized PDFs within the request budget, then fit rejected input."""
     budget = execution_budget()
-    current: Path | str | list[str] = source
+    current: Path | list[str] = source
     preflight = None
     pdf = source if isinstance(source, Path) and source.suffix.lower() == ".pdf" else None
     compact = False
@@ -282,22 +281,7 @@ def fit_input[Source: (Path, str, list[str])](
                             prune_rounds += 1
                             continue
 
-                if isinstance(current, str):
-                    markers = list(_PAGE_MARKER.finditer(current))
-                    count = len(markers)
-                    if count > 1:
-                        pages_sent = _keep(count, limit)
-                        dropped += count - pages_sent
-                        current = current[: markers[pages_sent].start()].rstrip()
-                    elif len(current) > 1 and limit is None:
-                        # With no further page boundary, retain a prefix of the page body.
-                        start = markers[0].end() if count == 1 else 0
-                        if len(current[start:].strip()) <= 1:
-                            raise
-                        current = current[: start + (len(current) - start) * 3 // 4].rstrip()
-                    else:
-                        raise
-                elif isinstance(current, list):
+                if isinstance(current, list):
                     count = len(current)
                     if limit is None and count <= _DROP_BEFORE_SCALE_PAGES and scale_rounds < _MAX_DOWNSCALE_ROUNDS:
                         smaller_pages = [base64.b64encode(_resize(base64.b64decode(page))).decode() for page in current]
@@ -351,9 +335,7 @@ def fit_input[Source: (Path, str, list[str])](
         )
         if pages_sent is not None:
             result["pages_sent"] = pages_sent
-        if isinstance(current, str) and isinstance(source, str):
-            result["characters_truncated"] = len(source) - len(current)
-        if dropped > 0 or scale_rounds > 0 or prune_rounds > 0 or result.get("characters_truncated", 0) > 0:
+        if dropped > 0 or scale_rounds > 0 or prune_rounds > 0:
             result["truncated"] = True
     return result
 

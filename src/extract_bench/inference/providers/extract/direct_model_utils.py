@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import copy
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from pypdf import PdfReader
-
 from extract_bench.inference.limits import ExecutionBudget
-from extract_bench.inference.providers.base import ProviderPermanentError
+from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
@@ -40,6 +39,11 @@ DEFAULT_USER_INSTRUCTION = (
     "the document - do not collapse rows or return an empty list when rows are "
     "present."
 )
+
+
+def require_file_input(config: Mapping[str, object]) -> None:
+    if config.get("input_mode", "file") != "file":
+        raise ProviderConfigError("This provider only supports file input. Use TwoStageExtractProvider for text.")
 
 
 def enforce_response_deadline(budget: ExecutionBudget) -> None:
@@ -121,6 +125,8 @@ def page_count(source_path: Path) -> int:
     """Return the direct-extract page count for an image/PDF source."""
     if source_path.suffix.lower() in IMAGE_EXTENSIONS:
         return 1
+    from pypdf import PdfReader
+
     try:
         return len(PdfReader(str(source_path)).pages)
     except Exception:  # noqa: BLE001 - optional page counting runs after a paid response

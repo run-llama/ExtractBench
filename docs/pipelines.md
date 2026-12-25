@@ -9,8 +9,8 @@ pip install "llama-extract-bench[openai-gpt]"
 uv sync --extra openai-gpt
 ```
 
-The same extra covers all model versions and settings for a provider, including its two-stage
-pipelines. Use `runners` for all providers. Page-image pipelines also need Poppler on your
+The same extra covers all model versions and settings for a provider.
+Use `runners` for all providers. Page-image pipelines also need Poppler on your
 `PATH`. Coding agents require [additional setup](#coding-agent-setup).
 
 ## Extract Pipelines (ExtractBench)
@@ -39,7 +39,6 @@ uv run extract-bench run <pipeline_name>
 | `glm_5_4_extract_oneshot_structured_output_file` | GLM (Z.ai) | native PDF, JSON object, [default reasoning effort](https://docs.z.ai/api-reference/llm/chat-completion) (`max`), `GLM_ZAI_API_KEY` |
 | `mistral_5_flash_extract_oneshot_structured_output_file` / `mistral_5_nano_extract_oneshot_structured_output_file` | Mistral API | streamed structured output over the full PDF via [Document QnA](https://docs.mistral.ai/studio/document-processing/document-qna), with default reasoning. Requires `MISTRAL_API_KEY`. |
 | `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY`. |
-| `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `kimi_k3_moonshot_extract_oneshot_structured_output_file` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
 | `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
 | `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
@@ -131,9 +130,68 @@ when they contain document data.
 
 Direct model pipelines try the full configured input first. The first answer is final, even at a token limit. Local JSON repair can close an unfinished string using only the characters returned. It drops an unterminated numeric literal because missing digits can change its magnitude. The scorer compares recovered values against the full reference.
 
-After a size rejection, adapters use any reported output headroom before reducing the input. Depending on the input format they can compact or prune very large schemas, downscale images, or drop trailing pages. Two-stage pipelines reuse parsed text and can shorten the final remaining page. NuExtract3 drops trailing pages to fit image or context limits. The raw result records input reductions.
+After a size rejection, adapters use any reported output headroom before reducing the input. Depending on the input format they can compact or prune very large schemas, downscale images, or drop trailing pages. NuExtract3 drops trailing pages to fit image or context limits. The raw result records input reductions.
 
 The runner controls transient retries, including rate limits. All attempts share the document deadline.
+
+## Two-stage extraction
+
+Use `TwoStageExtractProvider` directly in Python. The parser returns one Markdown string per
+page, including blank pages. The extractor receives the joined Markdown with one-based
+`<!-- Page N -->` markers and the request's JSON Schema. This offline example reads a
+two-page text file and uses a local rule in place of an LLM.
+
+```python
+from collections.abc import Mapping
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from extract_bench.inference.providers.extract.two_stage import (
+    Extraction,
+    ParsedDocument,
+    TwoStageExtractProvider,
+)
+from extract_bench.schemas.pipeline import PipelineSpec
+from extract_bench.schemas.pipeline_io import InferenceRequest
+from extract_bench.schemas.product import ProductType
+
+
+def parse(path: Path) -> ParsedDocument:
+    pages = path.read_text(encoding="utf-8").split("\f")
+    return ParsedDocument(pages, cost_usd=0.0)
+
+
+def extract(text: str, schema: Mapping[str, object]) -> Extraction:
+    fields = dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
+    properties = schema["properties"]
+    assert isinstance(properties, Mapping)
+    return Extraction({key: fields.get(key) for key in properties}, cost_usd=0.0)
+
+
+provider = TwoStageExtractProvider(parse, extract)
+pipeline = PipelineSpec(
+    pipeline_name="text_form_v1",
+    provider_name=provider.provider_name,
+    product_type=ProductType.EXTRACT,
+)
+with TemporaryDirectory() as directory:
+    path = Path(directory) / "form.txt"
+    path.write_text("Invoice\fnumber=INV-42", encoding="utf-8")
+    request = InferenceRequest(
+        example_id="form",
+        source_file_path=str(path),
+        product_type=ProductType.EXTRACT,
+        schema_override={"type": "object", "properties": {"number": {"type": "string"}}},
+    )
+    result = provider.run_inference_normalized(pipeline, request)
+    print(result.output.extracted_data)  # {'number': 'INV-42'}
+```
+
+For a benchmark run, pass the provider and pipeline to `InferenceRunner`. Give each parser
+and model combination a distinct pipeline name. The callbacks handle input limits, SDK
+timeouts and retries. Return each stage's cost in USD (`None` for unknown, `0.0` for free)
+and any `field_citations` with the extraction. The runner retains completed stage charges
+on failure. A partial cost remains marked incomplete.
 
 ## Setup
 

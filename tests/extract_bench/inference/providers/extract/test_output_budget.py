@@ -348,45 +348,6 @@ def test_claude_retries_only_transient_interruptions_before_output_and_retains_i
         assert bill[COMPLETE] is False
 
 
-def test_text_rejection_reuses_parse_and_remaining_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    pytest.importorskip("anthropic")
-
-    from extract_bench.inference.limits import ExecutionBudget
-    from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
-    from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText, render_paged_markdown
-    from extract_bench.schemas.pipeline_io import InferenceRequest
-
-    pipeline = get_pipeline("anthropic_haiku_4_5_extract_twostage_parse_agentic_structured_output_text")
-    provider = AnthropicDirectExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
-    source = tmp_path / "doc.pdf"
-    source.touch()
-    text = render_paged_markdown([(1, "alpha"), (2, "beta")])
-    parse = Mock(return_value=ParsedDocumentText(text, 2, 0.5))
-    assert provider._parse_text_source is not None
-    monkeypatch.setattr(provider._parse_text_source, "parse", parse)
-    response = SimpleNamespace(stop_reason="end_turn", parsed_output={"a": "A"}, usage=None)
-    api = Mock(side_effect=[RuntimeError("Input token count exceeds the maximum"), response])
-    monkeypatch.setattr(provider._client.messages, "create", api)
-    with ExecutionBudget(30).activate():
-        raw = provider.run_inference(
-            pipeline,
-            InferenceRequest(
-                example_id="doc",
-                product_type=ProductType.EXTRACT,
-                source_file_path=str(source),
-                schema_override={"type": "object"},
-            ),
-        ).raw_output
-    assert parse.call_count == 1
-    first, second = [call.kwargs for call in api.call_args_list]
-    assert text == first["messages"][0]["content"][0]["text"]
-    remaining = second["messages"][0]["content"][0]["text"]
-    assert "alpha" in remaining and "beta" not in remaining
-    assert 0 < second["timeout"].read <= first["timeout"].read <= 30
-    assert raw["pages_truncated"] == 1
-    assert raw["parsed_text"] == text
-
-
 @pytest.mark.parametrize("status", [400, 429, 503])
 def test_sdk_does_not_retry_or_shrink_on_non_size_errors(tmp_path: Path, status: int) -> None:
     import httpx2 as httpx

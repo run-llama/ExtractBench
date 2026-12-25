@@ -167,68 +167,6 @@ class _FakeParseSource:
         return self.parsed
 
 
-def test_openai_responses_parsed_text_mode_sends_text_and_totals_parse_cost(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText
-
-    source = tmp_path / "invoice.pdf"
-    source.write_bytes(b"not-a-real-pdf")
-    fake_responses = _FakeResponses()
-    fake_files = _FakeFiles()
-    monkeypatch.setattr(
-        openai_responses,
-        "OpenAI",
-        lambda **kwargs: SimpleNamespace(responses=fake_responses, files=fake_files),
-    )
-    fake_parse = _FakeParseSource(
-        ParsedDocumentText(
-            text="<!-- Page 1 -->\n\n# Invoice INV-001",
-            num_pages=3,
-            parse_cost_usd=0.0375,
-            metadata={"type": "llamaparse", "tier": "agentic"},
-        )
-    )
-    monkeypatch.setattr(openai_responses, "create_parse_text_source", lambda cfg: fake_parse)
-
-    provider = openai_responses.OpenAIResponsesExtractProvider(
-        "openai_extract",
-        {
-            "api_key": "test-key",
-            "model": "gpt-5.4",
-            "input_mode": "parsed_text",
-            "parse_source": {"tier": "agentic"},
-        },
-    )
-    pipeline = PipelineSpec(
-        pipeline_name="openai_gpt_5_4_extract_twostage_parse_agentic_structured_output_text",
-        provider_name="openai_extract",
-        product_type=ProductType.EXTRACT,
-        config={},
-    )
-    request = InferenceRequest(
-        example_id="example-1",
-        source_file_path=str(source),
-        product_type=ProductType.EXTRACT,
-        schema_override={"type": "object", "properties": {"invoice_number": {"type": "string"}}},
-    )
-    raw = provider.run_inference(pipeline, request)
-
-    # Text input — no Files-API upload even though the source is a PDF.
-    assert fake_files.created == []
-    user_content = fake_responses.calls[0]["input"][1]["content"]
-    assert user_content[0] == {"type": "input_text", "text": "<!-- Page 1 -->\n\n# Invoice INV-001"}
-
-    extract_cost = (1000 * 2.50 + 200 * 15.00) / 1_000_000
-    assert raw.raw_output["extract_cost_usd"] == pytest.approx(extract_cost)
-    assert raw.raw_output["parse_cost_usd"] == pytest.approx(0.0375)
-    assert raw.raw_output["cost_usd"] == pytest.approx(extract_cost + 0.0375)
-    assert raw.raw_output["num_pages"] == 3
-    assert raw.raw_output["parsed_text"] == "<!-- Page 1 -->\n\n# Invoice INV-001"
-    assert raw.raw_output["_config"]["input_mode"] == "parsed_text"
-
-
 def test_recompute_cost_reprices_a_saved_run_from_its_recorded_usage(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
