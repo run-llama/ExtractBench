@@ -643,7 +643,7 @@ class InferenceRunner:
         name = self.pipeline.provider_name
         if name not in PROVIDER_EXTRAS:
             return
-        # Page admission counts every input. Rendering and parsing only run on cache misses.
+        # Page admission counts every input. Rendering only runs on cache misses.
         if self.max_concurrent_pages is not None and find_spec("pypdf") is None:
             raise unavailable_provider_error(name, missing_module="pypdf")
         if self.provider.PAGE_DPI is not None and find_spec("pdf2image") is None:
@@ -652,9 +652,6 @@ class InferenceRunner:
                 for case in test_cases
             ):
                 raise unavailable_provider_error(name, missing_module="pdf2image")
-        if self.pipeline.config.get("input_mode") == "parsed_text" and find_spec("llama_cloud") is None:
-            if any(not self._is_already_processed(case.test_id) for case in test_cases):
-                raise unavailable_provider_error(name, missing_module="llama_cloud")
 
     def _is_already_processed(self, example_id: str) -> bool:
         """Check if a file has already been processed."""

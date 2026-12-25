@@ -1417,7 +1417,6 @@ dependencies = [
 anthropic-claude = [
     { name = "anthropic" },
     { name = "httpx" },
-    { name = "llama-cloud" },
     { name = "pillow" },
     { name = "pypdf", extra = ["crypto"] },
 ]
@@ -1450,7 +1449,6 @@ extend-operator = [
 ]
 google-gemini = [
     { name = "google-genai" },
-    { name = "llama-cloud" },
     { name = "pikepdf" },
     { name = "pillow" },
     { name = "pypdf", extra = ["crypto"] },
@@ -1500,7 +1498,6 @@ omniextractbench = [
     { name = "omni-extract-bench" },
 ]
 openai-gpt = [
-    { name = "llama-cloud" },
     { name = "openai" },
     { name = "pikepdf" },
     { name = "pillow" },
@@ -1582,9 +1579,6 @@ requires-dist = [
     { name = "huggingface-hub", specifier = ">=0.20.0" },
     { name = "landingai-ade", marker = "extra == 'landingai'", specifier = ">=1.18.1" },
     { name = "landingai-ade", marker = "extra == 'runners'", specifier = ">=1.18.1" },
-    { name = "llama-cloud", marker = "extra == 'anthropic-claude'", specifier = ">=1.4.1" },
-    { name = "llama-cloud", marker = "extra == 'google-gemini'", specifier = ">=1.4.1" },
-    { name = "llama-cloud", marker = "extra == 'openai-gpt'", specifier = ">=1.4.1" },
     { name = "llama-cloud", marker = "extra == 'runners'", specifier = ">=1.4.1" },
     { name = "lxml", specifier = ">=5.0.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=2.5.0" },

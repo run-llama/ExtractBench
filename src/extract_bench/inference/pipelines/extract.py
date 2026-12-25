@@ -1,8 +1,7 @@
 """Extract pipelines - structured data extraction from documents.
 
-The registered set covers LlamaExtract tiers, one-shot VLM/LLM APIs, two-stage
-(parse -> text extract) baselines, coding agents, commercial extraction APIs,
-and open-weight pipelines.
+The registered set covers LlamaExtract tiers, one-shot VLM/LLM APIs, coding agents,
+commercial extraction APIs, and open-weight pipelines.
 """
 
 from collections.abc import Callable, Mapping
@@ -239,51 +238,6 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
             },
         )
     )
-
-    # =========================================================================
-    # Two-stage baselines (LlamaParse agentic markdown -> text extract)
-    # =========================================================================
-    # Same models and structured-output settings as the *_oneshot_*_file
-    # pipelines above, but the model receives per-page parsed markdown as text
-    # instead of the uploaded/inlined file. cost_usd totals parse + extract,
-    # with parse_cost_usd / extract_cost_usd breakdowns.
-
-    for _prefix, _provider_name, _model_config in (
-        ("openai_gpt_5_4", "openai_extract", {"model": "gpt-5.4"}),
-        ("openai_gpt_5_4_nano", "openai_extract", {"model": "gpt-5.4-nano"}),
-        ("gemini_3_5_flash", "gemini_extract", {"model": "gemini-3.5-flash", "thinking_level": "low"}),
-        (
-            "gemini_3_6_flash",
-            "gemini_extract",
-            {"model": "gemini-3.6-flash", "thinking_level": "medium"},
-        ),
-        (
-            "gemini_3_7_flash",
-            "gemini_extract",
-            {"model": "gemini-3.7-flash", "thinking_level": "medium"},
-        ),
-        (
-            "anthropic_haiku_4_5",
-            "anthropic_extract",
-            {"model": "claude-haiku-4-5-20251001", "all_properties_required": True},
-        ),
-    ):
-        register_fn(
-            _pipeline_spec(
-                pipeline_name=f"{_prefix}_extract_twostage_parse_agentic_structured_output_text",
-                provider_name=_provider_name,
-                config={
-                    **_model_config,
-                    "additional_properties_false": True,
-                    "input_mode": "parsed_text",
-                    "parse_source": {
-                        "type": "llamaparse",
-                        "tier": "agentic",
-                        "version": "latest",
-                    },
-                },
-            )
-        )
 
     # =========================================================================
     # Coding agents driving extraction (agentic CLI loops)

@@ -194,18 +194,6 @@ def test_public_extract_pipelines_registered() -> None:
     assert gemini_3_7.config["model"] == "gemini-3.7-flash"
     assert gemini_3_7.config["thinking_level"] == "medium"
 
-    gemini_3_6_twostage = get_pipeline("gemini_3_6_flash_extract_twostage_parse_agentic_structured_output_text")
-    assert gemini_3_6_twostage.provider_name == "gemini_extract"
-    assert gemini_3_6_twostage.config["model"] == "gemini-3.6-flash"
-
-    gemini_3_7_twostage = get_pipeline("gemini_3_7_flash_extract_twostage_parse_agentic_structured_output_text")
-    assert gemini_3_7_twostage.provider_name == "gemini_extract"
-    assert gemini_3_7_twostage.config["model"] == "gemini-3.7-flash"
-
-    twostage = get_pipeline("openai_gpt_5_4_extract_twostage_parse_agentic_structured_output_text")
-    assert twostage.config["input_mode"] == "parsed_text"
-    assert twostage.config["parse_source"]["type"] == "llamaparse"
-
     extend = get_pipeline("extend_extract")
     assert extend.provider_name == "extend"
     assert extend.config["advancedOptions"]["citationsEnabled"] is True
