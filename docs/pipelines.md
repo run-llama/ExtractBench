@@ -94,6 +94,7 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_0_8b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-0.8B, json_object mode; requires `QWEN3_5_0_8B_SERVER_URL` |
 | `gemma4_12b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-12B, json_object mode; requires `GEMMA4_12B_SERVER_URL` |
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
+| [`docextract_qwen3_8_27b_fp8`](#docextract) | Self-hosted vLLM | Qwen3.8-27B-FP8, thinking off, docTR OCR and field citations, requires `DOCEXTRACT_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
 ### Direct model API conventions
@@ -176,3 +177,23 @@ For both direct and Claude Code pipelines, use an `ANTHROPIC_API_KEY` eligible f
 Use Claude Code 2.1.280 or newer for Opus 5.5. To run Pro, add `--dataset pro`.
 For one document, pass `--file /path/to/document.pdf` with the matching
 `document.test.json` beside it. KYNEX uses its own pinned integration.
+
+## docextract
+
+Run the [pinned worker](https://github.com/RohithReddy20/docextract/tree/b60a8586ce171f386c0b14d113f1b9e3b0022a8e)
+on a Colab G4 or a suitable Linux GPU host. See the worker's `docs/official-27b.md` for setup and
+the driver that stages the provider against the leaderboard scorer. The worker serves one model
+with a 32,768-token output limit, extracts scanned text with docTR and returns one-based page
+numbers and normalized field boxes. Its model revision is `017b9c7af6b5689d5dd426a76e0bc077eb5ca20a`.
+
+With the worker running on the same host, install the `docextract` extra and run the pipeline
+against the v1.2 data directory. The page budget admits documents over 50 pages one at a time.
+
+```sh
+export DOCEXTRACT_SERVER_URL=http://127.0.0.1:8765
+uv run --extra docextract extract-bench run docextract_qwen3_8_27b_fp8 \
+  --input_dir data --max_concurrent 10 --max_concurrent_pages 50 --open_report=False
+```
+
+The client sends only PDF bytes and the unchanged schema. Waiting for the worker, OCR,
+generation and citation assembly all count toward latency. No paid inference API is involved.
