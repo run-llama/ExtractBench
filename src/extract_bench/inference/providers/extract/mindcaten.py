@@ -16,6 +16,7 @@ import math
 import os
 from datetime import datetime
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
 import requests
@@ -52,9 +53,11 @@ API_KEY_ENV = "MINDCATEN_API_KEY"
 API_URL_ENV = "MINDCATEN_API_URL"
 HTTP_TIMEOUT_S = 120.0
 UPLOAD_TIMEOUT_S = 600.0
+POLL_TIMEOUT_S = 30.0
 # A job exists once it is created: a runner retry would start and bill a second one,
-# so errors while polling it are ridden out here, up to this many in a row.
-MAX_POLL_ERRORS = 10
+# so errors while polling it are ridden out here for as long as they last this many
+# seconds in a row. The wait is part of the document's measured latency.
+MAX_POLL_OUTAGE_S = 600.0
 PENDING_JOB_STATUSES = frozenset({"queued", "running"})
 
 
@@ -176,17 +179,19 @@ class MindcatenExtractProvider(Provider):
 
     def _wait_for_job(self, job: dict[str, Any]) -> dict[str, Any]:
         budget = execution_budget()
-        errors = 0
+        failing_since: float | None = None
         try:
             while job.get("status") in PENDING_JOB_STATUSES:
                 budget.wait(self._poll_interval)
                 try:
-                    job = self._request("GET", f"/v1/extractions/{job['id']}")
-                    errors = 0
+                    job = self._request("GET", f"/v1/extractions/{job['id']}", timeout=POLL_TIMEOUT_S)
+                    failing_since = None
                 except _ApiError as exc:
                     transient = exc.status is None or exc.status == 429 or exc.status >= 500
-                    errors += 1
-                    if not transient or errors >= MAX_POLL_ERRORS:
+                    now = monotonic()
+                    if failing_since is None:
+                        failing_since = now
+                    if not transient or now - failing_since >= MAX_POLL_OUTAGE_S:
                         self._cancel_job(job["id"])
                         raise ProviderPermanentError(
                             f"Polling job {job['id']} failed: {exc}", job_id=job["id"]

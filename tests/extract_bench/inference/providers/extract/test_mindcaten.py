@@ -17,8 +17,9 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
+from extract_bench.inference.providers.extract import mindcaten as mindcaten_module
 from extract_bench.inference.providers.extract.mindcaten import (
-    MAX_POLL_ERRORS,
+    MAX_POLL_OUTAGE_S,
     MindcatenExtractProvider,
     _citations,
 )
@@ -224,13 +225,60 @@ def test_polling_rides_out_transient_errors(
     assert CANCEL not in fake.calls
 
 
-def test_polling_errors_in_a_row_cancel_the_job(
+class _Clock:
+    """A clock that moves on by ``step`` seconds each time it is read."""
+
+    def __init__(self, step: float) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+def test_polling_rides_out_many_errors_in_a_short_time(
     provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
 ) -> None:
     prov, fake = provider
-    fake.script[POLL] = [_FakeResponse(500) for _ in range(MAX_POLL_ERRORS)]
+    fake.script[POLL] = [requests.ConnectionError("down") for _ in range(50)]
+    raw = prov.run_inference(*_request(tmp_path))
+    assert raw.raw_output["job"]["status"] == "completed"
+    assert CANCEL not in fake.calls
+
+
+def test_polling_errors_that_last_too_long_cancel_the_job(
+    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prov, fake = provider
+    monkeypatch.setattr(mindcaten_module, "monotonic", _Clock(MAX_POLL_OUTAGE_S / 4))
+    fake.script[POLL] = [_FakeResponse(500) for _ in range(8)]
     with pytest.raises(ProviderPermanentError):
         prov.run_inference(*_request(tmp_path))
+    assert fake.calls.count(POLL) == 5  # the first error, then four more quarters of the limit
+    assert fake.calls[-1] == CANCEL
+
+
+def test_an_answer_between_errors_starts_the_count_again(
+    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prov, fake = provider
+    monkeypatch.setattr(mindcaten_module, "monotonic", _Clock(MAX_POLL_OUTAGE_S / 4))
+    down = [requests.ConnectionError("down") for _ in range(7)]
+    fake.script[POLL] = [*down[:3], _job("running"), *down[3:]]
+    raw = prov.run_inference(*_request(tmp_path))
+    assert raw.raw_output["job"]["status"] == "completed"
+    assert CANCEL not in fake.calls
+
+
+def test_polling_stops_at_once_on_an_error_that_will_not_pass(
+    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
+) -> None:
+    prov, fake = provider
+    fake.script[POLL] = [_FakeResponse(404, {"error": {"code": "not_found", "message": "no such job"}})]
+    with pytest.raises(ProviderPermanentError):
+        prov.run_inference(*_request(tmp_path))
+    assert fake.calls.count(POLL) == 1
     assert fake.calls[-1] == CANCEL
 
 
