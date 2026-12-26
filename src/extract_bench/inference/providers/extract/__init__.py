@@ -31,6 +31,7 @@ PROVIDER_EXTRAS: Final[Mapping[str, str]] = {
     "landingai_ade_v2_extract": "landingai",
     "lift_extract": "lift",
     "llamaextract_v2": "llamaextract",
+    "mindcaten": "mindcaten",
     "mistral_extract": "mistral",
     "muse_code_extract": "meta-muse-code",
     "nuextract3_extract": "nuextract3",
