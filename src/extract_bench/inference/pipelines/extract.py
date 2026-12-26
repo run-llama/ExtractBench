@@ -793,6 +793,18 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
         )
     )
 
+    register_fn(
+        _pipeline_spec(
+            pipeline_name="docextract_qwen3_8_27b_fp8",
+            provider_name="docextract",
+            config={
+                "endpoint_env_var": "DOCEXTRACT_SERVER_URL",
+                "model": "Qwen/Qwen3.8-27B-FP8",
+                "reasoning": "off",
+            },
+        )
+    )
+
     # NuExtract3 extracts natively from a template rather than a JSON Schema;
     # the provider converts the schema before the call (NUEXTRACT3_SERVER_URL).
     register_fn(

@@ -79,6 +79,7 @@ deepseek = [
     "pillow>=10.0.0",
     "pypdf[crypto]>=7.4.2",
 ]
+docextract = ["pypdf[crypto]>=7.4.2"]
 extend = ["extend-ai>=1.16.0", "pypdf[crypto]>=7.4.2"]
 extend-operator = ["extend-ai>=1.16.0", "pypdf[crypto]>=7.4.2"]
 google-gemini = [

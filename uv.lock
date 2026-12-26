@@ -1440,6 +1440,9 @@ dev = [
     { name = "ruff" },
     { name = "scipy-stubs" },
 ]
+docextract = [
+    { name = "pypdf", extra = ["crypto"] },
+]
 extend = [
     { name = "extend-ai" },
     { name = "pypdf", extra = ["crypto"] },
@@ -1622,6 +1625,7 @@ requires-dist = [
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'anthropic-claude-claude-code'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'datalab'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'deepseek'", specifier = ">=7.4.2" },
+    { name = "pypdf", extras = ["crypto"], marker = "extra == 'docextract'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'extend-operator'", specifier = ">=7.4.2" },
     { name = "pypdf", extras = ["crypto"], marker = "extra == 'google-gemini'", specifier = ">=7.4.2" },
@@ -1659,7 +1663,7 @@ requires-dist = [
     { name = "scipy", specifier = ">=1.16.3" },
     { name = "scipy-stubs", marker = "extra == 'dev'", specifier = ">=1.18.1.2" },
 ]
-provides-extras = ["anthropic-claude", "anthropic-claude-claude-code", "datalab", "deepseek", "dev", "extend", "extend-operator", "google-gemini", "google-gemini-antigravity", "google-gemini-cli", "kynex", "landingai", "lift", "llamaextract", "meta-muse-code", "mistral", "moonshot-kimi", "nuextract3", "omniextractbench", "openai-gpt", "openai-gpt-codex", "pageindex", "parseur", "pulse", "reducto", "runners", "sarvam", "tencent-hy-codebuddy", "tencent-hy-pi", "vllm", "zai-glm"]
+provides-extras = ["anthropic-claude", "anthropic-claude-claude-code", "datalab", "deepseek", "dev", "docextract", "extend", "extend-operator", "google-gemini", "google-gemini-antigravity", "google-gemini-cli", "kynex", "landingai", "lift", "llamaextract", "meta-muse-code", "mistral", "moonshot-kimi", "nuextract3", "omniextractbench", "openai-gpt", "openai-gpt-codex", "pageindex", "parseur", "pulse", "reducto", "runners", "sarvam", "tencent-hy-codebuddy", "tencent-hy-pi", "vllm", "zai-glm"]
 
 [[package]]
 name = "lxml"

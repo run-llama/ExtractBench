@@ -64,9 +64,9 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 7 | Datalab Balanced | Specialized APIs | 97.16 | 97.21 | 97.20 | 96.33 | 0.01245 | 0.75¢ |
 | 8 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007888 | 10.50¢ |
 | 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
-| 10 | Sarvam Extract (Advanced) | Specialized APIs | 96.28 | 96.92 | 95.19 | 93.61 | 0.01689 | 2.50¢ |
+| 10 | DocExtract (Qwen3.8 27B) | OSS | 96.59 | 97.00 | 96.19 | 93.45 | — | — |
 
-Top 10 of 68 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- LEADERBOARD:END -->
 
 <!-- GROUNDING:START -->
@@ -91,7 +91,7 @@ Top 10 of 68 ranked systems — all results in [leaderboard.csv](leaderboard.csv
   </tbody>
 </table>
 
-Top 10 of 68 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
+Top 10 of 69 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
 <!-- GROUNDING:END -->
 
 ### ExtractBench Pro leaderboard
