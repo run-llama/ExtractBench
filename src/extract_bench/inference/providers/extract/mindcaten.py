@@ -59,7 +59,7 @@ PENDING_JOB_STATUSES = frozenset({"queued", "running"})
 
 
 class _ApiError(Exception):
-    def __init__(self, status: int | None, message: str):
+    def __init__(self, status: int | None, message: str) -> None:
         super().__init__(message)
         self.status = status
 
@@ -117,7 +117,7 @@ class MindcatenExtractProvider(Provider):
     Config keys (``base_config``): ``poll_interval``.
     """
 
-    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None):
+    def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
         api_key = os.getenv(API_KEY_ENV)
         if not api_key:
@@ -199,7 +199,8 @@ class MindcatenExtractProvider(Provider):
             # again where that could help: a second job would bill the document twice.
             cost = _cost(job)
             record_response_cost(cost, job.get("usage") or {}, component_id=f"mindcaten/extract/{job['id']}")
-            error = job.get("error") if isinstance(job.get("error"), dict) else {}
+            raw_error = job.get("error")
+            error: dict[str, Any] = raw_error if isinstance(raw_error, dict) else {}
             raise ProviderPermanentError(
                 f"Job {job['id']} {job.get('status')} ({error.get('code')}): {error.get('message')}",
                 job_id=job["id"],
@@ -236,7 +237,8 @@ class MindcatenExtractProvider(Provider):
         completed_at = datetime.now()
         emit_provider_event("stage.completed", provider="mindcaten", stage="extract", job_id=job["id"], raw_output=job)
 
-        usage = job.get("usage") if isinstance(job.get("usage"), dict) else {}
+        raw_usage = job.get("usage")
+        usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
         cost = _cost(job)
         pages = usage.get("pages")
         pages = pages if not isinstance(pages, bool) and isinstance(pages, int) and pages > 0 else None
@@ -263,8 +265,10 @@ class MindcatenExtractProvider(Provider):
         )
 
     def normalize(self, raw_result: RawInferenceResult) -> InferenceResult:
-        job = raw_result.raw_output.get("job") or {}
-        result = job.get("result") if isinstance(job.get("result"), dict) else {}
+        raw_job = raw_result.raw_output.get("job")
+        job: dict[str, Any] = raw_job if isinstance(raw_job, dict) else {}
+        raw = job.get("result")
+        result: dict[str, Any] = raw if isinstance(raw, dict) else {}
         extracted = result.get("data")
         if not isinstance(extracted, dict):
             raise ProviderPermanentError(f"Job {job.get('id')} returned no JSON object: {extracted!r:.200}")
