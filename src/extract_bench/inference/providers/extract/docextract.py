@@ -5,6 +5,7 @@ import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -36,7 +37,7 @@ class DocextractProvider(Provider):
         if request.product_type != ProductType.EXTRACT or request.input_files or request.schema_override is None:
             raise ProviderPermanentError("docextract requires one PDF and its original schema")
         pdf = Path(request.source_file_path).read_bytes()
-        payload = {"pdf": base64.b64encode(pdf).decode("ascii"), "schema": request.schema_override}
+        payload: dict[str, Any] = {"pdf": base64.b64encode(pdf).decode("ascii"), "schema": request.schema_override}
         try:
             reply = requests.post(
                 endpoint.rstrip("/") + "/extract", json=payload, timeout=budget.remaining(), allow_redirects=False
