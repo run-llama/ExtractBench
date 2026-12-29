@@ -98,15 +98,19 @@ uv run extract-bench run <pipeline_name>
 
 ### Coding-agent results
 
-Every built-in coding agent has three variants. Each writes the same extraction
-schema to `output.json`. When requested, the additional fields go into a JSON
-array in `citations.json`.
+Each coding-agent ID starts with `<harness>_extract_<model>`, as in
+`claude_code_extract_sonnet_5_6`. Some IDs also include settings such as
+reasoning effort, vision or a prompt variant. Use the full base ID from the
+table above, including those settings, then append the output suffix last.
 
-| Pipeline ID | Additional output |
-| --- | --- |
-| `<base>` | None |
-| `<base>_grounding` | Page and bounding box |
-| `<base>_grounding_confidence` | Page, bounding box and probability of correctness for each returned value, including explicit nulls |
+All three variants write the same extraction schema to `output.json`. The
+grounding variants write additional fields to `citations.json` as a JSON array.
+
+| Output suffix | Example pipeline ID | Additional output |
+| --- | --- | --- |
+| None | `codex_code_extract_gpt_6_luna_medium_prompt_opt` | None |
+| `_grounding` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding` | Page and bounding box |
+| `_grounding_confidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding_confidence` | Page and bounding box, plus confidence for every returned value, including explicit nulls |
 
 For existing runs, replace the `_evidence` suffix with `_grounding`. Luna's
 `_evidence_prompt_opt` becomes `_prompt_opt_grounding`. Keep existing plain
