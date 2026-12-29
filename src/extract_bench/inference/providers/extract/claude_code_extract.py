@@ -26,11 +26,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.agent_evidence import (
-    agent_evidence_instruction,
-    citations_from_agent_file,
-    read_agent_citations_file,
-)
+from extract_bench.inference.providers.extract.agent_evidence import read_agent_citations_file
 from extract_bench.inference.providers.extract.cli_harness import (
     CLAUDE_UPDATE_ENV,
     HARNESS_VERSION,
@@ -89,7 +85,6 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
         # docs within the wall-clock timeout; "low" makes it converge. None → omit
         # the flag (use the CLI default, which is what Opus runs at).
         self._effort: str | None = self.base_config.get("effort")
-        self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
         self._non_zdr: bool = bool(self.base_config.get("non_zdr", False))
         if self._non_zdr:
             self._api_key = self.base_config.get("api_key") or os.getenv("ANTHROPIC_NON_ZDR_API_KEY")
@@ -126,7 +121,6 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
                 f"Return a single JSON object conforming to the JSON schema in `./{schema_file}` "
                 "as your final answer.\n\n"
             )
-        evidence_rule = f"\n{agent_evidence_instruction()}" if self._evidence_mode else ""
         return (
             f"Extract structured data from the document file `./{staged_name}` in the current directory.\n\n"
             "Use only local file inspection and shell commands. Do not use web search, network calls, "
@@ -138,7 +132,7 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
             "- For large regular tables, prefer writing and running a local script to parse/enumerate rows.\n"
             "- For forms, prefer direct field extraction from the document content.\n"
             "- Write the resulting JSON object to ./output.json and validate that it is valid JSON before stopping.\n"
-            f"- Do not print the JSON to your assistant output.{evidence_rule}"
+            f"- Do not print the JSON to your assistant output.{self._evidence_rule}"
         )
 
     def _stage_prompt(self, schema: dict[str, Any], staged_name: str, workdir: Path) -> tuple[str, str]:
@@ -292,7 +286,7 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
             "non_zdr": self._non_zdr,
             "effort": self._effort,
             "additional_properties_false": True,
-            "evidence_mode": self._evidence_mode,
+            **self._evidence_config,
         }
 
     # ------------------------------------------------------------------
@@ -346,7 +340,7 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
                 workdir=workdir,
                 inputs=[staged_name, mcp_config.name] + ([_SCHEMA_FILE_NAME] if schema_delivery == "file" else []),
                 home_files={},
-                outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                outputs=["output.json", "citations.json"] if self._evidence.enabled else ["output.json"],
                 lines=lines,
             )
             result_event = self._parse_result_event(lines)
@@ -367,7 +361,9 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
             with preserve_cost_on_error({**accounting, USAGE: usage}):
                 self._raise_for_status(returncode, result_event, lines, stderr_tail)
                 data = self._read_output_json(workdir)
-                agent_citations = read_agent_citations_file(workdir / "citations.json") if self._evidence_mode else None
+                agent_citations = (
+                    read_agent_citations_file(workdir / "citations.json") if self._evidence.enabled else None
+                )
 
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
@@ -388,10 +384,7 @@ class ClaudeCodeExtractProvider(CodingAgentProvider):
             "_trace_tail": self._trace_tail(lines),
         }
 
-        if self._evidence_mode:
-            citations, evidence_stats = citations_from_agent_file(agent_citations, source="claude_code_evidence")
-            raw_output["field_citations"] = [citation.model_dump() for citation in citations]
-            raw_output["evidence_stats"] = evidence_stats.as_dict()
+        self._record_evidence(raw_output, agent_citations, source="claude_code_evidence")
 
         return RawInferenceResult(
             request=request,

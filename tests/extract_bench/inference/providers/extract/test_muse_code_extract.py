@@ -94,7 +94,8 @@ def test_each_pipeline_runs_the_model_and_effort_in_its_name(name: str, tmp_path
     spec = get_pipeline(name)
     model, effort = spec.config["model"], spec.config["reasoning_effort"]
     assert (
-        name == f"muse_code_extract_{model.removeprefix('muse-').replace('-', '_').replace('.', '_')}_{effort}_evidence"
+        name.removesuffix("_evidence_confidence").removesuffix("_evidence")
+        == f"muse_code_extract_{model.removeprefix('muse-').replace('-', '_').replace('.', '_')}_{effort}"
     )
 
     provider = MuseCodeExtractProvider(spec.provider_name, spec.config)

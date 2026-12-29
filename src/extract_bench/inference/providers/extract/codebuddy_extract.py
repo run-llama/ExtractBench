@@ -23,11 +23,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.agent_evidence import (
-    agent_evidence_instruction,
-    citations_from_agent_file,
-    read_agent_citations_file,
-)
+from extract_bench.inference.providers.extract.agent_evidence import read_agent_citations_file
 from extract_bench.inference.providers.extract.cli_harness import (
     CLAUDE_UPDATE_ENV,
     HARNESS_VERSION,
@@ -253,9 +249,6 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
         # Declares image input in models.json so the agent can read rendered pages.
         self._enable_vision: bool = bool(self.base_config.get("enable_vision", True))
         self._extra_instructions: str = str(self.base_config.get("extra_instructions") or "").strip()
-        # Evidence mode: the agent also writes ./citations.json with a page and
-        # box per extracted value (same side file as claude_code_extract).
-        self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
 
         self._input_price_per_1m: float = float(self.base_config["input_price_per_1m"])
         self._cache_read_price_per_1m: float = float(self.base_config["cache_read_price_per_1m"])
@@ -272,7 +265,6 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
                 f"Return a single JSON object conforming to the JSON Schema in ./{schema_file} as your final answer. "
                 "The schema is too large to include here; read it from that file.\n\n"
             )
-        evidence_rule = f"\n{agent_evidence_instruction()}" if self._evidence_mode else ""
         extra = f"\n\n{self._extra_instructions}" if self._extra_instructions else ""
         return (
             f"Extract structured data from the document file `./{staged_name}` in the current directory.\n\n"
@@ -285,7 +277,7 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
             "- For large regular tables, prefer writing and running a local script to parse/enumerate rows.\n"
             "- For forms, prefer direct field extraction from the document content.\n"
             "- Write the resulting JSON object to ./output.json and validate that it is valid JSON before stopping.\n"
-            f"- Do not print the JSON to your assistant output.{evidence_rule}{extra}"
+            f"- Do not print the JSON to your assistant output.{self._evidence_rule}{extra}"
         )
 
     def _stage_prompt(self, schema: dict[str, Any], staged_name: str, workdir: Path) -> tuple[str, str]:
@@ -410,7 +402,7 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
             "enable_vision": self._enable_vision,
             "additional_properties_false": True,
             "all_properties_required": False,
-            "evidence_mode": self._evidence_mode,
+            **self._evidence_config,
             "extra_instructions": self._extra_instructions,
             **self._pricing_snapshot(),
         }
@@ -469,7 +461,7 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
                         ".codebuddy/models.json": json.dumps(models),
                         "mcp_config.json": '{"mcpServers": {}}',
                     },
-                    outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                    outputs=["output.json", "citations.json"] if self._evidence.enabled else ["output.json"],
                     lines=lines,
                 )
                 events = _parse_json_lines(lines)
@@ -481,7 +473,7 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
                 )
                 self._raise_for_status(returncode, events, stderr_tail)
                 data = self._read_output_json(output_path)
-                if self._evidence_mode:
+                if self._evidence.enabled:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")
             except ProviderError as exc:
                 events = events or _parse_json_lines(lines)
@@ -520,10 +512,7 @@ class CodeBuddyExtractProvider(CodingAgentProvider):
             "_trace_tail": _trace_tail(lines),
         }
 
-        if self._evidence_mode:
-            citations, evidence_stats = citations_from_agent_file(agent_citations, source="codebuddy_extract_evidence")
-            raw_output["field_citations"] = [citation.model_dump() for citation in citations]
-            raw_output["evidence_stats"] = evidence_stats.as_dict()
+        self._record_evidence(raw_output, agent_citations, source="codebuddy_extract_evidence")
 
         return RawInferenceResult(
             request=request,

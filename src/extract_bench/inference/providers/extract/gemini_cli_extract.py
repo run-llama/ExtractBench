@@ -23,11 +23,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.agent_evidence import (
-    agent_evidence_instruction,
-    citations_from_agent_file,
-    read_agent_citations_file,
-)
+from extract_bench.inference.providers.extract.agent_evidence import read_agent_citations_file
 from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
@@ -67,7 +63,6 @@ class GeminiCliExtractProvider(CodingAgentProvider):
         super().__init__(provider_name, base_config)
         self._model: str = self.base_config.get("model", self.DEFAULT_MODEL)
         self._thinking_level: str | None = self.base_config.get("thinking_level")
-        self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
         self._api_key = next(
             (
                 os.environ[name]
@@ -81,7 +76,6 @@ class GeminiCliExtractProvider(CodingAgentProvider):
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str) -> str:
         schema_json = json.dumps(schema, indent=2)
-        evidence_rule = f"\n{agent_evidence_instruction()}" if self._evidence_mode else ""
         return (
             f"Extract structured data from the document file `./{staged_name}` in the current directory.\n\n"
             "Use only local file inspection and shell commands. Do not use web search, network calls, "
@@ -94,7 +88,7 @@ class GeminiCliExtractProvider(CodingAgentProvider):
             "- For large regular tables, prefer writing and running a local script to parse/enumerate rows.\n"
             "- For forms, prefer direct field extraction from the document content.\n"
             "- Write the resulting JSON object to ./output.json and validate that it is valid JSON before stopping.\n"
-            f"- Do not print the JSON to your assistant output.{evidence_rule}"
+            f"- Do not print the JSON to your assistant output.{self._evidence_rule}"
         )
 
     def _build_settings(self) -> dict[str, Any]:
@@ -230,7 +224,7 @@ class GeminiCliExtractProvider(CodingAgentProvider):
             "base_url": _GEMINI_ENDPOINT,
             "thinking_level": self._thinking_level,
             "additional_properties_false": True,
-            "evidence_mode": self._evidence_mode,
+            **self._evidence_config,
         }
 
     def _native_cost(self, stats: Any) -> float | None:
@@ -313,7 +307,7 @@ class GeminiCliExtractProvider(CodingAgentProvider):
                     workdir=workdir,
                     inputs=[staged_name],
                     home_files=files,
-                    outputs=["output.json"] + (["citations.json"] if self._evidence_mode else []),
+                    outputs=["output.json"] + (["citations.json"] if self._evidence.enabled else []),
                     lines=output,
                 )
                 lines.extend(output)
@@ -326,7 +320,7 @@ class GeminiCliExtractProvider(CodingAgentProvider):
                 accounting = isolated.ledger.report(native, usage, complete=native is not None and returncode == 0)
                 self._raise_for_status(returncode, result_event, stderr_tail)
                 data = self._read_output_json(workdir)
-                if self._evidence_mode:
+                if self._evidence.enabled:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")
             except ProviderError as exc:
                 exc.debug_payload = {
@@ -357,10 +351,7 @@ class GeminiCliExtractProvider(CodingAgentProvider):
             **tool_usage,
             "_trace_tail": self._trace_tail(lines),
         }
-        if self._evidence_mode:
-            citations, evidence_stats = citations_from_agent_file(agent_citations, source="gemini_cli_evidence")
-            raw_output["field_citations"] = [citation.model_dump() for citation in citations]
-            raw_output["evidence_stats"] = evidence_stats.as_dict()
+        self._record_evidence(raw_output, agent_citations, source="gemini_cli_evidence")
 
         return RawInferenceResult(
             request=request,

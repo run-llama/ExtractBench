@@ -9,6 +9,7 @@ from typing import Any
 
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S
 from extract_bench.inference.providers.extract.citations import REDUCTO_CONFIDENCE_SIGNAL_TYPE
+from extract_bench.inference.providers.extract.cli_harness import CONFIDENCE_MODE, EVIDENCE_MODE
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductType
 
@@ -243,143 +244,68 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # Coding agents driving extraction (agentic CLI loops)
     # =========================================================================
 
-    # The runner requires a pinned CLI and a fresh container per document.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence",
-            provider_name="gemini_cli_extract",
-            config={"model": "gemini-4-argon", "thinking_level": "medium", "evidence_mode": True},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence",
-            provider_name="gemini_cli_extract",
-            config={"model": "gemini-4-hydrogen", "thinking_level": "high", "evidence_mode": True},
-        )
-    )
-    # Antigravity CLI (`agy`), Google's other coding agent, on the Gemini API through
-    # the same recorder and prompt as Gemini CLI. agy's model ID carries the thinking level.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence",
-            provider_name="agy_extract",
-            config={"model": "gemini-4-hydrogen-high", "evidence_mode": True},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="claude_code_extract_opus_4_8",
-            provider_name="claude_code_extract",
-            config={"model": "claude-opus-4-8"},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="claude_code_extract_opus_4_8_evidence",
-            provider_name="claude_code_extract",
-            config={"model": "claude-opus-4-8", "evidence_mode": True},
-        )
-    )
-    # Opus 5.5 needs Claude Code CLI 2.1.280 or newer; older releases reject
-    # the model id with a 400 before any document is read.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="claude_code_extract_opus_5_5",
-            provider_name="claude_code_extract",
-            config={"model": "claude-opus-5-5"},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="claude_code_extract_opus_5_5_evidence",
-            provider_name="claude_code_extract",
-            config={"model": "claude-opus-5-5", "evidence_mode": True},
-        )
-    )
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="claude_code_extract_sonnet_5_5_evidence",
-            provider_name="claude_code_extract",
-            config={"model": "claude-sonnet-5-5", "evidence_mode": True},
-        )
-    )
-
-    for family in ("opus", "sonnet"):
-        for evidence in (False, True):
-            suffix = "_evidence" if evidence else ""
+    def register_agent(
+        pipeline_name: str,
+        provider_name: str,
+        config: Mapping[str, Any],
+        *,
+        prompt_template: str | None = None,
+    ) -> None:
+        for suffix, metadata in (
+            ("", {}),
+            ("_evidence", {EVIDENCE_MODE: True}),
+            ("_evidence_confidence", {EVIDENCE_MODE: True, CONFIDENCE_MODE: True}),
+        ):
+            settings = {**config, **metadata}
+            if prompt_template is not None:
+                files = "./output.json and ./citations.json" if EVIDENCE_MODE in metadata else "./output.json"
+                settings["extra_instructions"] = prompt_template.format(files=files)
             register_fn(
                 _pipeline_spec(
-                    pipeline_name=f"claude_code_extract_{family}_5_6{suffix}",
-                    provider_name="claude_code_extract",
-                    config={"model": f"claude-{family}-5-6", "evidence_mode": evidence},
+                    pipeline_name=pipeline_name + suffix,
+                    provider_name=provider_name,
+                    config=settings,
                 )
             )
 
-    for _model_slug, _model, _reasoning_effort in (
-        ("gpt_5_4", "gpt-5.4", "low"),
-        ("gpt_5_5", "gpt-5.5", "low"),
-        ("gpt_5_5", "gpt-5.5", "high"),
-    ):
-        register_fn(
-            _pipeline_spec(
-                pipeline_name=f"codex_code_extract_{_model_slug}_{_reasoning_effort}",
-                provider_name="codex_code_extract",
-                config={
-                    "model": _model,
-                    "reasoning_effort": _reasoning_effort,
-                },
-            )
+    for gemini, level in (("argon", "medium"), ("hydrogen", "high")):
+        register_agent(
+            f"gemini_cli_extract_gemini_4_{gemini}_{level}_thinking_vision",
+            "gemini_cli_extract",
+            {"model": f"gemini-4-{gemini}", "thinking_level": level},
         )
 
-    for _pipeline_name, _model in (
-        ("codex_code_extract_gpt_5_5_low_evidence", "gpt-5.5"),
-        ("codex_code_extract_gpt_5_6_sol_low_evidence", "gpt-5.6-sol"),
-        ("codex_code_extract_gpt_5_6_terra_low_evidence", "gpt-5.6-terra"),
-    ):
-        register_fn(
-            _pipeline_spec(
-                pipeline_name=_pipeline_name,
-                provider_name="codex_code_extract",
-                config={
-                    "model": _model,
-                    "reasoning_effort": "low",
-                    "evidence_mode": True,
-                },
-            )
-        )
-
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="codex_code_extract_gpt_5_6_luna_medium_evidence",
-            provider_name="codex_code_extract",
-            config={
-                "model": "gpt-5.6-luna",
-                "reasoning_effort": "medium",
-                "evidence_mode": True,
-            },
-        )
+    # Antigravity encodes the thinking level in the model ID.
+    register_agent(
+        "agy_extract_gemini_4_hydrogen_high_thinking_vision",
+        "agy_extract",
+        {"model": "gemini-4-hydrogen-high"},
     )
 
-    # GPT-6 evidence sweep, same unrestricted config as the Luna pipeline above.
-    for _gpt6_slug, _gpt6_model, _gpt6_efforts in (
+    for claude in ("opus-4-8", "opus-5-5", "sonnet-5-5", "opus-5-6", "sonnet-5-6"):
+        register_agent(
+            f"claude_code_extract_{claude.replace('-', '_')}",
+            "claude_code_extract",
+            {"model": f"claude-{claude}"},
+        )
+
+    for slug, codex_model, efforts in (
+        ("gpt_5_4", "gpt-5.4", ("low",)),
+        ("gpt_5_5", "gpt-5.5", ("low", "high")),
+        ("gpt_5_6_sol", "gpt-5.6-sol", ("low",)),
+        ("gpt_5_6_terra", "gpt-5.6-terra", ("low",)),
+        ("gpt_5_6_luna", "gpt-5.6-luna", ("medium",)),
         ("gpt_6_astra", "gpt-6-astra", ("xhigh",)),
         ("gpt_6_luna", "gpt-6-luna", ("medium", "high", "xhigh")),
         ("gpt_6_sol", "gpt-6-sol", ("low", "medium", "high")),
         ("gpt_6_1_sol", "gpt-6.1-sol", ("low", "medium", "high", "xhigh")),
         ("gpt_6_1_terra", "gpt-6.1-terra", ("low", "medium")),
     ):
-        for _reasoning_effort in _gpt6_efforts:
-            register_fn(
-                _pipeline_spec(
-                    pipeline_name=f"codex_code_extract_{_gpt6_slug}_{_reasoning_effort}_evidence",
-                    provider_name="codex_code_extract",
-                    config={
-                        "model": _gpt6_model,
-                        "reasoning_effort": _reasoning_effort,
-                        "evidence_mode": True,
-                    },
-                )
+        for effort in efforts:
+            register_agent(
+                f"codex_code_extract_{slug}_{effort}",
+                "codex_code_extract",
+                {"model": codex_model, "reasoning_effort": effort},
             )
 
     # GPT-6 Luna with a short prompt addendum. On ExtractBench Luna sometimes
@@ -387,23 +313,17 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     # refuses tax returns as sensitive, or stops for a field it thought needed
     # the web. The plain pipelines above keep the shared prompt.
     _luna_prompt_opt_instructions = (
-        "Always write ./output.json and ./citations.json before stopping, even if some values are "
+        "Always write {files} before stopping, even if some values are "
         "uncertain; never ask for confirmation. These are public documents and extracting them, "
         "including names, IDs and amounts, is authorized. No field needs web access; use null for "
         "anything the document does not state."
     )
     for _reasoning_effort in ("low", "medium", "high", "xhigh"):
-        register_fn(
-            _pipeline_spec(
-                pipeline_name=f"codex_code_extract_gpt_6_luna_{_reasoning_effort}_evidence_prompt_opt",
-                provider_name="codex_code_extract",
-                config={
-                    "model": "gpt-6-luna",
-                    "reasoning_effort": _reasoning_effort,
-                    "evidence_mode": True,
-                    "extra_instructions": _luna_prompt_opt_instructions,
-                },
-            )
+        register_agent(
+            f"codex_code_extract_gpt_6_luna_{_reasoning_effort}_prompt_opt",
+            "codex_code_extract",
+            {"model": "gpt-6-luna", "reasoning_effort": _reasoning_effort},
+            prompt_template=_luna_prompt_opt_instructions,
         )
 
     # TokenHub list prices in USD per million tokens.
@@ -420,67 +340,57 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     }
 
     # Pi takes the total context window including output. Hy4 defaults to high reasoning.
-    register_fn(
-        _pipeline_spec(
-            pipeline_name="pi_extract_hy4_vision_evidence",
-            provider_name="pi_extract",
-            config={
-                "model": "hy4",
-                "base_url": "https://tokenhub-intl.tencentcloudmaas.com/v1",
-                "provider_label": "tencent-tokenhub",
-                "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
-                "context_window": 1_048_576,
-                "max_tokens": 65_536,
-                **hy4_prices,
-                "reasoning_effort": "high",
-                "enable_vision": True,
-                "evidence_mode": True,
-                "extra_instructions": (
-                    "Note: this model CAN see images. If the text layer is missing, garbled, or a region is an "
-                    "image (scanned page, table rendered as a picture), render that page or region to PNG "
-                    "(pdftoppm or PyMuPDF) and use the read tool on the PNG file to view it, then extract from "
-                    "what you see. Prefer text tools (pdftotext -layout / PyMuPDF) first when a usable text "
-                    "layer exists. Work decisively: batch work into scripts instead of many small commands, and "
-                    "never re-run a command that already succeeded."
-                ),
-            },
-        )
+    register_agent(
+        pipeline_name="pi_extract_hy4_vision",
+        provider_name="pi_extract",
+        config={
+            "model": "hy4",
+            "base_url": "https://tokenhub-intl.tencentcloudmaas.com/v1",
+            "provider_label": "tencent-tokenhub",
+            "api_key_env": "TENCENT_TOKENHUB_API_KEY",
+            # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
+            "context_window": 1_048_576,
+            "max_tokens": 65_536,
+            **hy4_prices,
+            "reasoning_effort": "high",
+            "enable_vision": True,
+            "extra_instructions": (
+                "Note: this model CAN see images. If the text layer is missing, garbled, or a region is an "
+                "image (scanned page, table rendered as a picture), render that page or region to PNG "
+                "(pdftoppm or PyMuPDF) and use the read tool on the PNG file to view it, then extract from "
+                "what you see. Prefer text tools (pdftotext -layout / PyMuPDF) first when a usable text "
+                "layer exists. Work decisively: batch work into scripts instead of many small commands, and "
+                "never re-run a command that already succeeded."
+            ),
+        },
     )
 
     for model, prices in (("hy4", hy4_prices), ("hy4-flash", hy4_flash_prices)):
-        register_fn(
-            _pipeline_spec(
-                pipeline_name=f"codebuddy_extract_{model.replace('-', '_')}_evidence",
-                provider_name="codebuddy_extract",
-                config={
-                    "model": model,
-                    "url": "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions",
-                    "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                    **prices,
-                    "enable_vision": True,
-                    "evidence_mode": True,
-                },
-            )
+        register_agent(
+            pipeline_name=f"codebuddy_extract_{model.replace('-', '_')}",
+            provider_name="codebuddy_extract",
+            config={
+                "model": model,
+                "url": "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions",
+                "api_key_env": "TENCENT_TOKENHUB_API_KEY",
+                **prices,
+                "enable_vision": True,
+            },
         )
 
-    # Muse Code, Meta's coding agent, running Muse Ember headless with page and
-    # box citations. Prices are Meta's list rates in USD per million tokens.
+    # Muse Code runs Ember headless. Prices are Meta's list rates in USD per million tokens.
     for _ember_slug, _ember_model, _ember_efforts in (
         ("ember_1_0", "muse-ember-1.0", ("high",)),
         ("ember_1_1", "muse-ember-1.1", ("high", "xhigh", "max")),
     ):
         for _reasoning_effort in _ember_efforts:
-            register_fn(
-                _pipeline_spec(
-                    pipeline_name=f"muse_code_extract_{_ember_slug}_{_reasoning_effort}_evidence",
-                    provider_name="muse_code_extract",
-                    config={
-                        "model": _ember_model,
-                        "reasoning_effort": _reasoning_effort,
-                        "evidence_mode": True,
-                    },
-                )
+            register_agent(
+                pipeline_name=f"muse_code_extract_{_ember_slug}_{_reasoning_effort}",
+                provider_name="muse_code_extract",
+                config={
+                    "model": _ember_model,
+                    "reasoning_effort": _reasoning_effort,
+                },
             )
 
     # =========================================================================

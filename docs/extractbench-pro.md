@@ -74,7 +74,7 @@ Pro has no `--test` subset. To try a pipeline on a smaller slice, run a single c
 | `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code (Tencent Hy4 Flash) |
 | `codex_code_extract_gpt_6_1_sol_low_evidence` | Codex GPT-6.1 Sol |
 | `codex_code_extract_gpt_6_astra_xhigh_evidence` | Codex GPT-6 Astra |
-| `codex_code_extract_gpt_6_luna_medium_evidence_prompt_opt` | Codex GPT-6 Luna |
+| `codex_code_extract_gpt_6_luna_medium_prompt_opt_evidence` | Codex GPT-6 Luna |
 | `datalab_extract_accurate` | Datalab Accurate |
 | `datalab_extract_balanced` | Datalab Balanced |
 | `datalab_extract_fast` | Datalab Fast |
