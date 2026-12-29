@@ -25,7 +25,7 @@ from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
 
-PIPELINE = "pi_extract_hy4_vision_evidence"
+PIPELINE = "pi_extract_hy4_vision_grounding"
 _BASE_CONFIG = {
     "model": "hy4",
     "base_url": "https://example.invalid/v1",

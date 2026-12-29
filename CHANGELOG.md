@@ -13,6 +13,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Changed
 
+- Coding agents now offer plain, `_grounding` and `_grounding_confidence` variants. Replace `_evidence` with `_grounding` and `_evidence_prompt_opt` with `_prompt_opt_grounding`. Historical scores are unchanged. The new confidence variant requests scores for explicit nulls too.
 - Provider errors now include the install command for missing extras. The new SDK minimums are `openai>=3.76.1`, `google-genai>=3.12.0` and `landingai-ade>=1.18.1`.
 - Choose the provider extra shown by `extract-bench pipelines`. Replace `openai`, `anthropic`, and `google` with `openai-gpt`, `anthropic-claude`, and `google-gemini` for direct API calls. Replace `openweights` with `vllm`, `nuextract3`, or `lift`. The `runners` extra still installs all providers.
 - Page budgeting uses `pypdf`. Lossless PDF compression no longer renders and compares every page before upload. Version 2 of `pdf_preflight` omits `render_dpi` and `pymupdf_version`.

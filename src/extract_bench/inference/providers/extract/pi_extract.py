@@ -28,11 +28,7 @@ from extract_bench.inference.providers.base import (
     ProviderRateLimitError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.agent_evidence import (
-    agent_evidence_instruction,
-    citations_from_agent_file,
-    read_agent_citations_file,
-)
+from extract_bench.inference.providers.extract.agent_evidence import read_agent_citations_file
 from extract_bench.inference.providers.extract.cli_harness import HARNESS_VERSION, CodingAgentProvider
 from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
@@ -229,10 +225,6 @@ class PiExtractProvider(CodingAgentProvider):
         self._max_tokens: int = int(self.base_config["max_tokens"])
         self._context_window: int = int(self.base_config["context_window"])
 
-        # Evidence mode: ask the agent to also write ./citations.json with a page
-        # + bbox per extracted value. Same side-file contract as claude_code_extract
-        # / codex_code_extract.
-        self._evidence_mode: bool = bool(self.base_config.get("evidence_mode", False))
         # Extra model-specific guidance appended to the prompt.
         self._extra_instructions: str = str(self.base_config.get("extra_instructions") or "").strip()
         self._reasoning_effort: str | None = self.base_config.get("reasoning_effort")
@@ -244,7 +236,6 @@ class PiExtractProvider(CodingAgentProvider):
 
     def _build_prompt(self, schema: dict[str, Any], staged_name: str) -> str:
         schema_json = json.dumps(schema, indent=2)
-        evidence_rule = f"\n{agent_evidence_instruction()}" if self._evidence_mode else ""
         return (
             f"Extract structured data from the document file `./{staged_name}` in the current directory.\n\n"
             "Use only local file inspection and shell commands. Do not use web search, network calls, "
@@ -257,7 +248,7 @@ class PiExtractProvider(CodingAgentProvider):
             "- For large regular tables, prefer writing and running a local script to parse/enumerate rows.\n"
             "- For forms, prefer direct field extraction from the document content.\n"
             "- Write the resulting JSON object to ./output.json and validate that it is valid JSON before stopping.\n"
-            f"- Do not print the JSON to your assistant output.{evidence_rule}"
+            f"- Do not print the JSON to your assistant output.{self._evidence_rule}"
             + (f"\n\n{self._extra_instructions}" if self._extra_instructions else "")
         )
 
@@ -367,7 +358,7 @@ class PiExtractProvider(CodingAgentProvider):
             "context_window": self._context_window,
             "additional_properties_false": True,
             "all_properties_required": False,
-            "evidence_mode": self._evidence_mode,
+            **self._evidence_config,
             "reasoning_effort": self._reasoning_effort,
             "extra_instructions": self._extra_instructions,
             "enable_vision": self._enable_vision,
@@ -431,7 +422,7 @@ class PiExtractProvider(CodingAgentProvider):
                     workdir=workdir,
                     inputs=[staged_name],
                     home_files={"agent/models.json": models},
-                    outputs=["output.json", "citations.json"] if self._evidence_mode else ["output.json"],
+                    outputs=["output.json", "citations.json"] if self._evidence.enabled else ["output.json"],
                     lines=lines,
                 )
                 summary = summarize_pi_events(lines)
@@ -442,7 +433,7 @@ class PiExtractProvider(CodingAgentProvider):
                 )
                 self._raise_for_status(returncode, summary, stderr_tail)
                 data = self._read_output_json(output_path)
-                if self._evidence_mode:
+                if self._evidence.enabled:
                     agent_citations = read_agent_citations_file(workdir / "citations.json")
             except ProviderError as exc:
                 summary = summary or summarize_pi_events(lines)
@@ -494,10 +485,7 @@ class PiExtractProvider(CodingAgentProvider):
             },
         }
 
-        if self._evidence_mode:
-            citations, evidence_stats = citations_from_agent_file(agent_citations, source="pi_extract_evidence")
-            raw_output["field_citations"] = [citation.model_dump() for citation in citations]
-            raw_output["evidence_stats"] = evidence_stats.as_dict()
+        self._record_evidence(raw_output, agent_citations, source="pi_extract_evidence")
 
         return RawInferenceResult(
             request=request,

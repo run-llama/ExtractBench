@@ -12,6 +12,8 @@ uv sync --extra openai-gpt
 The same extra covers all model versions and settings for a provider, including its two-stage
 pipelines. Use `runners` for all providers. Page-image pipelines also need Poppler on your
 `PATH`. Coding agents require [additional setup](#coding-agent-setup).
+The table lists their base IDs. Append `_grounding` or `_grounding_confidence`
+to any coding-agent ID to select [additional outputs](#coding-agent-results).
 
 ## Extract Pipelines (ExtractBench)
 
@@ -41,24 +43,22 @@ uv run extract-bench run <pipeline_name>
 | `deepseek_v4_1_flash_native_pdf_extract_oneshot_structured_output_file` | DeepSeek | [File parsing](https://api-docs.deepseek.com/guides/document_parsing/) with `rich_layout_recognition`, then one streamed answer with [default thinking enabled](https://api-docs.deepseek.com/quick_start/pricing/). Requires `DEEPSEEK_API_KEY`. |
 | `*_extract_twostage_parse_agentic_structured_output_text` | OpenAI / Gemini / Anthropic | LlamaParse agentic markdown → text extract; cost totals parse + extract |
 | `kimi_k3_moonshot_extract_oneshot_structured_output_file` | Kimi K3 (Moonshot) | one-shot vision (150 DPI), JSON object, max reasoning, `MOONSHOT_API_KEY` |
-| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI 0.59.0 | Argon medium thinking with page/box citations; [setup](#coding-agent-setup) |
-| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI 0.59.0 | Hydrogen high thinking with page/box citations; [setup](#coding-agent-setup) |
-| `agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Antigravity CLI 1.5.9 | Hydrogen high thinking with page/box citations, same prompt as Gemini CLI; [setup](#coding-agent-setup) |
+| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision` | Gemini CLI 0.59.0 | Argon medium thinking; [setup](#coding-agent-setup) |
+| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision` | Gemini CLI 0.59.0 | Hydrogen high thinking; [setup](#coding-agent-setup) |
+| `agy_extract_gemini_4_hydrogen_high_thinking_vision` | Antigravity CLI 1.5.9 | Hydrogen high thinking, same prompt as Gemini CLI; [setup](#coding-agent-setup) |
 | `claude_code_extract_opus_5_6` / `claude_code_extract_sonnet_5_6` | Claude Code CLI | agentic extraction with proxy accounting, [setup](#coding-agent-setup) |
-| `claude_code_extract_opus_5_6_evidence` / `claude_code_extract_sonnet_5_6_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
-| `claude_code_extract_opus_4_8` / `claude_code_extract_opus_5_5` | Claude Code CLI | agentic extraction; proxy accounting; Opus 5.5 needs CLI 2.1.280+; [setup](#coding-agent-setup) |
+| `claude_code_extract_opus_4_8` / `claude_code_extract_opus_5_5` / `claude_code_extract_sonnet_5_5` | Claude Code CLI | agentic extraction; proxy accounting; Opus 5.5 needs CLI 2.1.280+; [setup](#coding-agent-setup) |
 | `codex_code_extract_gpt_5_4_low` / `codex_code_extract_gpt_5_5_low` / `codex_code_extract_gpt_5_5_high` | Codex CLI | agentic extraction; cost estimated from token usage; [setup](#coding-agent-setup) |
-| `claude_code_extract_opus_4_8_evidence` / `claude_code_extract_opus_5_5_evidence` | Claude Code CLI | agentic extraction with page and box citations in `citations.json` |
-| `codex_code_extract_gpt_5_5_low_evidence` / `codex_code_extract_gpt_5_6_sol_low_evidence` / `codex_code_extract_gpt_5_6_terra_low_evidence` | Codex CLI | low-effort extraction with page and box citations; in-container shell |
-| `codex_code_extract_gpt_5_6_luna_medium_evidence` | Codex CLI | medium-effort extraction with page and box citations; in-container shell, no cost cap |
-| `codex_code_extract_gpt_6_luna_medium_evidence` / `codex_code_extract_gpt_6_luna_high_evidence` / `codex_code_extract_gpt_6_luna_xhigh_evidence` / `codex_code_extract_gpt_6_sol_low_evidence` / `codex_code_extract_gpt_6_sol_medium_evidence` / `codex_code_extract_gpt_6_sol_high_evidence` | Codex CLI | GPT-6 Luna and Sol extraction with page and box citations at the effort in the name; in-container shell, no cost cap |
-| `codex_code_extract_gpt_6_astra_xhigh_evidence` / `codex_code_extract_gpt_6_1_sol_{low,medium,high,xhigh}_evidence` / `codex_code_extract_gpt_6_1_terra_{low,medium}_evidence` | Codex CLI | GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra extraction with page and box citations at the effort in the name; in-container shell, no cost cap |
-| `codex_code_extract_gpt_6_luna_{low,medium,high,xhigh}_evidence_prompt_opt` | Codex CLI | GPT-6 Luna evidence extraction plus a short prompt addendum: always write the output files, the documents are authorized for extraction, no field needs web access |
-| `pi_extract_hy4_vision_evidence` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
-| `muse_code_extract_ember_1_0_high_evidence` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning, page/box citations; uses `META_API_KEY`; [setup](#coding-agent-setup) |
-| `muse_code_extract_ember_1_1_{high,xhigh,max}_evidence` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning, page/box citations; uses `META_API_KEY`; [setup](#coding-agent-setup) |
-| `codebuddy_extract_hy4_evidence` | CodeBuddy Code | Tencent Hy4 on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
-| `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code 2.191.1 (v1.2) | Tencent Hy4 Flash on TokenHub, vision, page/box citations; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
+| `codex_code_extract_gpt_5_6_sol_low` / `codex_code_extract_gpt_5_6_terra_low` | Codex CLI | low-effort extraction; in-container shell |
+| `codex_code_extract_gpt_5_6_luna_medium` | Codex CLI | medium-effort extraction; in-container shell, no cost cap |
+| `codex_code_extract_gpt_6_luna_medium` / `codex_code_extract_gpt_6_luna_high` / `codex_code_extract_gpt_6_luna_xhigh` / `codex_code_extract_gpt_6_sol_low` / `codex_code_extract_gpt_6_sol_medium` / `codex_code_extract_gpt_6_sol_high` | Codex CLI | GPT-6 Luna and Sol extraction at the effort in the name; in-container shell, no cost cap |
+| `codex_code_extract_gpt_6_astra_xhigh` / `codex_code_extract_gpt_6_1_sol_{low,medium,high,xhigh}` / `codex_code_extract_gpt_6_1_terra_{low,medium}` | Codex CLI | GPT-6 Astra, GPT-6.1 Sol and GPT-6.1 Terra extraction at the effort in the name; in-container shell, no cost cap |
+| `codex_code_extract_gpt_6_luna_{low,medium,high,xhigh}_prompt_opt` | Codex CLI | GPT-6 Luna extraction plus a short prompt addendum: always write the output files, the documents are authorized for extraction, no field needs web access |
+| `pi_extract_hy4_vision` | pi 0.84.1 | Tencent Hy4 on TokenHub, reasoning high, vision; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
+| `muse_code_extract_ember_1_0_high` | Muse Code 1.4.14 | Meta Muse Ember 1.0, high reasoning; uses `META_API_KEY`; [setup](#coding-agent-setup) |
+| `muse_code_extract_ember_1_1_{high,xhigh,max}` | Muse Code 1.4.28 | Meta Muse Ember 1.1, high / xhigh / max reasoning; uses `META_API_KEY`; [setup](#coding-agent-setup) |
+| `codebuddy_extract_hy4` | CodeBuddy Code | Tencent Hy4 on TokenHub, vision; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
+| `codebuddy_extract_hy4_flash` | CodeBuddy Code 2.191.1 (v1.2) | Tencent Hy4 Flash on TokenHub, vision; uses `TENCENT_TOKENHUB_API_KEY`; [setup](#coding-agent-setup) |
 | `reducto_extract` / `reducto_deep_extract` | Reducto | Standard / Deep Extract, with citations and numerical confidence |
 | `extend_extract` | Extend Performance + Review Agent | latest stable model, Review Agent scores, line/property citations; async API 2026-02-09 |
 | `extend_extract_max` | Extend Max Context + Review Agent | same settings as Performance, with `large_array_max_context` |
@@ -95,6 +95,39 @@ uv run extract-bench run <pipeline_name>
 | `gemma4_12b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Gemma-4-12B, json_object mode; requires `GEMMA4_12B_SERVER_URL` |
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
+
+### Coding-agent results
+
+Every built-in coding agent has three variants. Each writes the same extraction
+schema to `output.json`. When requested, the additional fields go into a JSON
+array in `citations.json`.
+
+| Pipeline ID | Additional output |
+| --- | --- |
+| `<base>` | None |
+| `<base>_grounding` | Page and bounding box |
+| `<base>_grounding_confidence` | Page, bounding box and probability of correctness for each returned value, including explicit nulls |
+
+For existing runs, replace the `_evidence` suffix with `_grounding`. Luna's
+`_evidence_prompt_opt` becomes `_prompt_opt_grounding`. Keep existing plain
+IDs as they are. Historical grounding runs have no new confidence scores.
+
+For custom pipelines, `confidence_mode` and `evidence_mode` independently
+select which fields accompany each `field_path`. The location settings
+`false` and `true` mean `"none"` and `"page+bbox"` respectively.
+
+| `evidence_mode` | `confidence_mode: false` | `confidence_mode: true` |
+| --- | --- | --- |
+| `"none"` | No sidecar | `confidence` |
+| `"page"` | `page` | `page`, `confidence` |
+| `"page+bbox"` | `page`, `bbox` | `page`, `bbox`, `confidence` |
+
+Each entry identifies a field by its path in the extraction, such as
+`line_items[0].amount`. Confidence is the estimated probability that the value
+is correct. For an explicit null, return only `field_path` and `confidence`.
+A numeric zero is valid. Missing or invalid scores stay absent. A box requires
+a 1-based page, while a score can be returned without a known location.
+Missing metadata leaves the extracted value intact.
 
 ### Direct model API conventions
 

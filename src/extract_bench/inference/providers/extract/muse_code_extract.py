@@ -163,7 +163,7 @@ class MuseCodeExtractProvider(CodexCodeExtractProvider):
             workdir=workdir,
             inputs=[staged_name, "schema.json"],
             home_files={"prompt.txt": prompt},
-            outputs=["output.json", export.name] + (["citations.json"] if self._evidence_mode else []),
+            outputs=["output.json", export.name] + (["citations.json"] if self._evidence.enabled else []),
             lines=lines,
         )
         try:

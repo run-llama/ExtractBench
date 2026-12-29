@@ -108,7 +108,7 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
         "extract_bench.inference.providers.extract.gemini_cli_extract._GEMINI_ENDPOINT",
         vendor_url(upstream) + "/genai",
     )
-    pipeline = get_pipeline("gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence")
+    pipeline = get_pipeline("gemini_cli_extract_gemini_4_argon_medium_thinking_vision_grounding")
 
     def cli(url, *, workdir, home_files, lines, **job):
         from urllib.request import urlopen

@@ -20,10 +20,18 @@ from extract_bench.inference.agents.runtime import (
     wire_path,
 )
 from extract_bench.inference.providers.base import Provider, ProviderConfigError
+from extract_bench.inference.providers.extract.agent_evidence import (
+    AgentEvidence,
+    LocationModeValues,
+    agent_evidence_instruction,
+    citations_from_agent_file,
+)
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 
 HARNESS_VERSION = "harness_version"
+EVIDENCE_MODE = "evidence_mode"
+CONFIDENCE_MODE = "confidence_mode"
 CLAUDE_UPDATE_ENV = {"DISABLE_AUTOUPDATER": "1", "DISABLE_UPDATES": "1"}
 _EXACT_VERSION = r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
 _VERSION_OUTPUT = re.compile(rf"(?:codex-cli )?({_EXACT_VERSION})(?: \(Claude Code\))?")
@@ -76,15 +84,36 @@ class CodingAgentProvider(Provider):
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, dict(base_config) if base_config is not None else {})
         executable, _, fields = AGENTS[provider_name]
-        unknown = self.base_config.keys() - fields - {"model", "api_key", "evidence_mode", HARNESS_VERSION}
+        unknown = (
+            self.base_config.keys() - fields - {"model", "api_key", EVIDENCE_MODE, CONFIDENCE_MODE, HARNESS_VERSION}
+        )
         if len(unknown) > 0:
             raise ProviderConfigError(f"Unsupported {provider_name} settings: {', '.join(sorted(unknown))}")
+        location = self.base_config.get(EVIDENCE_MODE, False)
+        confidence = self.base_config.get(CONFIDENCE_MODE, False)
+        self._evidence_config = {EVIDENCE_MODE: location}
+        if isinstance(location, bool):
+            location = LocationModeValues.BOX if location else LocationModeValues.NONE
+        if location not in LocationModeValues.all_values():
+            raise ProviderConfigError(f"Invalid evidence_mode: {location!r}")
+        if not isinstance(confidence, bool):
+            raise ProviderConfigError("confidence_mode must be a boolean")
+        if confidence:
+            self._evidence_config[CONFIDENCE_MODE] = True
+        self._evidence = AgentEvidence(location=location, confidence=confidence)
+        self._evidence_rule = f"\n{agent_evidence_instruction(mode=self._evidence)}" if self._evidence.enabled else ""
         self._harness = CliHarness(
             provider_name,
             executable,
             self.base_config.get(HARNESS_VERSION),
             version_pattern=self.version_pattern,
         )
+
+    def _record_evidence(self, raw_output: dict[str, Any], entries: Any, *, source: str) -> None:
+        if self._evidence.enabled:
+            citations, stats = citations_from_agent_file(entries, source=source, mode=self._evidence)
+            raw_output["field_citations"] = [citation.model_dump() for citation in citations]
+            raw_output["evidence_stats"] = stats.as_dict()
 
     @contextmanager
     def install(self, pipeline: PipelineSpec, directory: Path) -> Generator[None]:
