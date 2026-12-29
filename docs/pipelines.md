@@ -12,7 +12,7 @@ uv sync --extra openai-gpt
 The same extra covers all model versions and settings for a provider, including its two-stage
 pipelines. Use `runners` for all providers. Page-image pipelines also need Poppler on your
 `PATH`. Coding agents require [additional setup](#coding-agent-setup).
-The table lists their base IDs. Append `_grounding` or `_grounding_confidence`
+The table lists their base IDs. Append `_evidence` or `_evidence_confidence`
 to any coding-agent ID to select [additional outputs](#coding-agent-results).
 
 ## Extract Pipelines (ExtractBench)
@@ -104,13 +104,13 @@ reasoning effort, vision or a prompt variant. Use the full base ID from the
 table above, including those settings, then append the output suffix last.
 
 All three variants write the same extraction schema to `output.json`. The
-grounding variants write additional fields to `citations.json` as a JSON array.
+evidence variants write additional fields to `citations.json` as a JSON array.
 
 | Output suffix | Example pipeline ID | Additional output |
 | --- | --- | --- |
 | None | `codex_code_extract_gpt_6_luna_medium_prompt_opt` | None |
-| `_grounding` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding` | Page and bounding box |
-| `_grounding_confidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding_confidence` | Page and bounding box, plus confidence for every returned value, including explicit nulls |
+| `_evidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_evidence` | Page and bounding box |
+| `_evidence_confidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_evidence_confidence` | Page and bounding box, plus confidence for every returned value, including explicit nulls |
 
 For custom pipelines, `confidence_mode` and `evidence_mode` independently
 select which fields accompany each `field_path`. The location settings

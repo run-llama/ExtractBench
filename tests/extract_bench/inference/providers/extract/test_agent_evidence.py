@@ -30,9 +30,9 @@ from extract_bench.schemas.product import ProductType
 def test_every_agent_offers_three_distinct_output_contracts(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "test")
     agents = {name for name in list_pipelines() if get_pipeline(name).provider_name in AGENTS}
-    bases = {name.removesuffix("_grounding_confidence").removesuffix("_grounding") for name in agents}
+    bases = {name.removesuffix("_evidence_confidence").removesuffix("_evidence") for name in agents}
     for base in bases:
-        for suffix in ("", "_grounding", "_grounding_confidence"):
+        for suffix in ("", "_evidence", "_evidence_confidence"):
             name = base + suffix
             assert name in agents
             pipeline = get_pipeline(name).model_copy(deep=True)
@@ -173,7 +173,7 @@ def test_codex_confidence_and_grounding_are_independent(
         (workdir / "citations.json").write_text(json.dumps(entries), encoding="utf-8")
         return 0, ""
 
-    pipeline = get_pipeline("codex_code_extract_gpt_6_luna_medium_grounding_confidence")
+    pipeline = get_pipeline("codex_code_extract_gpt_6_luna_medium_evidence_confidence")
     provider = CodexCodeExtractProvider(
         pipeline.provider_name, {**pipeline.config, **agent_cli(cli), "api_key": "test"}
     )

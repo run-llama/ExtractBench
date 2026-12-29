@@ -13,8 +13,8 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Changed
 
-- Every coding agent now offers plain, `_grounding` and `_grounding_confidence` variants. The confidence variant requests scores for every returned value, including explicit nulls.
-- The `_evidence` suffix was renamed to `_grounding`. For Luna, `_evidence_prompt_opt` was renamed to `_prompt_opt_grounding`. Plain pipeline IDs are unchanged. Historical runs retain their original scores and have no added confidence data.
+- Every coding agent now offers plain, `_evidence` and `_evidence_confidence` variants. The confidence variant requests scores for every returned value, including explicit nulls.
+- Luna's `_evidence_prompt_opt` suffix was renamed to `_prompt_opt_evidence` so the output variant comes last. All other existing coding-agent IDs and historical scores are unchanged.
 - Provider errors now include the install command for missing extras. The new SDK minimums are `openai>=3.76.1`, `google-genai>=3.12.0` and `landingai-ade>=1.18.1`.
 - Choose the provider extra shown by `extract-bench pipelines`. Replace `openai`, `anthropic`, and `google` with `openai-gpt`, `anthropic-claude`, and `google-gemini` for direct API calls. Replace `openweights` with `vllm`, `nuextract3`, or `lift`. The `runners` extra still installs all providers.
 - Page budgeting uses `pypdf`. Lossless PDF compression no longer renders and compares every page before upload. Version 2 of `pdf_preflight` omits `render_dpi` and `pymupdf_version`.

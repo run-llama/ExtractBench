@@ -14,7 +14,7 @@ Use Docker with BuildKit, Linux containers and internal bridges. Set the
 
 ```bash
 uv sync --locked --extra local
-uv run --no-sync extract-bench run codebuddy_extract_hy4_flash_grounding \
+uv run --no-sync extract-bench run codebuddy_extract_hy4_flash_evidence \
   --harness_version 2.191.1 --test --max_concurrent 1
 ```
 

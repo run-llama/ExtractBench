@@ -68,19 +68,19 @@ Pro has no `--test` subset. To try a pipeline on a smaller slice, run a single c
 
 | Pipeline name | Leaderboard name |
 |---------------|------------------|
-| `claude_code_extract_opus_5_5_grounding` | Claude Code Opus 5.5 |
-| `claude_code_extract_sonnet_5_5_grounding` | Claude Code Sonnet 5.5 |
-| `codebuddy_extract_hy4_grounding` | CodeBuddy Code (Tencent Hy4) |
-| `codebuddy_extract_hy4_flash_grounding` | CodeBuddy Code (Tencent Hy4 Flash) |
-| `codex_code_extract_gpt_6_1_sol_low_grounding` | Codex GPT-6.1 Sol |
-| `codex_code_extract_gpt_6_astra_xhigh_grounding` | Codex GPT-6 Astra |
-| `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding` | Codex GPT-6 Luna |
+| `claude_code_extract_opus_5_5_evidence` | Claude Code Opus 5.5 |
+| `claude_code_extract_sonnet_5_5_evidence` | Claude Code Sonnet 5.5 |
+| `codebuddy_extract_hy4_evidence` | CodeBuddy Code (Tencent Hy4) |
+| `codebuddy_extract_hy4_flash_evidence` | CodeBuddy Code (Tencent Hy4 Flash) |
+| `codex_code_extract_gpt_6_1_sol_low_evidence` | Codex GPT-6.1 Sol |
+| `codex_code_extract_gpt_6_astra_xhigh_evidence` | Codex GPT-6 Astra |
+| `codex_code_extract_gpt_6_luna_medium_prompt_opt_evidence` | Codex GPT-6 Luna |
 | `datalab_extract_accurate` | Datalab Accurate |
 | `datalab_extract_balanced` | Datalab Balanced |
 | `datalab_extract_fast` | Datalab Fast |
 | `extend_extract_operator` | Extend Operator |
-| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_grounding` | Gemini CLI (Gemini 4 Argon Medium) |
-| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_grounding` | Gemini CLI (Gemini 4 Hydrogen) |
+| `gemini_cli_extract_gemini_4_argon_medium_thinking_vision_evidence` | Gemini CLI (Gemini 4 Argon Medium) |
+| `gemini_cli_extract_gemini_4_hydrogen_high_thinking_vision_evidence` | Gemini CLI (Gemini 4 Hydrogen) |
 | `llamaextract_agentic` | LlamaExtract Agentic |
 | `llamaextract_agentic_plus` | LlamaExtract Agentic Plus |
 | `llamaextract_agentic_plus_max_effort` | LlamaExtract Agentic Plus (Max Effort) |

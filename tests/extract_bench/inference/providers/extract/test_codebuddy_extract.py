@@ -75,8 +75,8 @@ def _stage_event(stage_id: str, *, input_tokens: int, output_tokens: int, cache_
 @pytest.mark.parametrize(
     ("pipeline", "model", "expected_usd"),
     [
-        ("codebuddy_extract_hy4_grounding", "hy4", 0.015041),
-        ("codebuddy_extract_hy4_flash_grounding", "hy4-flash", 0.001281),
+        ("codebuddy_extract_hy4_evidence", "hy4", 0.015041),
+        ("codebuddy_extract_hy4_flash_evidence", "hy4-flash", 0.001281),
     ],
 )
 def test_codebuddy_uses_the_requested_model_and_its_tokenhub_list_prices(

@@ -70,7 +70,7 @@ def test_agy_prompt_arrives_as_one_stream_json_user_message_and_success_result_p
 
 def test_agy_pipeline_uses_api_key_mode_and_the_thinking_level_model_id(monkeypatch) -> None:
     monkeypatch.setenv("GOOGLE_GEMINI_API_KEY", "user-secret")
-    pipeline = get_pipeline("agy_extract_gemini_4_hydrogen_high_thinking_vision_grounding")
+    pipeline = get_pipeline("agy_extract_gemini_4_hydrogen_high_thinking_vision_evidence")
     provider = AgyExtractProvider("agy_extract", dict(pipeline.config))
     cmd = provider._build_cmd()
     assert cmd[cmd.index("--model") + 1] == "gemini-4-hydrogen-high"

@@ -299,8 +299,8 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     ) -> None:
         for suffix, metadata in (
             ("", {}),
-            ("_grounding", {EVIDENCE_MODE: True}),
-            ("_grounding_confidence", {EVIDENCE_MODE: True, CONFIDENCE_MODE: True}),
+            ("_evidence", {EVIDENCE_MODE: True}),
+            ("_evidence_confidence", {EVIDENCE_MODE: True, CONFIDENCE_MODE: True}),
         ):
             settings = {**config, **metadata}
             if prompt_template is not None:

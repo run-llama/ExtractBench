@@ -94,7 +94,7 @@ def test_each_pipeline_runs_the_model_and_effort_in_its_name(name: str, tmp_path
     spec = get_pipeline(name)
     model, effort = spec.config["model"], spec.config["reasoning_effort"]
     assert (
-        name.removesuffix("_grounding_confidence").removesuffix("_grounding")
+        name.removesuffix("_evidence_confidence").removesuffix("_evidence")
         == f"muse_code_extract_{model.removeprefix('muse-').replace('-', '_').replace('.', '_')}_{effort}"
     )
 
@@ -107,7 +107,7 @@ def test_each_pipeline_runs_the_model_and_effort_in_its_name(name: str, tmp_path
 
 
 def test_isolated_muse_resolves_max_effort_without_a_catalog_endpoint(tmp_path: Path) -> None:
-    spec = get_pipeline("muse_code_extract_ember_1_1_max_grounding")
+    spec = get_pipeline("muse_code_extract_ember_1_1_max_evidence")
     provider = MuseCodeExtractProvider(spec.provider_name, spec.config)
     cmd = provider._build_cmd(workdir=tmp_path, last_message_path=tmp_path / "last.txt")
     settings = dict(cmd[i + 1].split("=", 1) for i, arg in enumerate(cmd) if arg == "-c")
