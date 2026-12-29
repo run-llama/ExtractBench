@@ -189,9 +189,14 @@ with TemporaryDirectory() as directory:
 
 For a benchmark run, pass the provider and pipeline to `InferenceRunner`. Give each parser
 and model combination a distinct pipeline name. The callbacks handle input limits, SDK
-timeouts and retries. Return each stage's cost in USD (`None` for unknown, `0.0` for free)
-and any `field_citations` with the extraction. The runner retains completed stage charges
-on failure. A partial cost remains marked incomplete.
+timeouts and retries. Return any `field_citations` with the extraction.
+
+Each callback returns its total cost in USD, including retries. Use a finite nonnegative
+amount, `0.0` for free or `None` for unknown. Only `TwoStageExtractProvider` reports
+charges to the runner. It rejects callbacks that emit billing events or attach bills to
+exceptions. If the extractor raises before returning, the runner retains the parse charge
+and marks the bill incomplete. If the extractor returns after cancellation, the runner
+retains both charges and discards the prediction.
 
 ## Setup
 

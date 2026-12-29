@@ -125,9 +125,9 @@ def page_count(source_path: Path) -> int:
     """Return the direct-extract page count for an image/PDF source."""
     if source_path.suffix.lower() in IMAGE_EXTENSIONS:
         return 1
-    from pypdf import PdfReader
-
     try:
+        from pypdf import PdfReader
+
         return len(PdfReader(str(source_path)).pages)
     except Exception:  # noqa: BLE001 - optional page counting runs after a paid response
         logger.warning("Could not count PDF pages in %s", source_path, exc_info=True)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -174,3 +175,18 @@ def test_gemini_direct_schema_preparation() -> None:
     }
     prepared = provider._prepare_schema(schema)
     assert prepared["additionalProperties"] is False
+
+
+def test_missing_page_counter_preserves_paid_pdf_prediction(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _patch_client(monkeypatch, _FakeModels())
+    monkeypatch.setitem(sys.modules, "pypdf", None)
+    pdf = tmp_path / "invoice.pdf"
+    pdf.touch()
+    provider = gemini_direct.GeminiDirectExtractProvider("gemini_extract", {"api_key": "test"})
+    result = provider.run_inference_normalized(_pipeline(), _request(str(pdf)))
+    assert result.output.extracted_data == {"invoice_number": "INV-001"}
+    assert result.raw_output["cost_usd"] > 0
+    assert "cost_per_page_usd" not in result.raw_output

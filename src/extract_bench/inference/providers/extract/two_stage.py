@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import perf_counter
 
-from extract_bench.inference.cost_accounting import record_response_cost
+from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost, validate_cost
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
@@ -16,9 +16,13 @@ from extract_bench.inference.cost_contract import (
     PARSE_COST_USD,
     RAW_COST_COMPLETE,
 )
+from extract_bench.inference.events import disallow_callback_billing
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import Provider, ProviderPermanentError
-from extract_bench.inference.providers.extract.direct_model_utils import normalize_extract_result
+from extract_bench.inference.providers.extract.direct_model_utils import (
+    enforce_response_deadline,
+    normalize_extract_result,
+)
 from extract_bench.schemas.extract_output import FieldCitation
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
@@ -41,7 +45,7 @@ class Extraction:
 
 
 class TwoStageExtractProvider(Provider):
-    """The caller supplies both stages, including their input limits and retries."""
+    """Callbacks handle input limits and retries and return a single cost per stage."""
 
     retries_transient_errors = False
 
@@ -62,17 +66,22 @@ class TwoStageExtractProvider(Provider):
         start = perf_counter()
         budget = execution_budget()
         budget.remaining()
-        parsed = self._parse(Path(request.source_file_path))
+        with disallow_callback_billing():
+            parsed = self._parse(Path(request.source_file_path))
+        validate_cost(parsed.cost_usd)
         record_response_cost(parsed.cost_usd, {}, component_id="parse")
         if isinstance(parsed.pages, str) or not any(page.strip() != "" for page in parsed.pages):
             raise ProviderPermanentError("Expected a sequence of Markdown pages with at least one nonblank page.")
         text = "\n\n".join(f"<!-- Page {number} -->\n\n{page}" for number, page in enumerate(parsed.pages, start=1))
         budget.remaining()
-        extracted = self._extract(text, request.schema_override)
+        with disallow_callback_billing():
+            extracted = self._extract(text, request.schema_override)
+        validate_cost(extracted.cost_usd)
         record_response_cost(extracted.cost_usd, {}, component_id="extract")
 
         charges = [cost for cost in (parsed.cost_usd, extracted.cost_usd) if cost is not None]
         subtotal = sum(charges) if len(charges) > 0 else None
+        validate_cost(subtotal)
         complete = parsed.cost_usd is not None and extracted.cost_usd is not None
         raw: dict[str, object] = {
             "data": dict(extracted.data),
@@ -85,6 +94,8 @@ class TwoStageExtractProvider(Provider):
         }
         if complete and subtotal is not None:
             raw[COST_PER_PAGE_USD] = subtotal / len(parsed.pages)
+        with preserve_cost_on_error(raw):
+            enforce_response_deadline(budget)
         return RawInferenceResult(
             request=request,
             pipeline=pipeline,

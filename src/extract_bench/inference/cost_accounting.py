@@ -83,7 +83,7 @@ def preserve_cost_on_error(raw_output: Mapping[str, Any]) -> Generator[None]:
 SUCCESS_OUTCOME = "success"
 
 
-def _validate_cost(value: Any) -> None:
+def validate_cost(value: object) -> None:
     if value is not None and (
         isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0
     ):
@@ -124,7 +124,7 @@ class AttemptCost:
             return
         if event == COST_ATTEMPT_EVENT:
             value = payload[KNOWN_COST_USD]
-            _validate_cost(value)
+            validate_cost(value)
             complete = payload[COMPLETE]
             if not isinstance(complete, bool):
                 raise ValueError("Attempt completeness must be boolean")
@@ -153,7 +153,7 @@ class AttemptCost:
         }
         if event == COST_COMPONENT_EVENT:
             value = payload[COST_USD]
-            _validate_cost(value)
+            validate_cost(value)
             complete = payload.get(COMPLETE, value is not None)
             if not isinstance(complete, bool):
                 raise ValueError("Component completeness must be boolean")
