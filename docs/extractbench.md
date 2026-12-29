@@ -61,7 +61,9 @@ All 73 submissions use the same 370-document denominator for Value F1 and both g
 
 ## Leaderboard pipelines
 
-The 14 paper baselines and their pipeline names:
+The table lists the current CLI names for the 14 paper baselines. For archived
+predictions, use the exact `Pipeline` ID in [leaderboard.csv](../leaderboard.csv).
+Some historical submissions used a different output limit and retain their original ID.
 
 | Pipeline name | Name in paper |
 |---------------|---------------|
