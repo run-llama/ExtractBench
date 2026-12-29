@@ -13,8 +13,6 @@ from extract_bench.inference.cost_accounting import preserve_cost_on_error, reco
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
-    EXTRACT_COST_USD,
-    PARSE_COST_USD,
     RAW_COST_COMPLETE,
     USAGE,
 )
@@ -33,13 +31,9 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
     pricing_for_model,
+    require_file_input,
 )
 from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
-from extract_bench.inference.providers.extract.parsed_text_source import (
-    ParsedDocumentText,
-    ParseTextSource,
-    create_parse_text_source,
-)
 from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider, unavailable_provider_error
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -66,6 +60,7 @@ class GeminiDirectExtractProvider(Provider):
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
+        require_file_input(self.base_config)
 
         self._api_key = (
             self.base_config.get("api_key")
@@ -90,14 +85,6 @@ class GeminiDirectExtractProvider(Provider):
         self._max_tokens: int | None = int(max_tokens_cfg) if max_tokens_cfg is not None else None
         self._thinking_level: str | None = self.base_config.get("thinking_level")
 
-        self._input_mode: str = self.base_config.get("input_mode", "file")
-        if self._input_mode not in ("file", "parsed_text"):
-            raise ProviderConfigError(f"input_mode must be 'file' or 'parsed_text', got {self._input_mode!r}")
-        self._parse_text_source: ParseTextSource | None = (
-            create_parse_text_source(self.base_config.get("parse_source"))
-            if self._input_mode == "parsed_text"
-            else None
-        )
         default_input_price_per_1m, default_output_price_per_1m = self._pricing_for_model(self._model)
         self._input_price_per_1m: float = float(self.base_config.get("input_price_per_1m", default_input_price_per_1m))
         self._output_price_per_1m: float = float(
@@ -187,23 +174,14 @@ class GeminiDirectExtractProvider(Provider):
         self,
         schema: dict[str, Any],
         *,
-        source_path: Path | None = None,
-        document_text: str | None = None,
+        source_path: Path,
     ) -> dict[str, Any]:
         types = self._types
-        if document_text is not None:
-            parts = [
-                types.Part.from_text(text=document_text),
-                types.Part.from_text(text=self._user_instruction),
-            ]
-        elif source_path is not None:
-            mime_type = self._mime_type(source_path)
-            parts = [
-                types.Part.from_bytes(data=source_path.read_bytes(), mime_type=mime_type),
-                types.Part.from_text(text=self._user_instruction),
-            ]
-        else:
-            raise ProviderPermanentError("_call_api requires source_path or document_text")
+        mime_type = self._mime_type(source_path)
+        parts = [
+            types.Part.from_bytes(data=source_path.read_bytes(), mime_type=mime_type),
+            types.Part.from_text(text=self._user_instruction),
+        ]
 
         config_kwargs: dict[str, Any] = {
             "temperature": 0,
@@ -273,27 +251,16 @@ class GeminiDirectExtractProvider(Provider):
 
         schema = self._prepare_schema(request.schema_override)
 
-        parsed_doc: ParsedDocumentText | None = None
         try:
-            if self._parse_text_source is not None:
-                parsed_doc = self._parse_text_source.parse(request)
-                raw_output = fit_input(
-                    schema,
-                    parsed_doc.text,
-                    lambda fields, text, _: self._call_api(fields, document_text=text),
-                )
-            else:
-                raw_output = fit_input(
-                    schema,
-                    file_path,
-                    lambda fields, path, _: self._call_api(fields, source_path=path),
-                    # The Gemini Developer API caps inline PDFs at 50 MB.
-                    pdf_max_bytes=FIFTY_MB,
-                    retry_pdf_compression=True,
-                )
-        except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
-            if parsed_doc is not None:
-                parsed_doc.add_error_cost(error)
+            raw_output = fit_input(
+                schema,
+                file_path,
+                lambda fields, path, _: self._call_api(fields, source_path=path),
+                # The Gemini Developer API caps inline PDFs at 50 MB.
+                pdf_max_bytes=FIFTY_MB,
+                retry_pdf_compression=True,
+            )
+        except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
             if is_transient(e):
@@ -304,18 +271,9 @@ class GeminiDirectExtractProvider(Provider):
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
         usage = raw_output[USAGE]
-        extract_cost_usd = self._estimate_extract_cost_usd(usage)
+        cost_usd = self._estimate_extract_cost_usd(usage)
         raw_output[RAW_COST_COMPLETE] = "input_tokens" in usage and "output_tokens" in usage
-        cost_usd = extract_cost_usd
-        num_pages = parsed_doc.num_pages if parsed_doc and parsed_doc.num_pages > 0 else page_count(file_path)
-        if parsed_doc is not None:
-            cost_usd = parsed_doc.add_extract_cost(raw_output)
-            raw_output[EXTRACT_COST_USD] = extract_cost_usd
-            raw_output[PARSE_COST_USD] = parsed_doc.parse_cost_usd
-            raw_output["parse_metadata"] = parsed_doc.metadata
-            raw_output["parsed_text"] = parsed_doc.text
-            raw_output["_config"]["input_mode"] = self._input_mode
-            raw_output["_config"]["parse_source"] = self.base_config.get("parse_source") or {}
+        num_pages = page_count(file_path)
         raw_output["num_pages"] = num_pages
         raw_output[COST_USD] = cost_usd
         raw_output["cost_exceeded_budget"] = (

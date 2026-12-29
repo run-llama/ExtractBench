@@ -44,13 +44,20 @@ def _use_response(provider: Any, response: SimpleNamespace, chat_stream: Any) ->
     return api
 
 
-def _request(provider: Provider, schema: dict[str, Any]) -> dict[str, Any]:
+@pytest.fixture
+def source_image(tmp_path: Path) -> Path:
+    source = tmp_path / "document.png"
+    source.write_bytes(b"document")
+    return source
+
+
+def _request(provider: Provider, source_image: Path, schema: dict[str, Any]) -> dict[str, Any]:
     if isinstance(
         provider, (AnthropicDirectExtractProvider, GeminiDirectExtractProvider, OpenAIResponsesExtractProvider)
     ):
-        return provider._call_api(schema, document_text="document")
+        return provider._call_api(schema, source_path=source_image)
     assert isinstance(provider, ChatExtractProvider)
-    return provider._call_api(schema, Path("unused.pdf"))
+    return provider._call_api(schema, source_image)
 
 
 @pytest.mark.parametrize(
@@ -64,7 +71,9 @@ def _request(provider: Provider, schema: dict[str, Any]) -> dict[str, Any]:
     ],
 )
 def test_truncated_answer_keeps_completed_fields_from_one_call(
-    provider_class: type[Provider], chat_stream: Any
+    provider_class: type[Provider],
+    chat_stream: Any,
+    source_image: Path,
 ) -> None:
     provider = provider_class("test", {"api_key": "test"})
     content = '{"first":"retained","second":'
@@ -80,7 +89,7 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(
         usage_metadata=None,
     )
     api = _use_response(provider, response, chat_stream)
-    result = _request(provider, {"type": "object", "properties": {"first": {"type": "string"}}})
+    result = _request(provider, source_image, {"type": "object", "properties": {"first": {"type": "string"}}})
     assert result["data"] == {"first": "retained"}
     assert result["truncated"] and result["json_repaired"]
     assert api.call_count == 1
@@ -100,6 +109,7 @@ def test_truncated_answer_keeps_completed_fields_from_one_call(
 @pytest.mark.parametrize("reported_tokens", [None, 0, 120])
 def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
     provider_class: type[Provider],
+    source_image: Path,
     reported_tokens: int | None,
     chat_stream: Any,
 ) -> None:
@@ -130,7 +140,7 @@ def test_paid_invalid_response_preserves_cost_and_missing_usage_stays_unknown(
     schema = {"type": "object", "properties": {"answer": {"type": "string"}}}
     with bind_provider_event_sink(lambda event, payload: events.append((event, payload))):
         with pytest.raises(ProviderError) as failure:
-            _request(provider, schema)
+            _request(provider, source_image, schema)
     assert api.call_count == 1
     assert failure.value.debug_payload is not None
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
@@ -229,22 +239,9 @@ def test_collaboration_retains_failed_stage_bill_and_marks_unknown_stage_incompl
     assert accounting.complete is (failed_cost is not None)
 
 
-@pytest.mark.parametrize("parse_cost", [None, 0.0, 0.5])
-def test_parsed_text_keeps_partial_charge_when_extract_has_no_usage(parse_cost: float | None) -> None:
-    from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText
-
-    parsed = ParsedDocumentText(text="document", num_pages=1, parse_cost_usd=parse_cost)
-    error = ProviderPermanentError("network failure")
-    parsed.add_error_cost(error)
-    assert error.debug_payload is not None
-    assert error.debug_payload[COST_ACCOUNTING] == {KNOWN_COST_USD: parse_cost, COMPLETE: False}
-    raw: dict[str, Any] = {COST_USD: None, RAW_COST_COMPLETE: False}
-    assert parsed.add_extract_cost(raw) == parse_cost
-    assert raw[RAW_COST_COMPLETE] is False
-
-
 @pytest.mark.parametrize("counters", [{}, {"prompt_token_count": 120}, {"candidates_token_count": 120}])
 def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(
+    source_image: Path,
     counters: dict[str, int],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -260,7 +257,7 @@ def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(
     )
     monkeypatch.setattr(provider._client.models, "generate_content", Mock(return_value=response))
     with pytest.raises(ProviderError) as failure:
-        provider._call_api({"type": "object"}, document_text="document")
+        provider._call_api({"type": "object"}, source_path=source_image)
     assert failure.value.debug_payload is not None
     snapshot = failure.value.debug_payload[COST_ACCOUNTING]
     assert snapshot[COMPLETE] is False
@@ -270,44 +267,12 @@ def test_partial_gemini_sdk_usage_keeps_known_subtotal_incomplete(
         assert snapshot[KNOWN_COST_USD] == pytest.approx(0.00012)
 
 
-@pytest.mark.parametrize("parse_cost", [None, 0.25])
-def test_empty_parse_retains_bill_before_any_extraction_starts(
-    monkeypatch: pytest.MonkeyPatch,
-    parse_cost: float | None,
-) -> None:
-    from extract_bench.inference.providers.extract.parsed_text_source import LlamaParseTextSource
-    from extract_bench.inference.providers.parse import llamaparse
-    from extract_bench.schemas.parse_output import ParseOutput
-    from extract_bench.schemas.pipeline_io import InferenceRequest
-    from extract_bench.schemas.product import ProductType
-
-    parse_provider = Mock()
-    parse_provider.run_inference.return_value = SimpleNamespace(raw_output={COST_USD: parse_cost})
-    parse_provider.normalize.return_value = SimpleNamespace(
-        output=ParseOutput(
-            task_type="parse",
-            example_id="test",
-            pipeline_name="parse",
-            pages=[],
-            markdown="",
-        )
-    )
-    monkeypatch.setattr(llamaparse, "LlamaParseProvider", lambda *args, **kwargs: parse_provider)
-    request = InferenceRequest(example_id="test", source_file_path="unused.pdf", product_type=ProductType.EXTRACT)
-    with pytest.raises(ProviderError, match="no text") as failure:
-        LlamaParseTextSource().parse(request)
-    assert failure.value.debug_payload is not None
-    snapshot = failure.value.debug_payload[COST_ACCOUNTING]
-    assert snapshot[KNOWN_COST_USD] == parse_cost
-    assert snapshot[COMPLETE] is (parse_cost is not None)
-
-
-def test_deepseek_scores_wrong_keys_from_first_completion(chat_stream) -> None:
+def test_deepseek_scores_wrong_keys_from_first_completion(chat_stream, source_image: Path) -> None:
     provider = DeepSeekPDFExtractProvider("test", {"api_key": "test"})
     response = SimpleNamespace(
         choices=[SimpleNamespace(finish_reason="stop", message=SimpleNamespace(content='{"type":"json_object"}'))]
     )
     api = _use_response(provider, response, chat_stream)
-    raw = _request(provider, {"type": "object", "properties": {"amount": {"type": "number"}}})
+    raw = _request(provider, source_image, {"type": "object", "properties": {"amount": {"type": "number"}}})
     assert raw["data"] == {"type": "json_object"}
     assert api.call_count == 1

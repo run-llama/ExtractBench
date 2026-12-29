@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -140,21 +141,22 @@ def test_gemini_direct_returns_normalized_extract_output(
     assert getattr(thinking_level, "value", str(thinking_level)).upper() == "MEDIUM"
 
 
-@pytest.mark.parametrize("mode", ["oneshot_structured_output_file", "twostage_parse_agentic_structured_output_text"])
 @pytest.mark.parametrize("explicit_limit", [None, 128])
 def test_gemini_requests_only_explicit_output_limits(
     monkeypatch: pytest.MonkeyPatch,
-    mode: str,
+    tmp_path: Path,
     explicit_limit: int | None,
 ) -> None:
     models = _FakeModels()
     _patch_client(monkeypatch, models)
-    pipeline = get_pipeline(f"gemini_3_6_flash_extract_{mode}")
+    pipeline = get_pipeline("gemini_3_6_flash_extract_oneshot_structured_output_file")
     config = {**pipeline.config, "api_key": "test"}
     if explicit_limit is not None:
         config["max_tokens"] = explicit_limit
     provider = gemini_direct.GeminiDirectExtractProvider(pipeline.provider_name, config)
-    provider._call_api({}, document_text="example")
+    source = tmp_path / "example.pdf"
+    source.touch()
+    provider._call_api({}, source_path=source)
     request = models.calls[0]["config"].model_dump(exclude_unset=True)
     if explicit_limit is None:
         assert "max_output_tokens" not in request
@@ -173,3 +175,18 @@ def test_gemini_direct_schema_preparation() -> None:
     }
     prepared = provider._prepare_schema(schema)
     assert prepared["additionalProperties"] is False
+
+
+def test_missing_page_counter_preserves_paid_pdf_prediction(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _patch_client(monkeypatch, _FakeModels())
+    monkeypatch.setitem(sys.modules, "pypdf", None)
+    pdf = tmp_path / "invoice.pdf"
+    pdf.touch()
+    provider = gemini_direct.GeminiDirectExtractProvider("gemini_extract", {"api_key": "test"})
+    result = provider.run_inference_normalized(_pipeline(), _request(str(pdf)))
+    assert result.output.extracted_data == {"invoice_number": "INV-001"}
+    assert result.raw_output["cost_usd"] > 0
+    assert "cost_per_page_usd" not in result.raw_output

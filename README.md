@@ -200,7 +200,7 @@ A **pipeline** is an extraction system or configuration you want to evaluate. Ru
 > [!NOTE]
 > Coding-agent pipelines execute local shell commands against benchmark documents. Run them in a container or VM.
 
-For standalone parsing and layout detection, use [ParseBench](https://github.com/run-llama/ParseBench). Two-stage extraction pipelines run their own parsing step.
+For standalone parsing and layout detection, use [ParseBench](https://github.com/run-llama/ParseBench). To [compose a parser and a text model](docs/pipelines.md#two-stage-extraction), use the Python API.
 
 ## Metrics
 

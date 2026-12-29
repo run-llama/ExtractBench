@@ -53,21 +53,26 @@ def test_openai_upload_consumes_budget_and_cannot_submit_after_cancel(
     assert client.files.create.call_args.kwargs["file"].closed
 
 
-def test_gemini_uses_remaining_milliseconds_and_blocks_cancelled_request(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_gemini_uses_remaining_milliseconds_and_blocks_cancelled_request(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
     from google import genai
 
     client = Mock()
     client.models.generate_content.return_value = SimpleNamespace(text="{}", candidates=[], usage_metadata=None)
     monkeypatch.setattr(genai, "Client", lambda **kwargs: client)
     provider = gemini_direct.GeminiDirectExtractProvider("gemini_extract", {"api_key": "test"})
+    pdf = tmp_path / "doc.pdf"
+    pdf.touch()
     budget = ExecutionBudget(2)
     with budget.activate():
-        provider._call_api({}, document_text="text")
+        provider._call_api({}, source_path=pdf)
         options = client.models.generate_content.call_args.kwargs["config"].http_options
         assert 0 < options.timeout <= 2000
         budget.cancel()
         with pytest.raises(TimeoutError):
-            provider._call_api({}, document_text="text")
+            provider._call_api({}, source_path=pdf)
     assert client.models.generate_content.call_count == 1
 
 

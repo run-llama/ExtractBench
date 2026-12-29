@@ -80,7 +80,7 @@ The 14 paper baselines and their pipeline names:
 | `gemini_3_5_flash_extract_oneshot_structured_output_file` | Google Gemini 3.5 Flash |
 | `openai_gpt_5_4_nano_extract_oneshot_structured_output_file` | OpenAI GPT-5.4 Nano |
 
-The four self-hosted pipelines need an endpoint you run yourself; see [.env.example](../.env.example). Other configurations of the same systems are registered too (`reducto_extract`, `extend_extract`, `codex_code_extract_gpt_5_5_high`, the two-stage parse baselines, and more). Run `uv run extract-bench pipelines` for the full roster, or see [pipelines.md](pipelines.md).
+The four self-hosted pipelines need an endpoint you run yourself; see [.env.example](../.env.example). Other configurations of the same systems are registered too (`reducto_extract`, `extend_extract`, `codex_code_extract_gpt_5_5_high`, and more). Run `uv run extract-bench pipelines` for the full roster, or see [pipelines.md](pipelines.md).
 
 The three LlamaExtract leaderboard pipelines select Extract v2.6 with citations enabled and no custom Parse configuration. All three return word-level citation boxes.
 

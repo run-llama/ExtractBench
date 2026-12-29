@@ -18,8 +18,6 @@ from extract_bench.inference.cost_accounting import preserve_cost_on_error, reco
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
-    EXTRACT_COST_USD,
-    PARSE_COST_USD,
     RAW_COST_COMPLETE,
     USAGE,
 )
@@ -40,13 +38,9 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     normalize_extract_result,
     page_count,
     pricing_for_model,
+    require_file_input,
 )
 from extract_bench.inference.providers.extract.input_fitting import fit_input, is_size_error, is_transient
-from extract_bench.inference.providers.extract.parsed_text_source import (
-    ParsedDocumentText,
-    ParseTextSource,
-    create_parse_text_source,
-)
 from extract_bench.inference.providers.extract.response_json import STREAM_INTERRUPTED, parse_model_json
 from extract_bench.inference.providers.registry import register_provider, unavailable_provider_error
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -143,6 +137,7 @@ class AnthropicDirectExtractProvider(Provider):
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
+        require_file_input(self.base_config)
 
         self._api_key = self.base_config.get("api_key") or os.getenv("ANTHROPIC_API_KEY")
         if not self._api_key:
@@ -165,14 +160,6 @@ class AnthropicDirectExtractProvider(Provider):
         self._thinking = self.base_config.get("thinking")
         self._effort = self.base_config.get("effort")
 
-        self._input_mode: str = self.base_config.get("input_mode", "file")
-        if self._input_mode not in ("file", "parsed_text"):
-            raise ProviderConfigError(f"input_mode must be 'file' or 'parsed_text', got {self._input_mode!r}")
-        self._parse_text_source: ParseTextSource | None = (
-            create_parse_text_source(self.base_config.get("parse_source"))
-            if self._input_mode == "parsed_text"
-            else None
-        )
         # Opus 4.7+, Sonnet 5 and Fable 5 reject temperature at non-default values (400).
         self._supports_temperature = not self._model.startswith(
             ("claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-fable-5")
@@ -337,19 +324,9 @@ class AnthropicDirectExtractProvider(Provider):
         self,
         schema: dict[str, Any],
         *,
-        source_path: Path | None = None,
-        document_text: str | None = None,
+        source_path: Path,
     ) -> dict[str, Any]:
-        if document_text is not None:
-            content: list[dict[str, Any]] = [
-                {"type": "text", "text": document_text},
-                {"type": "text", "text": self._user_instruction},
-            ]
-            use_pdf_beta = False
-        elif source_path is not None:
-            content, use_pdf_beta = self._message_content(source_path)
-        else:
-            raise ProviderPermanentError("_call_api requires source_path or document_text")
+        content, use_pdf_beta = self._message_content(source_path)
         budget = execution_budget()
         kwargs: dict[str, Any] = {
             "model": self._model,
@@ -447,24 +424,13 @@ class AnthropicDirectExtractProvider(Provider):
 
         schema = self._prepare_schema(request.schema_override)
 
-        parsed_doc: ParsedDocumentText | None = None
         try:
-            if self._parse_text_source is not None:
-                parsed_doc = self._parse_text_source.parse(request)
-                raw_output = fit_input(
-                    schema,
-                    parsed_doc.text,
-                    lambda fields, text, _: self._call_api(fields, document_text=text),
-                )
-            else:
-                raw_output = fit_input(
-                    schema,
-                    file_path,
-                    lambda fields, path, _: self._call_api(fields, source_path=path),
-                )
-        except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
-            if parsed_doc is not None:
-                parsed_doc.add_error_cost(error)
+            raw_output = fit_input(
+                schema,
+                file_path,
+                lambda fields, path, _: self._call_api(fields, source_path=path),
+            )
+        except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
             error_str = str(e).lower()
@@ -487,18 +453,9 @@ class AnthropicDirectExtractProvider(Provider):
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
         usage = raw_output[USAGE]
-        extract_cost_usd = self._estimate_extract_cost_usd(usage)
+        cost_usd = self._estimate_extract_cost_usd(usage)
         raw_output[RAW_COST_COMPLETE] = "input_tokens" in usage and "output_tokens" in usage
-        cost_usd = extract_cost_usd
-        num_pages = parsed_doc.num_pages if parsed_doc and parsed_doc.num_pages > 0 else page_count(file_path)
-        if parsed_doc is not None:
-            cost_usd = parsed_doc.add_extract_cost(raw_output)
-            raw_output[EXTRACT_COST_USD] = extract_cost_usd
-            raw_output[PARSE_COST_USD] = parsed_doc.parse_cost_usd
-            raw_output["parse_metadata"] = parsed_doc.metadata
-            raw_output["parsed_text"] = parsed_doc.text
-            raw_output["_config"]["input_mode"] = self._input_mode
-            raw_output["_config"]["parse_source"] = self.base_config.get("parse_source") or {}
+        num_pages = page_count(file_path)
         raw_output["num_pages"] = num_pages
         raw_output[COST_USD] = cost_usd
         if num_pages > 0 and cost_usd is not None:

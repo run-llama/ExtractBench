@@ -310,47 +310,6 @@ class _FakeParseSource:
         return self.parsed
 
 
-def test_anthropic_direct_parsed_text_mode_sends_text_and_totals_parse_cost(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-) -> None:
-    from extract_bench.inference.providers.extract.parsed_text_source import ParsedDocumentText
-
-    source = tmp_path / "invoice.pdf"
-    source.write_bytes(b"not-a-real-pdf")
-    messages = _FakeMessages()
-    beta_messages = _FakeMessages()
-    _patch_client(monkeypatch, messages, beta_messages)
-    fake_parse = _FakeParseSource(
-        ParsedDocumentText(
-            text="<!-- Page 1 -->\n\n# Invoice INV-001",
-            num_pages=3,
-            parse_cost_usd=0.0375,
-            metadata={"type": "llamaparse", "tier": "agentic"},
-        )
-    )
-    monkeypatch.setattr(anthropic_direct, "create_parse_text_source", lambda cfg: fake_parse)
-
-    provider = anthropic_direct.AnthropicDirectExtractProvider(
-        "anthropic_extract",
-        {"api_key": "test-key", "input_mode": "parsed_text", "parse_source": {"tier": "agentic"}},
-    )
-    raw = provider.run_inference(_pipeline(), _request(str(source)))
-
-    # Text input — no PDF beta even though the source file is a PDF.
-    assert beta_messages.calls == []
-    sent_content = messages.calls[0]["messages"][0]["content"]
-    assert sent_content[0] == {"type": "text", "text": "<!-- Page 1 -->\n\n# Invoice INV-001"}
-
-    extract_cost = (1000 * 1.00 + 200 * 5.00) / 1_000_000
-    assert raw.raw_output["extract_cost_usd"] == pytest.approx(extract_cost)
-    assert raw.raw_output["parse_cost_usd"] == pytest.approx(0.0375)
-    assert raw.raw_output["cost_usd"] == pytest.approx(extract_cost + 0.0375)
-    assert raw.raw_output["num_pages"] == 3
-    assert raw.raw_output["parsed_text"] == "<!-- Page 1 -->\n\n# Invoice INV-001"
-    assert raw.raw_output["_config"]["input_mode"] == "parsed_text"
-
-
 def test_combined_limit_refits_output_before_reducing_the_prompt(tmp_path: Path) -> None:
     from unittest.mock import Mock
 

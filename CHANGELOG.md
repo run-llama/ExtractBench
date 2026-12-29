@@ -21,12 +21,13 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Removed
 
+- Retired the six `*_extract_twostage_parse_agentic_structured_output_text` presets and the `parsed_text` mode for OpenAI, Gemini and Anthropic. Supply your own parser and text extractor using [TwoStageExtractProvider](docs/pipelines.md#two-stage-extraction). To reproduce a retired preset, pin the revision used for that run.
 - Retired the DeepSeek page-image pipeline. The published DeepSeek V4.1 Flash score used page images with thinking off. New runs use the `deepseek` extra and native PDF parsing with thinking on.
 - Removed `landingai_extract` (LandingAI ADE v1). Use `landingai_ade_v2_extract` for new runs. The two pipelines use different models and citation formats.
 - Removed `field_iou`. Use `compute_standard_iou_metrics(gt, pred).iou` for intersection over union. The previous best-box coverage score remains available as `compute_bbox_metrics(gt, pred).iou`.
 - Import `set_path` directly from `parse_bench.test_cases.extract_field_paths`. ExtractBench no longer re-exports it.
 - Extract field rules reject `expected_value`, `bboxes` and `max_evidence`. Remove `max_evidence` from custom annotations. It never limited scoring. Keep the canonical answer in `expected_output` and use `evidence` entries with `value`, `page` and `bbox` for each location. Use `FieldEvidence` in place of `ExtractFieldBbox`. The loader no longer reconstructs answers from field rules for drift checks.
-- Standalone parsing, layout detection and QA inference or evaluation, including their CLI options, provider registrations and report views. Use [ParseBench](https://github.com/run-llama/ParseBench) for parsing and layout. Two-stage extraction pipelines still run their parsing step internally.
+- Standalone parsing, layout detection and QA inference or evaluation, including their CLI options, provider registrations and report views. Use [ParseBench](https://github.com/run-llama/ParseBench) for parsing and layout.
 
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 

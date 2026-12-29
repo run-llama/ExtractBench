@@ -9,13 +9,6 @@ cases the call demands structured JSON output via ``text.format = json_schema``.
 No rasterization or local text extraction — the model receives the document
 directly.
 
-Two-stage mode: with ``input_mode="parsed_text"`` the document is first parsed
-by a configurable parse stage (``parse_source`` config, default LlamaParse
-agentic — see ``parsed_text_source.py``) and the model receives the per-page
-parsed markdown as ``input_text`` instead of the file. Reported ``cost_usd``
-includes the parse stage, with ``parse_cost_usd`` / ``extract_cost_usd``
-breakdown keys.
-
 Schema-agnostic by design — works with any JSON schema. One optional schema
 transform is applied before the call:
 
@@ -60,13 +53,12 @@ from extract_bench.inference.providers.base import (
     ProviderPermanentError,
     ProviderTransientError,
 )
-from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS, page_count
-from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
-from extract_bench.inference.providers.extract.parsed_text_source import (
-    ParsedDocumentText,
-    ParseTextSource,
-    create_parse_text_source,
+from extract_bench.inference.providers.extract.direct_model_utils import (
+    IMAGE_EXTENSIONS,
+    page_count,
+    require_file_input,
 )
+from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
 from extract_bench.inference.providers.extract.response_json import parse_model_json
 from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.extract_output import ExtractOutput
@@ -156,6 +148,7 @@ class OpenAIResponsesExtractProvider(Provider):
 
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         super().__init__(provider_name, base_config)
+        require_file_input(self.base_config)
 
         self._api_key = self.base_config.get("api_key") or os.getenv("OPENAI_API_KEY")
         if not self._api_key:
@@ -173,15 +166,6 @@ class OpenAIResponsesExtractProvider(Provider):
         # high/xhigh/max). Only sent to the Responses API when set — non-reasoning
         # models 400 on a reasoning param, so pipelines that omit it are unchanged.
         self._reasoning_effort: str | None = self.base_config.get("reasoning_effort")
-
-        self._input_mode: str = self.base_config.get("input_mode", "file")
-        if self._input_mode not in ("file", "parsed_text"):
-            raise ProviderConfigError(f"input_mode must be 'file' or 'parsed_text', got {self._input_mode!r}")
-        self._parse_text_source: ParseTextSource | None = (
-            create_parse_text_source(self.base_config.get("parse_source"))
-            if self._input_mode == "parsed_text"
-            else None
-        )
 
         # Optional pipeline-level schema override (a JSON Schema dict). When
         # set, it replaces request.schema_override at inference time — useful
@@ -266,24 +250,10 @@ class OpenAIResponsesExtractProvider(Provider):
         self,
         schema: dict[str, Any],
         *,
-        source_path: Path | None = None,
-        document_text: str | None = None,
+        source_path: Path,
     ) -> dict[str, Any]:
         budget = execution_budget()
-        if document_text is not None:
-            user_content: list[dict[str, Any]] = [
-                {"type": "input_text", "text": document_text},
-                {"type": "input_text", "text": self._user_instruction},
-            ]
-            uploaded_file_id: str | None = None
-        elif source_path is not None:
-            user_content, uploaded_file_id = self._build_user_content(source_path, budget)
-        else:
-            raise ProviderPermanentError("_call_api requires source_path or document_text")
-        # The Responses SDK types ``input`` against a wide TypedDict union;
-        # constructing the user content via a helper drops mypy's ability to
-        # narrow it. The shape is correct at runtime, so silence the overload
-        # mismatch here rather than duplicating both branches at the call site.
+        user_content, uploaded_file_id = self._build_user_content(source_path, budget)
         create_kwargs: dict[str, Any] = {
             "model": self._model,
             "input": [
@@ -407,26 +377,15 @@ class OpenAIResponsesExtractProvider(Provider):
 
         schema = self._prepare_schema(effective_schema)
 
-        parsed_doc: ParsedDocumentText | None = None
         try:
-            if self._parse_text_source is not None:
-                parsed_doc = self._parse_text_source.parse(request)
-                raw_output = fit_input(
-                    schema,
-                    parsed_doc.text,
-                    lambda fields, text, _: self._call_api(fields, document_text=text),
-                )
-            else:
-                raw_output = fit_input(
-                    schema,
-                    file_path,
-                    lambda fields, path, _: self._call_api(fields, source_path=path),
-                    pdf_max_bytes=self._pdf_max_bytes,
-                    retry_pdf_compression=True,
-                )
-        except (ProviderPermanentError, ProviderTransientError, ProviderConfigError) as error:
-            if parsed_doc is not None:
-                parsed_doc.add_error_cost(error)
+            raw_output = fit_input(
+                schema,
+                file_path,
+                lambda fields, path, _: self._call_api(fields, source_path=path),
+                pdf_max_bytes=self._pdf_max_bytes,
+                retry_pdf_compression=True,
+            )
+        except (ProviderPermanentError, ProviderTransientError, ProviderConfigError):
             raise
         except Exception as e:
             if is_transient(e):
@@ -436,23 +395,11 @@ class OpenAIResponsesExtractProvider(Provider):
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
-        num_pages = parsed_doc.num_pages if parsed_doc and parsed_doc.num_pages > 0 else page_count(file_path)
-        if parsed_doc is not None:
-            raw_output[PARSE_COST_USD] = parsed_doc.parse_cost_usd
-            raw_output["parse_metadata"] = parsed_doc.metadata
-            raw_output["parsed_text"] = parsed_doc.text
-            raw_output["_config"]["input_mode"] = self._input_mode
-            raw_output["_config"]["parse_source"] = self.base_config.get("parse_source") or {}
+        num_pages = page_count(file_path)
         raw_output["num_pages"] = num_pages
         # Cost tracking — keys read by evaluation/stats.py, derived from usage so
         # a saved run can be re-priced.
         raw_output = self.repriced_output(raw_output)
-        if parsed_doc is not None:
-            raw_output[RAW_COST_COMPLETE] = (
-                raw_output.get(RAW_COST_COMPLETE, True)
-                and parsed_doc.cost_complete
-                and parsed_doc.parse_cost_usd is not None
-            )
 
         return RawInferenceResult(
             request=request,
