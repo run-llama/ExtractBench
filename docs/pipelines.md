@@ -112,10 +112,6 @@ grounding variants write additional fields to `citations.json` as a JSON array.
 | `_grounding` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding` | Page and bounding box |
 | `_grounding_confidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_grounding_confidence` | Page and bounding box, plus confidence for every returned value, including explicit nulls |
 
-For existing runs, replace the `_evidence` suffix with `_grounding`. Luna's
-`_evidence_prompt_opt` becomes `_prompt_opt_grounding`. Keep existing plain
-IDs as they are. Historical grounding runs have no new confidence scores.
-
 For custom pipelines, `confidence_mode` and `evidence_mode` independently
 select which fields accompany each `field_path`. The location settings
 `false` and `true` mean `"none"` and `"page+bbox"` respectively.
