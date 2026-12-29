@@ -13,7 +13,7 @@ The same extra covers all model versions and settings for a provider, including 
 pipelines. Use `runners` for all providers. Page-image pipelines also need Poppler on your
 `PATH`. Coding agents require [additional setup](#coding-agent-setup).
 The table lists their base IDs. Append `_evidence` or `_evidence_confidence`
-to any coding-agent ID to select [additional outputs](#coding-agent-results).
+to any coding-agent ID to select [additional outputs](#coding-agents).
 
 ## Extract Pipelines (ExtractBench)
 
@@ -96,7 +96,7 @@ uv run extract-bench run <pipeline_name>
 | `qwen3_5_4b_vllm_extract_oneshot_structured_output_file` | Self-hosted vLLM | Qwen3.5-4B, json_object mode; requires `QWEN3_5_4B_SERVER_URL` |
 | `nuextract3_extract` | Self-hosted vLLM | schema converted to a NuExtract template; requires `NUEXTRACT3_SERVER_URL` |
 
-### Coding-agent results
+### Coding Agents
 
 Each coding-agent ID starts with `<harness>_extract_<model>`, as in
 `claude_code_extract_sonnet_5_6`. Some IDs also include settings such as
@@ -111,23 +111,6 @@ evidence variants write additional fields to `citations.json` as a JSON array.
 | None | `codex_code_extract_gpt_6_luna_medium_prompt_opt` | None |
 | `_evidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_evidence` | Page and bounding box |
 | `_evidence_confidence` | `codex_code_extract_gpt_6_luna_medium_prompt_opt_evidence_confidence` | Page and bounding box, plus confidence for every returned value, including explicit nulls |
-
-For custom pipelines, `confidence_mode` and `evidence_mode` independently
-select which fields accompany each `field_path`. The location settings
-`false` and `true` mean `"none"` and `"page+bbox"` respectively.
-
-| `evidence_mode` | `confidence_mode: false` | `confidence_mode: true` |
-| --- | --- | --- |
-| `"none"` | No sidecar | `confidence` |
-| `"page"` | `page` | `page`, `confidence` |
-| `"page+bbox"` | `page`, `bbox` | `page`, `bbox`, `confidence` |
-
-Each entry identifies a field by its path in the extraction, such as
-`line_items[0].amount`. Confidence is the estimated probability that the value
-is correct. For an explicit null, return only `field_path` and `confidence`.
-A numeric zero is valid. Missing or invalid scores stay absent. A box requires
-a 1-based page, while a score can be returned without a known location.
-Missing metadata leaves the extracted value intact.
 
 ### Direct model API conventions
 
