@@ -44,7 +44,6 @@ class EvidenceStats:
     with_bbox: int = 0
     malformed_bbox: int = 0
     with_confidence: int = 0
-    malformed_confidence: int = 0
     unwrapped_cells: int = 0
     cells_with_extra_keys: int = 0
     dropped_entries: int = 0
@@ -57,7 +56,6 @@ class EvidenceStats:
             "with_bbox": self.with_bbox,
             "malformed_bbox": self.malformed_bbox,
             "with_confidence": self.with_confidence,
-            "malformed_confidence": self.malformed_confidence,
             "unwrapped_cells": self.unwrapped_cells,
             "cells_with_extra_keys": self.cells_with_extra_keys,
             "dropped_entries": self.dropped_entries,
@@ -142,13 +140,11 @@ def citations_from_agent_file(
             continue
         stats.cells += 1
         confidence = None
-        if mode.confidence and "confidence" in entry:
-            score = entry["confidence"]
+        if mode.confidence:
+            score = entry.get("confidence")
             if isinstance(score, (int, float)) and not isinstance(score, bool) and 0 <= score <= 1:
                 confidence = float(score)
                 stats.with_confidence += 1
-            else:
-                stats.malformed_confidence += 1
 
         page = _coerce_page(entry.get("page")) if mode.location != LocationModeValues.NONE else None
         if page is None and confidence is None:

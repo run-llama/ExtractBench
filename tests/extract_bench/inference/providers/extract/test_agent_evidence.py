@@ -86,7 +86,6 @@ def test_citations_match_agent_sidecar_rules(tmp_path: Path) -> None:
         "with_bbox": 2,
         "malformed_bbox": 1,
         "with_confidence": 0,
-        "malformed_confidence": 0,
         "unwrapped_cells": 0,
         "cells_with_extra_keys": 0,
         "dropped_entries": 1,
@@ -206,7 +205,7 @@ def test_invalid_confidence_preserves_page(bad_score: object) -> None:
     )
     assert citations[0].page == 1
     assert citations[0].confidence is None
-    assert stats.malformed_confidence == 1
+    assert stats.with_confidence == 0
 
 
 @pytest.mark.parametrize("bad_page", [None, True, 0, 1.5, float("inf")])
