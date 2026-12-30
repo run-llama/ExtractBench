@@ -143,3 +143,62 @@ def test_unpriced_vllm_defaults_stay_blank_but_explicit_charges_count(submission
     priced = generate()
     assert priced["Cost_Per_Page"] == "0.01"
     assert priced["Cost_Long"] == "0.0"
+
+
+def test_pro_windows_use_full_cohort_and_only_groundable_documents(submission, capsys):
+    main, args, results, records = submission
+    data = Path(args[2])
+    splits = main.__globals__["PRO_SPLITS"]
+    reference = json.loads((data / "short/0.test.json").read_text(encoding="utf-8"))
+    predictions = []
+    for i, split in enumerate(splits):
+        (data / split).mkdir()
+        (data / split / "0.pdf").touch()
+        ref = reference if i != 2 else {**reference, "_field_rules": {}}
+        (data / split / "0.test.json").write_text(json.dumps(ref), encoding="utf-8")
+        if i == 1:
+            continue
+        key = "document_conventions/0" if i == 0 else f"{split}/0"
+        record = records[0]
+        record["request"]["example_id"] = record["output"]["example_id"] = key
+        record["latency_in_ms"] = [1800000, 0, 100, 1800001, 10800000, 10800001][i]
+        predictions.append(json.dumps(record))
+
+    manifest = {
+        "repo": "llamaindex/ExtractBenchPro",
+        "revision": main.__globals__["PRO_REVISION"],
+        "test": False,
+        "per_split": dict.fromkeys(splits, 1),
+    }
+    (data / MANIFEST_NAME).write_text(json.dumps(manifest), encoding="utf-8")
+    (results / "document_conventions.jsonl").write_text("\n".join(predictions), encoding="utf-8")
+    errors = [{"example_id": "house_vocabulary/0", "latency_ms": 1234}]
+    (results / "_errors.json").write_text(json.dumps(errors), encoding="utf-8")
+    args.extend(["--dataset", "pro"])
+    main([*args, "--header"])
+    generated = capsys.readouterr().out
+    rows = list(csv.DictReader(generated.splitlines()))
+    assert [r["Challenge"] for r in rows] == ["all", *splits]
+    overall = rows[0]
+    assert overall["Grounding_Documents"] == "5"
+    assert float(overall["Perfect_Documents@30m"]) == 100 * 2 / 6
+    assert float(overall["Value_F1@3h"]) == 100 * (4 / 6)
+    assert overall["Word_Grounding@30m"] == "20.0"
+    assert overall["Page_Grounding@3h"] == "60.0"
+    assert rows[3]["Word_Grounding@30m"] == ""
+    assert rows[4]["Confidence_Coverage@30m"] == ""
+    assert rows[4]["Confidence_Coverage@3h"] == "100.0"
+    assert rows[2]["Latency_S_Per_Doc"] == "1.234"
+
+    main.__globals__["LEADERBOARD"] = results.parent / "leaderboard.csv"
+    board = results.parent / "leaderboard-pro.csv"
+    board.write_text(generated, encoding="utf-8")
+    main([*args, "--check"])
+    (results / "_errors.json").unlink()
+    with pytest.raises(ValueError, match="Missing result"):
+        main(args)
+    main([*args, "--header", "--missing-as-failures"])
+    recovered = list(csv.DictReader(capsys.readouterr().out.splitlines()))
+    assert recovered[0]["Latency_S_Per_Doc"] == ""
+    assert recovered[0]["Page_Grounding@3h"] == "60.0"
+    assert recovered[1]["Latency_S_Per_Doc"] == "1800.0"
