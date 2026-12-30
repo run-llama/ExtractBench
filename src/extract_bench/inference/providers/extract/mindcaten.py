@@ -1,4 +1,4 @@
-"""Provider for the Mindcaten extraction API.
+"""Provider for the MindCaten extraction API.
 
 The API takes a PDF and a JSON Schema and returns JSON that fits the schema, with one
 citation per delivered value: the page and, where the API has them, a bounding box
@@ -114,8 +114,8 @@ def _cost(job: dict[str, Any]) -> float | None:
 
 
 @register_provider("mindcaten")
-class MindcatenExtractProvider(Provider):
-    """The Mindcaten extraction API over REST.
+class MindCatenExtractProvider(Provider):
+    """The MindCaten extraction API over REST.
 
     Config keys (``base_config``): ``poll_interval``.
     """

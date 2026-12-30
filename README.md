@@ -63,7 +63,7 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 4.24¢ |
 | 7 | Datalab Balanced | Specialized APIs | 97.16 | 97.21 | 97.20 | 96.33 | 0.01245 | 0.75¢ |
 | 8 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007888 | 10.50¢ |
-| 9 | Mindcaten (GPT-6.2 Sol) | Specialized APIs | 96.97 | 97.27 | 96.33 | 96.36 | — | 8.50¢ |
+| 9 | MindCaten (GPT-6.2 Sol) | Specialized APIs | 96.97 | 97.27 | 96.33 | 96.36 | — | 8.50¢ |
 | 10 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.08¢ |
 
 Top 10 of 67 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
@@ -81,7 +81,7 @@ Top 10 of 67 ranked systems — all results in [leaderboard.csv](leaderboard.csv
     <tr><td align="right">1</td><td>PageIndex Page Extract 2</td><td align="right"><strong>91.71</strong></td><td align="right"><strong>92.15</strong></td><td align="right"><strong>91.71</strong></td><td align="right">86.08</td><td align="right"><strong>97.43</strong></td><td align="right"><strong>97.79</strong></td><td align="right"><strong>96.56</strong></td><td align="right"><u>97.24</u></td></tr>
     <tr><td align="right">2</td><td>Codex (GPT-6.1 Sol)</td><td align="right"><u>89.86</u></td><td align="right"><u>90.80</u></td><td align="right">87.66</td><td align="right">88.76</td><td align="right">92.11</td><td align="right">91.72</td><td align="right">93.29</td><td align="right">91.20</td></tr>
     <tr><td align="right">3</td><td>Codex (GPT-6.1 Terra)</td><td align="right">87.50</td><td align="right">89.84</td><td align="right">83.63</td><td align="right">77.03</td><td align="right">89.59</td><td align="right">90.04</td><td align="right">89.89</td><td align="right">82.43</td></tr>
-    <tr><td align="right">4</td><td>Mindcaten (GPT-6.2 Sol)</td><td align="right">87.24</td><td align="right">86.68</td><td align="right"><u>88.93</u></td><td align="right">85.91</td><td align="right">92.70</td><td align="right">91.72</td><td align="right">94.76</td><td align="right">94.93</td></tr>
+    <tr><td align="right">4</td><td>MindCaten (GPT-6.2 Sol)</td><td align="right">87.24</td><td align="right">86.68</td><td align="right"><u>88.93</u></td><td align="right">85.91</td><td align="right">92.70</td><td align="right">91.72</td><td align="right">94.76</td><td align="right">94.93</td></tr>
     <tr><td align="right">5</td><td>Gemini CLI (Gemini 4 Hydrogen)</td><td align="right">86.99</td><td align="right">89.10</td><td align="right">81.70</td><td align="right">86.35</td><td align="right">87.86</td><td align="right">89.31</td><td align="right">84.69</td><td align="right">85.14</td></tr>
     <tr><td align="right">6</td><td>LlamaExtract Agentic Plus</td><td align="right">86.46</td><td align="right">85.73</td><td align="right">87.82</td><td align="right"><strong>88.94</strong></td><td align="right">92.17</td><td align="right">90.89</td><td align="right"><u>95.12</u></td><td align="right">93.89</td></tr>
     <tr><td align="right">7</td><td>LlamaExtract Agentic</td><td align="right">86.05</td><td align="right">85.28</td><td align="right">87.46</td><td align="right"><u>88.77</u></td><td align="right">91.56</td><td align="right">89.93</td><td align="right">94.99</td><td align="right">95.29</td></tr>

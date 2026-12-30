@@ -536,7 +536,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
             )
         )
 
-    # Mindcaten extraction API (REST API: a job started with the PDF and the schema, then polled;
+    # MindCaten extraction API (REST API: a job started with the PDF and the schema, then polled;
     # a page for every delivered value, a box and the quoted text where the API has them; cost from the
     # job's reported usage).
     register_fn(_pipeline_spec(pipeline_name="mindcaten_extract", provider_name="mindcaten"))

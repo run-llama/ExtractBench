@@ -1,4 +1,4 @@
-"""Offline tests for the Mindcaten extraction provider: HTTP flow, billing, citations."""
+"""Offline tests for the MindCaten extraction provider: HTTP flow, billing, citations."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract import mindcaten as mindcaten_module
 from extract_bench.inference.providers.extract.mindcaten import (
     MAX_POLL_OUTAGE_S,
-    MindcatenExtractProvider,
+    MindCatenExtractProvider,
     _citations,
 )
 from extract_bench.schemas.pipeline import PipelineSpec
@@ -104,10 +104,10 @@ class _FakeSession:
 
 
 @pytest.fixture
-def provider(monkeypatch: pytest.MonkeyPatch) -> tuple[MindcatenExtractProvider, _FakeSession]:
+def provider(monkeypatch: pytest.MonkeyPatch) -> tuple[MindCatenExtractProvider, _FakeSession]:
     monkeypatch.setenv("MINDCATEN_API_KEY", "k")
     monkeypatch.setenv("MINDCATEN_API_URL", API_URL + "/")
-    prov = MindcatenExtractProvider("mindcaten", {"poll_interval": 0})
+    prov = MindCatenExtractProvider("mindcaten", {"poll_interval": 0})
     fake = _FakeSession()
     prov._session = fake  # type: ignore[assignment]
     return prov, fake
@@ -135,26 +135,26 @@ def test_missing_key_or_url_is_a_config_error(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delenv("MINDCATEN_API_KEY", raising=False)
     monkeypatch.setenv("MINDCATEN_API_URL", API_URL)
     with pytest.raises(ProviderConfigError):
-        MindcatenExtractProvider("mindcaten", {})
+        MindCatenExtractProvider("mindcaten", {})
     monkeypatch.setenv("MINDCATEN_API_KEY", "k")
     monkeypatch.delenv("MINDCATEN_API_URL")
     with pytest.raises(ProviderConfigError):
-        MindcatenExtractProvider("mindcaten", {})
+        MindCatenExtractProvider("mindcaten", {})
     monkeypatch.setenv("MINDCATEN_API_URL", "api.example.test")
     with pytest.raises(ProviderConfigError):
-        MindcatenExtractProvider("mindcaten", {})
+        MindCatenExtractProvider("mindcaten", {})
 
 
 def test_the_key_is_sent_as_a_bearer_token_to_the_configured_url(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MINDCATEN_API_KEY", "k")
     monkeypatch.setenv("MINDCATEN_API_URL", API_URL + "/")
-    prov = MindcatenExtractProvider("mindcaten", {})
+    prov = MindCatenExtractProvider("mindcaten", {})
     assert prov._session.headers["Authorization"] == "Bearer k"
     assert prov._api_url == API_URL
 
 
 def test_run_inference_sends_the_file_with_the_schema_and_bills_the_job(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path
 ) -> None:
     prov, fake = provider
     fake.script[POLL] = [_job("queued"), _job("running")]
@@ -177,7 +177,7 @@ def test_run_inference_sends_the_file_with_the_schema_and_bills_the_job(
 
 
 def test_failed_job_is_permanent_and_keeps_its_bill(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path
 ) -> None:
     prov, fake = provider
     fake.script[POLL] = [_job("failed")]
@@ -188,7 +188,7 @@ def test_failed_job_is_permanent_and_keeps_its_bill(
     assert caught.value.debug_payload["cost_accounting"] == {"known_cost_usd": 0.05, "complete": True}
 
 
-def test_cancelled_job_is_permanent(provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path) -> None:
+def test_cancelled_job_is_permanent(provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path) -> None:
     prov, fake = provider
     fake.script[POLL] = [_job("cancelled")]
     with pytest.raises(ProviderPermanentError):
@@ -206,7 +206,7 @@ def test_cancelled_job_is_permanent(provider: tuple[MindcatenExtractProvider, _F
     ],
 )
 def test_job_start_errors(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path, status: int, error: type[Exception]
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path, status: int, error: type[Exception]
 ) -> None:
     prov, fake = provider
     fake.script[CREATE] = [_FakeResponse(status, {"error": {"code": "x", "message": "no"}})]
@@ -216,7 +216,7 @@ def test_job_start_errors(
 
 
 def test_polling_rides_out_transient_errors(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path
 ) -> None:
     prov, fake = provider
     fake.script[POLL] = [requests.ConnectionError("reset"), _FakeResponse(502), _job("running")]
@@ -238,7 +238,7 @@ class _Clock:
 
 
 def test_polling_rides_out_many_errors_in_a_short_time(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path
 ) -> None:
     prov, fake = provider
     fake.script[POLL] = [requests.ConnectionError("down") for _ in range(50)]
@@ -248,7 +248,7 @@ def test_polling_rides_out_many_errors_in_a_short_time(
 
 
 def test_polling_errors_that_last_too_long_cancel_the_job(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prov, fake = provider
     monkeypatch.setattr(mindcaten_module, "monotonic", _Clock(MAX_POLL_OUTAGE_S / 4))
@@ -260,7 +260,7 @@ def test_polling_errors_that_last_too_long_cancel_the_job(
 
 
 def test_an_answer_between_errors_starts_the_count_again(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     prov, fake = provider
     monkeypatch.setattr(mindcaten_module, "monotonic", _Clock(MAX_POLL_OUTAGE_S / 4))
@@ -272,7 +272,7 @@ def test_an_answer_between_errors_starts_the_count_again(
 
 
 def test_polling_stops_at_once_on_an_error_that_will_not_pass(
-    provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path
+    provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path
 ) -> None:
     prov, fake = provider
     fake.script[POLL] = [_FakeResponse(404, {"error": {"code": "not_found", "message": "no such job"}})]
@@ -282,7 +282,7 @@ def test_polling_stops_at_once_on_an_error_that_will_not_pass(
     assert fake.calls[-1] == CANCEL
 
 
-def test_deadline_cancels_the_job(provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path) -> None:
+def test_deadline_cancels_the_job(provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path) -> None:
     prov, fake = provider
     budget = ExecutionBudget(3600)
     fake.script[POLL] = [_job("running")]
@@ -293,7 +293,7 @@ def test_deadline_cancels_the_job(provider: tuple[MindcatenExtractProvider, _Fak
     assert fake.calls[-1] == CANCEL
 
 
-def test_missing_result_is_a_failure(provider: tuple[MindcatenExtractProvider, _FakeSession], tmp_path: Path) -> None:
+def test_missing_result_is_a_failure(provider: tuple[MindCatenExtractProvider, _FakeSession], tmp_path: Path) -> None:
     prov, fake = provider
     done = _job("completed")
     done._payload["result"] = {"data": None, "citations": []}
