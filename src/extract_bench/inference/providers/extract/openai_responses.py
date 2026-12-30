@@ -18,7 +18,7 @@ transform is applied before the call:
   returning null.
 
 Cost is tracked from the response ``usage`` object (input_tokens,
-output_tokens, cached input tokens when reported). Default pricing matches the
+output_tokens, cache reads and writes when reported). Default pricing matches the
 client's tier; overridable via pipeline config.
 """
 
@@ -36,7 +36,7 @@ from urllib.parse import urlsplit
 from openai import OpenAI
 
 from extract_bench.data.pdf_preflight import FIFTY_MB
-from extract_bench.inference.agents.pricing import openai_single_request_rates
+from extract_bench.inference.agents.pricing import openai_cache_write_multipliers, openai_single_request_rates
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
     COST_USD,
@@ -283,20 +283,17 @@ class OpenAIResponsesExtractProvider(Provider):
         usage = resp.usage
         input_tokens = getattr(usage, "input_tokens", None)
         output_tokens = getattr(usage, "output_tokens", None)
-        cached_input_tokens = None
-        reasoning_tokens = None
         in_details = getattr(usage, "input_tokens_details", None)
-        if in_details is not None:
-            cached_input_tokens = getattr(in_details, "cached_tokens", None)
+        writes = getattr(in_details, "cache_write_tokens_details", None)
         out_details = getattr(usage, "output_tokens_details", None)
-        if out_details is not None:
-            reasoning_tokens = getattr(out_details, "reasoning_tokens", None)
-
         counts = {
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
-            "cached_input_tokens": cached_input_tokens,
-            "reasoning_tokens": reasoning_tokens,
+            "cached_input_tokens": getattr(in_details, "cached_tokens", None),
+            "cache_write_input_tokens": getattr(in_details, "cache_write_tokens", None),
+            "cache_write_30m_input_tokens": getattr(writes, "ttl_30m_tokens", None),
+            "cache_write_12h_input_tokens": getattr(writes, "ttl_12h_tokens", None),
+            "reasoning_tokens": getattr(out_details, "reasoning_tokens", None),
             "total_tokens": getattr(usage, "total_tokens", None),
         }
         reported = {key: value for key, value in counts.items() if value is not None}
@@ -331,6 +328,7 @@ class OpenAIResponsesExtractProvider(Provider):
             costs,
             self.base_config,
             lambda prompt: openai_single_request_rates(self._price_model, prompt, self._rates),
+            write_multipliers=openai_cache_write_multipliers(self._price_model),
         )
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:

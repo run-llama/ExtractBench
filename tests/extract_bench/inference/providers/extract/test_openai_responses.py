@@ -301,3 +301,34 @@ def test_inconsistent_cache_count_cannot_create_a_negative_charge(monkeypatch: p
     )
     assert result["cost_usd"] is None
     assert result["_cost_complete"] is False
+
+
+@pytest.mark.parametrize("prompt,multiplier", [(272_000, 1.0), (272_001, 2.0)])
+def test_cache_writes_are_a_subset_of_input_at_both_lifetimes(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    prompt: int,
+    multiplier: float,
+) -> None:
+    usage = SimpleNamespace(
+        input_tokens=prompt,
+        output_tokens=0,
+        input_tokens_details=SimpleNamespace(
+            cached_tokens=50_000,
+            cache_write_tokens=150_000,
+            cache_write_tokens_details=SimpleNamespace(ttl_30m_tokens=100_000, ttl_12h_tokens=50_000),
+        ),
+    )
+    response = SimpleNamespace(output_text="{}", usage=usage)
+    client = SimpleNamespace(responses=SimpleNamespace(create=lambda **kwargs: response), files=_FakeFiles())
+    monkeypatch.setattr(openai_responses, "OpenAI", lambda **kwargs: client)
+    provider = openai_responses.OpenAIResponsesExtractProvider(
+        "openai_extract",
+        {"api_key": "test", "model": "gpt-6-astra"},
+    )
+    pdf = tmp_path / "doc.pdf"
+    pdf.write_bytes(b"%PDF-1.7")
+    raw = provider._call_api({}, source_path=pdf)
+    expected = ((prompt - 200_000) * 10 + 50_000 + 100_000 * 12.5 + 50_000 * 25) * multiplier / 1e6
+    assert raw["cost_usd"] == pytest.approx(expected)
+    assert provider.repriced_output({**raw, "cost_usd": 0})["cost_usd"] == pytest.approx(expected)

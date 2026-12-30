@@ -54,6 +54,8 @@ def reprice_direct_usage(
     costs: CostInfo,
     config: Mapping[str, Any],
     rates_for_prompt: Callable[[int], tuple[float, float, float]],
+    *,
+    write_multipliers: tuple[float, float] = (1.0, 1.0),
 ) -> CostInfo:
     """Apply the request's per-million rates, preserving explicit flat-rate overrides."""
     usage = costs[USAGE]
@@ -63,9 +65,17 @@ def reprice_direct_usage(
     output = usage.get("output_tokens")
     cached = usage.get("cached_input_tokens")
     cached = 0 if cached is None else cached
-    # Cached tokens are a subset of the prompt. An inconsistent counter must
-    # not turn the uncached charge negative or discard the generated answer.
-    if (prompt is None and output is None) or not 0 <= cached <= (0 if prompt is None else prompt):
+    # Reads and writes are disjoint subsets of the prompt. Without a lifetime
+    # breakdown the Responses API uses its default 30-minute retention.
+    writes = usage.get("cache_write_input_tokens", 0)
+    short = usage.get("cache_write_30m_input_tokens", writes)
+    extended = usage.get("cache_write_12h_input_tokens", 0)
+    if (
+        (prompt is None and output is None)
+        or min(cached, short, extended) < 0
+        or short + extended != writes
+        or cached + writes > (0 if prompt is None else prompt)
+    ):
         costs[COST_USD] = costs[PARSE_COST_USD]
         costs[COST_PER_PAGE_USD] = None
         costs[RAW_COST_COMPLETE] = False
@@ -78,8 +88,11 @@ def reprice_direct_usage(
     cache_rate = float(config.get("cached_input_price_per_1m", config.get("input_price_per_1m", cache_rate)))
     # Gemini reports thinking separately. OpenAI already includes reasoning in output_tokens.
     generated = (0 if output is None else output) + usage.get("thinking_tokens", 0)
-    uncached = prompt - cached
-    cost = (uncached * input_rate + cached * cache_rate + generated * output_rate) / 1_000_000
+    if "input_price_per_1m" in config:
+        write_multipliers = (1.0, 1.0)
+    regular = prompt - cached - writes
+    weighted_input = regular + short * write_multipliers[0] + extended * write_multipliers[1]
+    cost = (weighted_input * input_rate + cached * cache_rate + generated * output_rate) / 1_000_000
     if costs[PARSE_COST_USD] is not None:
         costs[EXTRACT_COST_USD] = cost
         cost += costs[PARSE_COST_USD]
