@@ -61,18 +61,11 @@ All submissions use the same 370-document denominator for Value F1 and both grou
 
 ## Leaderboard pipelines
 
+> We’re repairing results for many LLM pipelines. Progress varies by
+> pipeline, and scores may change.
+
 The table lists the current CLI names for the 14 paper baselines. For archived
 predictions, use the exact `Pipeline` ID in [leaderboard.csv](../leaderboard.csv).
-The 18 vLLM submissions use the current short IDs. Their published runs capped
-output at 32,768 tokens (65,536 for GLM-4.6V Flash). The current pipelines use
-the server's available output budget, so reruns can produce longer answers.
-
-DeepSeek V4.1 Flash and Kimi K3 will return to the leaderboard after we rerun
-them with the current pipelines.
-
-Gemini 3.5 Flash remains in the CSV as `gemini_3_5_flash_extract`, excluded from
-[rankings](https://github.com/run-llama/ExtractBench/pull/243). Seven answers
-hit an artificial output limit, and the original checkpoint is unavailable.
 
 | Pipeline name | Name in paper |
 |---------------|---------------|
