@@ -38,7 +38,9 @@ def read_ranked_rows(path: Path) -> list[dict[str, str]]:
 
 
 def fmt(v: str) -> str:
-    return v if len(v) > 0 else "—"
+    if v == "":
+        return "—"
+    return f"{float(v):.2f}" if len(v.partition(".")[2]) > 2 else v
 
 
 def fmt_cost(v: str) -> str:
