@@ -1,8 +1,8 @@
 """Provider for the Mindcaten extraction API.
 
 The API takes a PDF and a JSON Schema and returns JSON that fits the schema, with one
-citation per delivered value: the page, a bounding box and the quoted text. The
-provider sends the PDF with the schema, unmodified, in one request that starts an
+citation per delivered value: the page and, where the API has them, a bounding box
+and the quoted text. The provider sends the PDF with the schema, unmodified, in one request that starts an
 extraction job (``POST /v1/extractions`` with ``file`` and ``schema``), and polls
 the job (``GET /v1/extractions/{id}``). A job reports the pages it read and its cost.
 
