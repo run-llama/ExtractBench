@@ -109,7 +109,7 @@ The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cos
 | 6 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |
 | 7 | Claude Code Opus 5.5 | Coding Agents | 51 | 75.44 | 45.29 | — | 41.20¢ |
 | 8 | LlamaExtract Agentic | LlamaExtract | 50 | 83.34 | 61.24 | 0.005612 | 3.12¢ |
-| 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
+| 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 39.50¢ |
 | 10 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
 
 Top 10 of 24 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
