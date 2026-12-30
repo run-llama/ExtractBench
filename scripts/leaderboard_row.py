@@ -48,6 +48,7 @@ class Document:
     cost_per_page: Decimal | None
     latency_ms: float | None
     groundable: bool
+    missing: bool = False
 
 
 def predictions(directory: Path, splits: Sequence[str]) -> Iterator[dict[str, Any]]:
@@ -150,8 +151,9 @@ def score_documents(
             # Failed extractions have no evaluator metrics to indicate eligibility.
             case = load_extract_test_case(pdf.with_suffix(".test.json"), pdf)
             groundable = any(e.bbox is not None for rule in case.get_extract_field_rules() for e in rule.evidence or ())
-        price = base_cost(failure, pdf, directory / (failure["example_id"] + ".cost.json"), fees)
-        docs[key] = Document({}, None, price, elapsed, groundable)
+        sidecar = directory / (failure["example_id"] + ".cost.json")
+        price = base_cost(failure, pdf, sidecar, fees)
+        docs[key] = Document({}, None, price, elapsed, groundable, missing=key in missing and not sidecar.exists())
     # vLLM defaults to zero token rates when GPU pricing is unavailable.
     # Preserve individual zero charges when the run also has priced documents.
     if directory.name.endswith("_vllm_extract") and all(doc.cost_per_page in (None, 0) for doc in docs.values()):
@@ -163,8 +165,10 @@ def score_documents(
 def measurements(group: Sequence[Document], *, pro: bool) -> tuple[str, str, dict[str, float]]:
     prices = [doc.cost_per_page for doc in group if doc.cost_per_page is not None]
     times = [Decimal(str(doc.latency_ms)) for doc in group if doc.latency_ms is not None]
-    # Pro reports operational means only for fully measured cohorts.
-    price = str(float(mean(prices))) if len(prices) > 0 and (not pro or len(prices) == len(group)) else ""
+    # Legacy Pro archives priced only recorded attempts. A receipt with
+    # incomplete billing still makes the price unknown for the whole group.
+    attempts = sum(not doc.missing for doc in group)
+    price = str(float(mean(prices))) if len(prices) > 0 and (not pro or len(prices) == attempts) else ""
     latency = str(float(mean(times) / 1000)) if len(times) > 0 and (not pro or len(times) == len(group)) else ""
     confidence = pooled_leaderboard_confidence(
         (doc.confidence, doc.latency_ms) for doc in group if doc.confidence is not None
@@ -223,14 +227,18 @@ def aggregate(docs: Mapping[str, Document]) -> dict[str, str]:
     return row
 
 
-def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def main(argv: Sequence[str] | None = None, *, pro: bool = False) -> None:
+    dataset = "pro" if pro else "extractbench"
+    description = "Write seven Pro rows" if pro else "Write one ExtractBench v1.2 row"
+    parser = argparse.ArgumentParser(description=f"{description} for one saved pipeline.")
     parser.add_argument("results", type=Path, help="One results/<pipeline> or output/<pipeline> directory")
-    parser.add_argument("--dataset", choices=("extractbench", "pro"), default="extractbench")
     parser.add_argument("--data-dir", type=Path, help="Downloaded references (default: data-v1.2 or data-pro)")
-    parser.add_argument(
-        "--missing-as-failures", action="store_true", help="Score absent legacy Pro predictions as failures"
-    )
+    if pro:
+        parser.add_argument(
+            "--missing-as-failures",
+            action="store_true",
+            help="Score absent legacy Pro predictions as failures",
+        )
     parser.add_argument("--provider")
     parser.add_argument("--category")
     parser.add_argument("--reasoning")
@@ -240,14 +248,11 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--header", action="store_true", help="Include the CSV header")
     parser.add_argument("--check", action="store_true", help="Fail if the generated rows differ from the leaderboard")
     args = parser.parse_args(argv)
-    pro = args.dataset == "pro"
-    if args.missing_as_failures and not pro:
-        parser.error("--missing-as-failures requires --dataset pro")
     data = args.data_dir if args.data_dir is not None else Path("data-pro" if pro else "data-v1.2")
     revision = PRO_REVISION if pro else REVISION
     manifest = read_manifest(data)
-    if manifest is None or manifest.get("revision") != revision or not is_dataset_ready(data, dataset=args.dataset):
-        parser.error(f"Use extract-bench download --dataset={args.dataset} --data_dir={data} --revision={revision}")
+    if manifest is None or manifest.get("revision") != revision or not is_dataset_ready(data, dataset=dataset):
+        parser.error(f"Use extract-bench download --dataset={dataset} --data_dir={data} --revision={revision}")
     pipeline = args.results.resolve().name
     board = LEADERBOARD.with_name("leaderboard-pro.csv") if pro else LEADERBOARD
     with board.open(encoding="utf-8", newline="") as stream:
@@ -280,7 +285,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         data,
         fees,
         pro=pro,
-        missing_as_failures=args.missing_as_failures,
+        missing_as_failures=pro and args.missing_as_failures,
     )
     rows = [row | scores for scores in pro_rows(docs)] if pro else [row | aggregate(docs)]
     if any(r.keys() != set(fields) for r in rows):

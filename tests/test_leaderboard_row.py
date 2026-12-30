@@ -174,8 +174,7 @@ def test_pro_windows_use_full_cohort_and_only_groundable_documents(submission, c
     (results / "document_conventions.jsonl").write_text("\n".join(predictions), encoding="utf-8")
     errors = [{"example_id": "house_vocabulary/0", "latency_ms": 1234}]
     (results / "_errors.json").write_text(json.dumps(errors), encoding="utf-8")
-    args.extend(["--dataset", "pro"])
-    main([*args, "--header"])
+    main([*args, "--header"], pro=True)
     generated = capsys.readouterr().out
     rows = list(csv.DictReader(generated.splitlines()))
     assert [r["Challenge"] for r in rows] == ["all", *splits]
@@ -193,12 +192,25 @@ def test_pro_windows_use_full_cohort_and_only_groundable_documents(submission, c
     main.__globals__["LEADERBOARD"] = results.parent / "leaderboard.csv"
     board = results.parent / "leaderboard-pro.csv"
     board.write_text(generated, encoding="utf-8")
-    main([*args, "--check"])
+    main([*args, "--check"], pro=True)
     (results / "_errors.json").unlink()
     with pytest.raises(ValueError, match="Missing result"):
-        main(args)
-    main([*args, "--header", "--missing-as-failures"])
+        main(args, pro=True)
+    main([*args, "--header", "--missing-as-failures"], pro=True)
     recovered = list(csv.DictReader(capsys.readouterr().out.splitlines()))
     assert recovered[0]["Latency_S_Per_Doc"] == ""
     assert recovered[0]["Page_Grounding@3h"] == "60.0"
     assert recovered[1]["Latency_S_Per_Doc"] == "1800.0"
+
+
+def test_legacy_pro_price_excludes_absent_records_but_not_incomplete_bills(submission):
+    from decimal import Decimal
+
+    main, *_ = submission
+    document = main.__globals__["Document"]
+    measurements = main.__globals__["measurements"]
+    paid = document({}, None, Decimal("0.25"), 1200, True)
+    missing = document({}, None, None, None, True, missing=True)
+    incomplete = document({}, None, None, 800, True)
+    assert measurements([paid, missing], pro=True)[:2] == ("0.25", "")
+    assert measurements([paid, incomplete], pro=True)[:2] == ("", "1.0")

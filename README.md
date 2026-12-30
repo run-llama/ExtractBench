@@ -105,9 +105,9 @@ The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cos
 | 2 | Datalab Accurate | Specialized APIs | <u>66</u> | 92.63 | 52.14 | 0.04844 | 1.50¢ |
 | 3 | Extend Operator | Specialized APIs | 65 | 89.02 | 56.24 | 0.008547 | 25.38¢ |
 | 4 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 63 | 93.16 | 63.85 | 0.001349 | 35.59¢ |
-| 5 | Codex GPT-6 Astra | Coding Agents | 58 | <u>94.53</u> | **70.97** | — | 95.20¢ |
+| 5 | Codex GPT-6 Astra | Coding Agents | 59 | <u>95.29</u> | **71.01** | — | 95.20¢ |
 | 6 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |
-| 7 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
+| 7 | Claude Code Opus 5.5 | Coding Agents | 51 | 75.44 | 45.29 | — | 41.20¢ |
 | 8 | LlamaExtract Agentic | LlamaExtract | 50 | 83.34 | 61.24 | 0.005612 | 3.12¢ |
 | 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
 | 10 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
