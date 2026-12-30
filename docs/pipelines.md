@@ -17,8 +17,7 @@ to any coding-agent ID to select [additional outputs](#coding-agents).
 
 ## Extract Pipelines (ExtractBench)
 
-Default one-shot IDs end in `_extract`. For most older scripts, replace
-`_extract_oneshot_structured_output_file` with `_extract`.
+Default one-shot IDs end in `_extract`.
 
 For saved runs with a matching configuration, use
 `extract-bench inference renormalize <output_dir> --pipeline_name=<current_id>`.
