@@ -73,10 +73,10 @@ def test_one_row_pools_by_public_id_and_keeps_failures_and_late_results(submissi
 
     # A second submission needs only the prior CSV, never the other pipelines' predictions.
     board = results.parent / "leaderboard.csv"
-    board.write_text(generated.replace("1800.001", "1800.0"), encoding="utf-8")
+    board.write_text(generated, encoding="utf-8")
     main.__globals__["LEADERBOARD"] = board
     main([*args[:3], "--check"])
-    records[0]["latency_in_ms"] = 5000
+    records[0]["latency_in_ms"] += 1
     (results / "short.jsonl").write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
     with pytest.raises(SystemExit, match="Latency_S_Per_Doc_Short"):
         main([*args[:3], "--check"])
@@ -118,3 +118,28 @@ def test_invalid_submission_cannot_emit_a_row(submission, capsys, problem):
     with pytest.raises(ValueError, match=r"duplicate|Missing result|Expected pipeline"):
         main(args)
     assert capsys.readouterr().out == ""
+
+
+def test_unpriced_vllm_defaults_stay_blank_but_explicit_charges_count(submission, capsys):
+    pdf = pytest.importorskip("pypdf")
+    main, args, results, records = submission
+    results = results.rename(results.with_name("sample_vllm_extract"))
+    for record in records:
+        record["pipeline_name"] = record["output"]["pipeline_name"] = results.name
+        record["raw_output"] = {"cost_usd": 0}
+        writer = pdf.PdfWriter()
+        writer.add_blank_page(width=100, height=100)
+        writer.write(results.parent / "data" / (record["request"]["example_id"] + ".pdf"))
+
+    def generate():
+        (results / "short.jsonl").write_text("\n".join(map(json.dumps, records)), encoding="utf-8")
+        main([str(results), *args[1:], "--header"])
+        (row,) = csv.DictReader(capsys.readouterr().out.splitlines())
+        return row
+
+    row = generate()
+    assert row["Cost_Per_Page"] == row["Cost_Short"] == row["Cost_Medium"] == row["Cost_Long"] == ""
+    records[0]["raw_output"]["cost_usd"] = 0.03
+    priced = generate()
+    assert priced["Cost_Per_Page"] == "0.01"
+    assert priced["Cost_Long"] == "0.0"

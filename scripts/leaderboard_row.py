@@ -122,6 +122,11 @@ def score_documents(directory: Path, data: Path, fees: Decimal) -> dict[str, Doc
     missing = references.keys() - docs.keys()
     if len(missing) > 0:
         raise ValueError(f"Missing result or failure for {len(missing)} documents, including {min(missing)}")
+    # vLLM defaults to zero token rates when GPU pricing is unavailable.
+    # Preserve individual zero charges when the run also has priced documents.
+    if directory.name.endswith("_vllm_extract") and all(doc.cost_per_page in (None, 0) for doc in docs.values()):
+        for doc in docs.values():
+            doc.cost_per_page = None
     return docs
 
 
@@ -151,16 +156,6 @@ def aggregate(docs: Mapping[str, Document]) -> dict[str, str]:
         augrc = confidence.get("Confidence_AUGRC")
         row["Confidence_AUGRC" + suffix] = str(augrc) if coverage > 0 and augrc is not None else ""
     return row
-
-
-def matches_published(value: str, published: str) -> bool:
-    """Compare legacy rows at the decimal precision they actually publish."""
-    if value == "" or published == "":
-        return value == published
-    if float(value) == float(published):
-        return True
-    places = len(published.partition(".")[2])
-    return format(float(value), f".{places}f") == published
 
 
 def main(argv: Sequence[str] | None = None) -> None:
@@ -205,16 +200,11 @@ def main(argv: Sequence[str] | None = None) -> None:
             parser.error(f"Invalid {column}")
         fees += amount
     docs = score_documents(args.results.resolve(), args.data_dir, fees)
-    metrics = aggregate(docs)
-    row.update(metrics)
+    row.update(aggregate(docs))
     if row.keys() != set(fields):
         raise ValueError("Generated columns do not match leaderboard.csv")
     if args.check:
-        diffs = [
-            f"{key}: {previous[key]!r} -> {row[key]!r}"
-            for key in fields
-            if row[key] != previous[key] and (key not in metrics or not matches_published(row[key], previous[key]))
-        ]
+        diffs = [f"{key}: {previous[key]!r} -> {row[key]!r}" for key in fields if row[key] != previous[key]]
         if len(diffs) > 0:
             raise SystemExit("\n".join(diffs))
         return

@@ -90,7 +90,7 @@ The three LlamaExtract leaderboard pipelines select Extract v2.6 with citations 
 
 ## Cost of a full run
 
-Costs use each provider's official listed price. A run's total cost is the sum of its recorded per-document costs; unreported usage leaves that total incomplete. Self-hosted models also incur GPU costs.
+Costs use each provider's official listed price. A run's total cost is the sum of its recorded per-document costs; unreported usage leaves that total incomplete. Self-hosted models also incur GPU costs. When a vLLM run reports only default zero charges, the row generator leaves the cost columns blank.
 
 The leaderboard reports the unweighted mean of each document's cost divided by its page count, overall and within each split. The overall mean pools documents across splits. Use the evaluation reports' recorded totals when budgeting a full run. Per-system rates are in [leaderboard.csv](../leaderboard.csv) (`Cost_Per_Page`, `Cost_Short`, `Cost_Medium`, `Cost_Long`, in dollars per page).
 
@@ -128,7 +128,7 @@ uv run scripts/leaderboard_row.py output/my_pipeline \
 
 Run the script with `uv run` to use the pinned v1.2 scorer. It makes no inference requests. It requires a prediction or failure receipt for each reference document. A prediction supersedes earlier failures. Remaining failures count as zero for quality and contribute any recorded time and complete charges. The script groups documents by public ID before averaging and pools confidence over returned cells.
 
-The directory name is the pipeline ID. Existing rows supply only display metadata, ranking eligibility and optional fees. The CSV retains full float precision. `--check` compares older metrics at their published precision. Use `--hidden` to exclude a new row from rankings. For separately priced features included in the saved charges, pass `--grounding-fee` or `--confidence-fee` in USD per page. Pass zero for an included feature. Use `--header` for a standalone CSV.
+The directory name is the pipeline ID. Existing rows supply only display metadata, ranking eligibility and optional fees. Generated metrics retain full float precision. `--check` compares every CSV field exactly. Use `--hidden` to exclude a new row from rankings. For separately priced features included in the saved charges, pass `--grounding-fee` or `--confidence-fee` in USD per page. Pass zero for an included feature. Use `--header` for a standalone CSV.
 
 Insert or replace the row in provider order and follow the [shared submission steps](../README.md#submitting-results).
 
