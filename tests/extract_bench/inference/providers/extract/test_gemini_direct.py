@@ -99,13 +99,6 @@ def test_gemini_direct_init_raises_without_api_key(monkeypatch: pytest.MonkeyPat
         gemini_direct.GeminiDirectExtractProvider("gemini_extract")
 
 
-def test_gemini_direct_pricing_for_models() -> None:
-    assert gemini_direct.GeminiDirectExtractProvider._pricing_for_model("gemini-3.6-flash") == (1.50, 7.50)
-    assert gemini_direct.GeminiDirectExtractProvider._pricing_for_model("gemini-3.7-flash") == (0.75, 3.75)
-    assert gemini_direct.GeminiDirectExtractProvider._pricing_for_model("gemini-3.5-flash") == (1.50, 9.00)
-    assert gemini_direct.GeminiDirectExtractProvider._pricing_for_model("gemini-3-flash") == (0.50, 3.00)
-
-
 def test_gemini_direct_returns_normalized_extract_output(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -190,3 +183,28 @@ def test_missing_page_counter_preserves_paid_pdf_prediction(
     assert result.output.extracted_data == {"invoice_number": "INV-001"}
     assert result.raw_output["cost_usd"] > 0
     assert "cost_per_page_usd" not in result.raw_output
+
+
+@pytest.mark.parametrize(
+    "prompt,expected",
+    [(200_000, 0.3856), (200_001, 0.769404)],
+)
+def test_pro_tier_prices_full_prompt_and_thinking_on_live_and_saved_results(
+    prompt: int,
+    expected: float,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    response = _response()
+    response.usage_metadata.prompt_token_count = prompt
+    response.usage_metadata.cached_content_token_count = 10_000
+    response.usage_metadata.total_token_count = prompt + 300
+    _patch_client(monkeypatch, _FakeModels(response))
+    pipeline = get_pipeline("gemini_3_1_pro_extract")
+    provider = gemini_direct.GeminiDirectExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
+    image = tmp_path / "document.png"
+    image.write_bytes(b"image")
+    raw = provider.run_inference(pipeline, _request(str(image))).raw_output
+    assert raw["cost_usd"] == pytest.approx(expected)
+    assert raw["_config"]["output_price_per_1m"] == (18 if prompt > 200_000 else 12)
+    assert provider.repriced_output({**raw, "cost_usd": 0}) == raw

@@ -10,6 +10,7 @@ from typing import Any
 # Source: https://ai.google.dev/gemini-api/docs/pricing (2026-03-25)
 GEMINI_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
     # model-prefix: (input_per_M, output_per_M)
+    "gemini-3.8-flash": (0.75, 3.75),
     "gemini-3.7-flash": (0.75, 3.75),
     "gemini-3.6-flash": (1.50, 7.50),
     "gemini-3.5-flash": (1.50, 9.00),
@@ -35,6 +36,7 @@ GEMINI_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
 # the published cache pricing if billing exactness on cached tokens matters.
 GEMINI_CONTEXT_CACHE_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
     # model-prefix: (cache_hit_per_M, storage_per_M_token_hour)
+    "gemini-3.8-flash": (0.075, 0.50),
     "gemini-3.7-flash": (0.075, 0.50),
     "gemini-3.6-flash": (0.15, 1.00),
     "gemini-3.5-flash": (0.15, 1.00),
@@ -109,6 +111,15 @@ def request_tokens(model: str, usage: Mapping[str, Any]) -> dict[str, int] | Non
     return {"input": prompt - cached, "cached": cached, "output": total - prompt}
 
 
+def gemini_request_rates(model: str, prompt: int) -> tuple[float, float, float]:
+    """Per-million input, output and cached input rates for the whole request."""
+    if model.startswith("gemini-3.1-pro") and prompt > 200_000:
+        return 4.0, 18.0, 0.4
+    input_rate, output_rate = gemini_pricing_per_million(model)
+    cache_rate, _ = gemini_context_cache_pricing_per_million(model)
+    return input_rate, output_rate, cache_rate
+
+
 def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
     """Per-million input, output and cache rates for a native Gemini CLI call."""
     if model.startswith("gemini-4-argon"):
@@ -116,10 +127,7 @@ def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
     elif model.startswith("gemini-4-hydrogen"):
         input_rate, output_rate, cache_rate = (1.5, 7.5, 0.075)
     elif model.startswith(("gemini-3-flash-preview", "gemini-3.1-pro-preview")):
-        input_rate, output_rate = gemini_pricing_per_million(model)
-        cache_rate, _ = gemini_context_cache_pricing_per_million(model)
-        if model.startswith("gemini-3.1-pro-preview") and prompt > 200_000:
-            input_rate, output_rate, cache_rate = (4.0, 18.0, 0.4)
+        return gemini_request_rates(model, prompt)
     else:
         return None
     return input_rate, output_rate, cache_rate

@@ -36,13 +36,10 @@ from urllib.parse import urlsplit
 from openai import OpenAI
 
 from extract_bench.data.pdf_preflight import FIFTY_MB
+from extract_bench.inference.agents.pricing import openai_single_request_rates
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
-    COST_PER_PAGE_USD,
     COST_USD,
-    EXTRACT_COST_USD,
-    PARSE_COST_USD,
-    RAW_COST_COMPLETE,
     USAGE,
     CostInfo,
 )
@@ -56,6 +53,7 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
     page_count,
+    reprice_direct_usage,
     require_file_input,
 )
 from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
@@ -69,7 +67,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.model_prices import OPENAI_RESPONSES_PER_M
+from extract_bench.utils.model_prices import OPENAI_RESPONSES_PER_M, OPENAI_STANDARD_PER_M
 
 logger = logging.getLogger(__name__)
 
@@ -178,11 +176,10 @@ class OpenAIResponsesExtractProvider(Provider):
             config_schema if isinstance(config_schema, dict) else None
         )
 
-        default_input_price_per_1m, default_output_price_per_1m = self._pricing_for_model(self._model)
-        self._input_price_per_1m: float = float(self.base_config.get("input_price_per_1m", default_input_price_per_1m))
-        self._output_price_per_1m: float = float(
-            self.base_config.get("output_price_per_1m", default_output_price_per_1m)
-        )
+        self._price_model = self._pricing_family(self._model)
+        base, output = self._pricing_for_model(self._model)
+        cached = OPENAI_STANDARD_PER_M[self._price_model][1] if self._price_model in OPENAI_STANDARD_PER_M else base
+        self._rates = {"input": base, "cached": cached, "output": output}
 
         base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         endpoint = urlsplit(base_url)
@@ -201,9 +198,12 @@ class OpenAIResponsesExtractProvider(Provider):
     # -- internals ----------------------------------------------------------
 
     @staticmethod
-    def _pricing_for_model(model: str) -> tuple[float, float]:
-        matches = [(p, r) for p, r in _OPENAI_RESPONSES_EXTRACT_PRICING_PER_M.items() if model.startswith(p)]
-        return max(matches, key=lambda x: len(x[0]))[1] if matches else (0.0, 0.0)
+    def _pricing_family(model: str) -> str:
+        return max((p for p in _OPENAI_RESPONSES_EXTRACT_PRICING_PER_M if model.startswith(p)), key=len, default=model)
+
+    @classmethod
+    def _pricing_for_model(cls, model: str) -> tuple[float, float]:
+        return _OPENAI_RESPONSES_EXTRACT_PRICING_PER_M.get(cls._pricing_family(model), (0.0, 0.0))
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
@@ -307,8 +307,6 @@ class OpenAIResponsesExtractProvider(Provider):
                 "_config": {
                     "additional_properties_false": self._additional_properties_false,
                     "strict": self._strict,
-                    "input_price_per_1m": self._input_price_per_1m,
-                    "output_price_per_1m": self._output_price_per_1m,
                 },
             },
         )
@@ -329,33 +327,11 @@ class OpenAIResponsesExtractProvider(Provider):
     # -- Provider interface -------------------------------------------------
 
     def recompute_cost(self, costs: CostInfo) -> CostInfo:
-        usage = costs[USAGE]
-        # Older artifacts without usage retain their recorded price. An observed
-        # response without token counts can only contribute the parse charge.
-        if usage is None:
-            return costs
-        if "input_tokens" not in usage and "output_tokens" not in usage:
-            costs[COST_USD] = costs[PARSE_COST_USD]
-            costs[RAW_COST_COMPLETE] = False
-            return costs
-
-        input_tokens = usage.get("input_tokens")
-        output_tokens = usage.get("output_tokens")
-        in_tok = input_tokens if input_tokens is not None else 0
-        out_tok = output_tokens if output_tokens is not None else 0
-        extract_cost_usd = (
-            in_tok / 1_000_000 * self._input_price_per_1m + out_tok / 1_000_000 * self._output_price_per_1m
+        return reprice_direct_usage(
+            costs,
+            self.base_config,
+            lambda prompt: openai_single_request_rates(self._price_model, prompt, self._rates),
         )
-        cost_usd = extract_cost_usd
-        if costs[PARSE_COST_USD] is not None:
-            costs[EXTRACT_COST_USD] = extract_cost_usd
-            cost_usd += float(costs[PARSE_COST_USD])
-        costs[COST_USD] = cost_usd
-        if costs["num_pages"] > 0:
-            costs[COST_PER_PAGE_USD] = cost_usd / costs["num_pages"]
-        costs["input_price_per_1m"] = self._input_price_per_1m
-        costs["output_price_per_1m"] = self._output_price_per_1m
-        return costs
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:

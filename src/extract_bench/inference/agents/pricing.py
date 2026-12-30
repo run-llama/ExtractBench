@@ -27,6 +27,7 @@ RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-
 # https://developers.openai.com/api/docs/guides/prompt-caching
 _LONG_CONTEXT_THRESHOLD_TOKENS = 272_000
 _SESSION_TIER = {"gpt-5.4", "gpt-5.5"}
+_REQUEST_TIER_PREFIXES = ("gpt-5.6-", "gpt-6")
 
 
 # USD per million tokens (input, cached input, output); output includes reasoning.
@@ -97,7 +98,7 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
         table = DEEPSEEK_PEAK_PER_M
     if family not in table:
         raise ProviderConfigError(f"No {provider} pricing for {model}")
-    request_tier = family.startswith(("gpt-5.6-", "gpt-6"))
+    request_tier = family.startswith(_REQUEST_TIER_PREFIXES)
     base, cached, output = table[family]
     base = float(config.get("input_price_per_1m", base))
     rates = {
@@ -118,6 +119,13 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
             (MUSE_THRESHOLD, {"input": long_input, "cached": long_cached, "output": long_output, "write": long_input}),
         )
     return PricePlan(rates)
+
+
+def openai_single_request_rates(model: str, prompt: int, rates: Mapping[str, float]) -> tuple[float, float, float]:
+    """For one-shot extraction the entire session is one request, including cache hits."""
+    if prompt > _LONG_CONTEXT_THRESHOLD_TOKENS and (model in _SESSION_TIER or model.startswith(_REQUEST_TIER_PREFIXES)):
+        rates = premium_rates(rates)
+    return rates["input"], rates["output"], rates["cached"]
 
 
 def premium_rates(rates: Mapping[str, float]) -> dict[str, float]:

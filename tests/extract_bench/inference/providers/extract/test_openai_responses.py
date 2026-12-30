@@ -33,7 +33,7 @@ def test_openai_responses_extract_provider_model_pricing() -> None:
     assert pricing("gpt-5.4-mini") == (0.75, 4.50)
     assert pricing("gpt-5.4-nano-2026-03-17") == (0.20, 1.25)
     assert pricing("gpt-5.5") == (5.00, 30.00)
-    assert pricing("gpt-5.6-sol") == (4.00, 20.00)
+    assert pricing("gpt-5.6-sol") == (5.00, 30.00)
     assert pricing("gpt-5.6-terra") == (2.00, 12.00)
     assert pricing("gpt-5.6-luna") == (0.20, 1.20)
     assert pricing("unknown-model") == (0.0, 0.0)
@@ -255,11 +255,49 @@ def test_repricing_preserves_original_cost_and_nested_configuration(monkeypatch:
     original = deepcopy(raw)
     repriced = provider.repriced_output(raw)
     assert raw == original
-    assert repriced["extract_cost_usd"] == 2.0
-    assert repriced["cost_usd"] == 3.5
+    assert repriced["extract_cost_usd"] == 4.0
+    assert repriced["cost_usd"] == 5.5
     assert repriced["_config"] == {
         "input_mode": "parsed_text",
-        "input_price_per_1m": 2.0,
-        "output_price_per_1m": 12.0,
+        "input_price_per_1m": 4.0,
+        "output_price_per_1m": 18.0,
     }
     assert provider.repriced_output(repriced) == repriced
+
+
+@pytest.mark.parametrize(
+    "prompt,expected",
+    [(272_000, 0.625), (272_001, 1.200004)],
+)
+def test_sol_tier_counts_cached_tokens_and_prices_the_entire_request(
+    prompt: int,
+    expected: float,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(openai_responses, "OpenAI", lambda **kwargs: SimpleNamespace())
+    provider = openai_responses.OpenAIResponsesExtractProvider(
+        "openai_extract",
+        {"api_key": "test", "model": "gpt-6.1-sol"},
+    )
+    raw = {
+        "usage": {"input_tokens": prompt, "cached_input_tokens": 10_000, "output_tokens": 10_000},
+        "num_pages": 2,
+        "_config": {},
+    }
+    result = provider.repriced_output(raw)
+    assert result["cost_usd"] == pytest.approx(expected)
+    assert result["cost_per_page_usd"] == pytest.approx(expected / 2)
+    assert provider.repriced_output(result) == result
+
+
+def test_inconsistent_cache_count_cannot_create_a_negative_charge(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(openai_responses, "OpenAI", lambda **kwargs: SimpleNamespace())
+    provider = openai_responses.OpenAIResponsesExtractProvider(
+        "openai_extract",
+        {"api_key": "test", "model": "gpt-6.1-sol"},
+    )
+    result = provider.repriced_output(
+        {"usage": {"input_tokens": 100, "cached_input_tokens": 200, "output_tokens": 1}},
+    )
+    assert result["cost_usd"] is None
+    assert result["_cost_complete"] is False

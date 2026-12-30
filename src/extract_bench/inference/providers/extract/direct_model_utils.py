@@ -4,10 +4,19 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from extract_bench.inference.cost_contract import (
+    COST_PER_PAGE_USD,
+    COST_USD,
+    EXTRACT_COST_USD,
+    PARSE_COST_USD,
+    RAW_COST_COMPLETE,
+    USAGE,
+    CostInfo,
+)
 from extract_bench.inference.limits import ExecutionBudget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
@@ -39,6 +48,49 @@ DEFAULT_USER_INSTRUCTION = (
     "the document - do not collapse rows or return an empty list when rows are "
     "present."
 )
+
+
+def reprice_direct_usage(
+    costs: CostInfo,
+    config: Mapping[str, Any],
+    rates_for_prompt: Callable[[int], tuple[float, float, float]],
+) -> CostInfo:
+    """Apply the request's per-million rates, preserving explicit flat-rate overrides."""
+    usage = costs[USAGE]
+    if usage is None:
+        return costs
+    prompt = usage.get("input_tokens")
+    output = usage.get("output_tokens")
+    cached = usage.get("cached_input_tokens")
+    cached = 0 if cached is None else cached
+    # Cached tokens are a subset of the prompt. An inconsistent counter must
+    # not turn the uncached charge negative or discard the generated answer.
+    if (prompt is None and output is None) or not 0 <= cached <= (0 if prompt is None else prompt):
+        costs[COST_USD] = costs[PARSE_COST_USD]
+        costs[COST_PER_PAGE_USD] = None
+        costs[RAW_COST_COMPLETE] = False
+        return costs
+
+    prompt = 0 if prompt is None else prompt
+    input_rate, output_rate, cache_rate = rates_for_prompt(prompt)
+    input_rate = float(config.get("input_price_per_1m", input_rate))
+    output_rate = float(config.get("output_price_per_1m", output_rate))
+    cache_rate = float(config.get("cached_input_price_per_1m", config.get("input_price_per_1m", cache_rate)))
+    # Gemini reports thinking separately. OpenAI already includes reasoning in output_tokens.
+    generated = (0 if output is None else output) + usage.get("thinking_tokens", 0)
+    uncached = prompt - cached
+    cost = (uncached * input_rate + cached * cache_rate + generated * output_rate) / 1_000_000
+    if costs[PARSE_COST_USD] is not None:
+        costs[EXTRACT_COST_USD] = cost
+        cost += costs[PARSE_COST_USD]
+    costs[COST_USD] = cost
+    if costs["num_pages"] > 0:
+        costs[COST_PER_PAGE_USD] = cost / costs["num_pages"]
+    costs["input_price_per_1m"] = input_rate
+    costs["output_price_per_1m"] = output_rate
+    if cached > 0:
+        costs["cached_input_price_per_1m"] = cache_rate
+    return costs
 
 
 def require_file_input(config: Mapping[str, object]) -> None:
