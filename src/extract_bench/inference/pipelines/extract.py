@@ -87,10 +87,6 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
     )
 
     for model in (
-        "gpt-4.1",
-        "gpt-4.1-mini",
-        "gpt-4.1-nano",
-        "gpt-5-nano",
         "gpt-5.4",
         "gpt-5.4-mini",
         "gpt-5.4-nano",
@@ -111,7 +107,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     for slug, model, thinking_level in (
         ("3_flash", "gemini-3-flash-preview", "low"),
-        ("3_1_flash_lite", "gemini-3.1-flash-lite-preview", None),
+        ("3_1_flash_lite", "gemini-3.1-flash-lite", None),
         ("3_1_pro", "gemini-3.1-pro-preview", None),
         ("3_5_flash", "gemini-3.5-flash", "low"),
         ("3_6_flash", "gemini-3.6-flash", "medium"),
@@ -138,7 +134,8 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
                     "model": model,
                     "additional_properties_false": True,
                     "all_properties_required": True,
-                    "max_tokens": 32_768,
+                    "max_tokens": 128_000,
+                    "stream": True,
                 },
             )
         )

@@ -188,7 +188,10 @@ def test_hosted_pdf_retries_page_limit_then_stops_on_first_partial_answer(
     assert raw["num_pages"] == 3
 
 
-@pytest.mark.parametrize("family, input_price, output_price", [("opus", 4, 20), ("sonnet", 2, 10)])
+@pytest.mark.parametrize(
+    "family, input_price, output_price",
+    [("opus_5_6", 4, 20), ("sonnet_5_6", 2, 10), ("opus_4_8", 5, 25), ("sonnet_4_6", 3, 15)],
+)
 @pytest.mark.parametrize("interrupted", [False, True])
 def test_claude_stream_preserves_answer_and_only_bills_confirmed_usage(
     tmp_path: Path,
@@ -205,17 +208,20 @@ def test_claude_stream_preserves_answer_and_only_bills_confirmed_usage(
     anthropic = pytest.importorskip("anthropic")
     from extract_bench.inference.providers.extract.anthropic_direct import AnthropicDirectExtractProvider
 
-    pipeline = get_pipeline(f"anthropic_{family}_5_6_extract")
+    pipeline = get_pipeline(f"anthropic_{family}_extract")
     provider = AnthropicDirectExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
     pdf = tmp_path / "doc.pdf"
     pdf.write_bytes(b"%PDF-1.7")
 
     def respond(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
-        assert body["model"] == f"claude-{family}-5-6"
+        assert body["model"] == "claude-" + family.replace("_", "-")
         assert body["stream"] and body["max_tokens"] == 128_000
-        assert "temperature" not in body
-        assert body["thinking"] == {"type": "adaptive", "display": "summarized"}
+        if family.endswith("_5_6"):
+            assert "temperature" not in body
+            assert body["thinking"] == {"type": "adaptive", "display": "summarized"}
+        else:
+            assert "thinking" not in body
         assert body["output_config"]["format"]["type"] == "json_schema"
         document = body["messages"][0]["content"][0]
         assert document["type"] == "document"
