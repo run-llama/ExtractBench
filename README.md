@@ -60,10 +60,10 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 3 | Datalab Accurate | Specialized APIs | 97.59 | 97.52 | <u>97.69</u> | 97.93 | 0.0009026 | 1.50¢ |
 | 4 | Extend Operator | Specialized APIs | 97.54 | 97.86 | 96.58 | <u>98.19</u> | 0.008688 | 6.00¢ |
 | 5 | LlamaExtract Agentic | LlamaExtract | 97.41 | 97.27 | 97.66 | 97.79 | 0.007687 | 3.12¢ |
-| 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 6.35¢ |
+| 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 4.24¢ |
 | 7 | Datalab Balanced | Specialized APIs | 97.16 | 97.21 | 97.20 | 96.33 | 0.01245 | 0.75¢ |
 | 8 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007888 | 10.50¢ |
-| 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
+| 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.08¢ |
 | 10 | Sarvam Extract (Advanced) | Specialized APIs | 96.28 | 96.92 | 95.19 | 93.61 | 0.01689 | 2.50¢ |
 
 Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
@@ -105,17 +105,19 @@ The 30-minute leaderboard is ordered by % Perfect, then Value F1, then lower cos
 | 2 | Datalab Accurate | Specialized APIs | <u>66</u> | 92.63 | 52.14 | 0.04844 | 1.50¢ |
 | 3 | Extend Operator | Specialized APIs | 65 | 89.02 | 56.24 | 0.008547 | 25.38¢ |
 | 4 | LlamaExtract Agentic Plus (Max Effort) | LlamaExtract | 63 | 93.16 | 63.85 | 0.001349 | 35.59¢ |
-| 5 | Codex GPT-6 Astra | Coding Agents | 58 | <u>94.53</u> | **70.97** | — | 95.20¢ |
+| 5 | Codex GPT-6 Astra | Coding Agents | 59 | <u>95.29</u> | **71.01** | — | 95.20¢ |
 | 6 | LlamaExtract Agentic Plus | LlamaExtract | 51 | 88.96 | 61.41 | 0.004693 | 7.50¢ |
-| 7 | Claude Code Opus 5.5 | Coding Agents | 51 | 74.87 | 45.29 | — | 41.20¢ |
+| 7 | Claude Code Opus 5.5 | Coding Agents | 51 | 75.44 | 45.29 | — | 41.20¢ |
 | 8 | LlamaExtract Agentic | LlamaExtract | 50 | 83.34 | 61.24 | 0.005612 | 3.12¢ |
-| 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 43.89¢ |
+| 9 | Gemini CLI (Gemini 4 Hydrogen) | Coding Agents | 42 | 63.88 | 43.88 | — | 39.50¢ |
 | 10 | Datalab Balanced | Specialized APIs | 40 | 84.80 | 52.03 | 0.04782 | 0.75¢ |
 
 Top 10 of 24 ranked systems — all results in [leaderboard-pro.csv](leaderboard-pro.csv). Scores with no time limit are also available there.
 <!-- PRO_LEADERBOARD:END -->
 
 ### Submitting results
+
+For ExtractBench v1.2, [generate or verify one CSV row](docs/extractbench.md#submitting-results) from a single pipeline’s saved predictions.
 
 Open a PR updating [leaderboard.csv](leaderboard.csv) or [leaderboard-pro.csv](leaderboard-pro.csv), with your pipeline configuration and evaluation reports. Set `include_in_rankings` to `true` or `false` on every row; `false` retains the result in the CSV and excludes it from public rankings. Scores are percentages except for raw AUGRC. Costs are computed by averaging each document's USD per page, with equal weighting given to all documents. Regenerate the tables with `uv run python scripts/update_readme.py`.
 

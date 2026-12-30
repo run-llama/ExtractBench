@@ -90,7 +90,7 @@ The three LlamaExtract leaderboard pipelines select Extract v2.6 with citations 
 
 ## Cost of a full run
 
-Costs use each provider's official listed price. A run's total cost is the sum of its recorded per-document costs; unreported usage leaves that total incomplete. Self-hosted models also incur GPU costs.
+Costs use each provider's official listed price. A run's total cost is the sum of its recorded per-document costs; unreported usage leaves that total incomplete. Self-hosted models also incur GPU costs. When a vLLM run reports only default zero charges, the row generator leaves the cost columns blank.
 
 The leaderboard reports the unweighted mean of each document's cost divided by its page count, overall and within each split. The overall mean pools documents across splits. Use the evaluation reports' recorded totals when budgeting a full run. Per-system rates are in [leaderboard.csv](../leaderboard.csv) (`Cost_Per_Page`, `Cost_Short`, `Cost_Medium`, `Cost_Long`, in dollars per page).
 
@@ -111,7 +111,26 @@ See "Output Structure" under [Configuration](../README.md#configuration) for the
 
 ## Submitting results
 
-Add one row per system to [leaderboard.csv](../leaderboard.csv). Each row carries `Pipeline`, `Reasoning`, `include_in_rankings` (`true` or `false`), value F1 (`Overall`, `Short`, `Medium`, `Long`), precision and recall per split (`P_*`, `R_*`), word- and page-level grounding F1 overall and per split, cost per page overall and per split, and latency per document per split. Then follow the shared steps in [Submitting results](../README.md#submitting-results).
+Generate one [leaderboard.csv](../leaderboard.csv) row from a single pipeline directory. Use either the split JSONL files from [ExtractBench-results](https://huggingface.co/datasets/llamaindex/ExtractBench-results/tree/main/results) or local `<split>/*.result.json` files. Keep `_errors.json` and any `.cost.json` files with the predictions.
+
+```bash
+# Download the shared v1.2 references once.
+uv run extract-bench download --data_dir=data-v1.2 --revision=d56cdd69b8baa247d18b6db592309cdb7e3dadfd
+
+# Print one CSV row for an existing pipeline, or verify it against leaderboard.csv.
+uv run scripts/leaderboard_row.py results/openai_gpt_5_4_nano_extract
+uv run scripts/leaderboard_row.py results/openai_gpt_5_4_nano_extract --check
+
+# For a new pipeline, supply the display name and category.
+uv run scripts/leaderboard_row.py output/my_pipeline \
+  --provider "My Model" --category "Commercial VLM" --reasoning medium
+```
+
+Run the script with `uv run` to use the pinned v1.2 scorer. It makes no inference requests. It requires a prediction or failure receipt for each reference document. A prediction supersedes earlier failures. Remaining failures count as zero for quality and contribute any recorded time and complete charges. The script groups documents by public ID before averaging and pools confidence over returned cells.
+
+The directory name is the pipeline ID. Existing rows supply only display metadata, ranking eligibility and optional fees. Generated metrics retain full float precision. `--check` compares every CSV field exactly. Use `--hidden` to exclude a new row from rankings. For separately priced features included in the saved charges, pass `--grounding-fee` or `--confidence-fee` in USD per page. Pass zero for an included feature. Use `--header` for a standalone CSV.
+
+Insert or replace the row in provider order and follow the [shared submission steps](../README.md#submitting-results).
 
 Inference runs use a three-hour execution limit per document. Job-status polling defaults to three seconds, with backoff for rate limits and transient errors.
 

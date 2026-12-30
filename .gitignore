@@ -225,6 +225,7 @@ data/
 !src/extract_bench/data/
 output/
 results/
-# Pro lives outside data/ so original runs cannot recursively pick it up.
+# Keep pinned references and Pro outside data/ so original runs cannot pick them up.
+/data-v1.2/
 /data-pro/
 /output-pro/

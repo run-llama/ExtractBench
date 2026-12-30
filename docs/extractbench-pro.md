@@ -105,6 +105,16 @@ The leaderboard reports the unweighted mean of each document's cost divided by i
 
 ## Submitting results
 
+Generate the seven rows for one pipeline from its saved predictions. The script reads a local runner directory or a downloaded submission and makes no inference requests.
+
+```bash
+uv run extract-bench download --dataset pro --revision=fdf734a4d241a011bb262948b90cd7fbdf9d9ed7
+uv run scripts/leaderboard_pro.py results/mistral_5_flash_extract
+uv run scripts/leaderboard_pro.py output-pro/my_pipeline --provider "My model" --category "Coding Agents" --header
+```
+
+Use `--check` to compare all seven rows exactly, including both windows. The [shared options](extractbench.md#submitting-results) control metadata, ranking and fees. Every document requires a prediction or failure receipt. For a legacy archive with missing receipts, `--missing-as-failures` explicitly assigns zero credit to absent documents. For these archives, average cost over recorded attempts. Leave cost blank if any recorded attempt has incomplete billing. Latency requires timing for every document in the group.
+
 Add seven rows per system to [leaderboard-pro.csv](../leaderboard-pro.csv): the overall row (`Challenge` = `all`) and one row for each of the six challenges. Each row carries `Pipeline`, `Reasoning`, `include_in_rankings` (`true` or `false`, consistent across all seven rows), `Documents`, `Grounding_Documents`, `Cost_Per_Page`, and both score views:
 
 | Metric | 30-minute limit | No time limit |
