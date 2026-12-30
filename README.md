@@ -60,10 +60,10 @@ All 370 documents in v1.2 have both page and box annotations. Each document cont
 | 3 | Datalab Accurate | Specialized APIs | 97.59 | 97.52 | <u>97.69</u> | 97.93 | 0.0009026 | 1.50¢ |
 | 4 | Extend Operator | Specialized APIs | 97.54 | 97.86 | 96.58 | <u>98.19</u> | 0.008688 | 6.00¢ |
 | 5 | LlamaExtract Agentic | LlamaExtract | 97.41 | 97.27 | 97.66 | 97.79 | 0.007687 | 3.12¢ |
-| 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 6.35¢ |
+| 6 | Reducto Deep Extract | Specialized APIs | 97.20 | 97.41 | 96.94 | 95.82 | 0.01863 | 4.24¢ |
 | 7 | Datalab Balanced | Specialized APIs | 97.16 | 97.21 | 97.20 | 96.33 | 0.01245 | 0.75¢ |
 | 8 | Pulse (Effort) | Specialized APIs | 97.16 | 97.87 | 96.26 | 92.61 | 0.007888 | 10.50¢ |
-| 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.13¢ |
+| 9 | Codex (GPT-6.1 Sol) | Coding Agents | 96.92 | 97.77 | 95.74 | 92.03 | — | 7.08¢ |
 | 10 | Sarvam Extract (Advanced) | Specialized APIs | 96.28 | 96.92 | 95.19 | 93.61 | 0.01689 | 2.50¢ |
 
 Top 10 of 66 ranked systems — all results in [leaderboard.csv](leaderboard.csv).
