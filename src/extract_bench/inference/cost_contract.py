@@ -50,10 +50,11 @@ class CostInfo(TypedDict):
     pricing: NotRequired[Mapping[str, float]]
     input_price_per_1m: NotRequired[float]
     output_price_per_1m: NotRequired[float]
+    cached_input_price_per_1m: NotRequired[float]
 
 
 _CHARGES: Final = (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, RAW_COST_COMPLETE)
-_CONFIG_RATES: Final = ("input_price_per_1m", "output_price_per_1m")
+_CONFIG_RATES: Final = ("input_price_per_1m", "output_price_per_1m", "cached_input_price_per_1m")
 
 
 def cost_info(raw_output: Mapping[str, object]) -> CostInfo:
@@ -74,7 +75,7 @@ def cost_info(raw_output: Mapping[str, object]) -> CostInfo:
 
 
 def with_costs(raw_output: Mapping[str, object], costs: CostInfo) -> dict[str, object]:
-    """Write back only charges and rates. OpenAI stores its rates inside _config."""
+    """Write back only charges and rates. Direct providers store their rates inside _config."""
     output = dict(raw_output)
     output.update((key, value) for key, value in costs.items() if key in _CHARGES or key == "pricing")
     config = raw_output.get("_config")

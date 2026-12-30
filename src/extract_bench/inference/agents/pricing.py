@@ -27,6 +27,7 @@ RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-
 # https://developers.openai.com/api/docs/guides/prompt-caching
 _LONG_CONTEXT_THRESHOLD_TOKENS = 272_000
 _SESSION_TIER = {"gpt-5.4", "gpt-5.5"}
+_REQUEST_TIER_PREFIXES = ("gpt-5.6-", "gpt-6")
 
 
 # USD per million tokens (input, cached input, output); output includes reasoning.
@@ -81,6 +82,11 @@ def claude_plan(model: str) -> PricePlan:
     return PricePlan({"input": base, "output": output, "cached": cached, "write": write, "write_hour": 2 * base})
 
 
+def openai_cache_write_multipliers(model: str) -> tuple[float, float]:
+    """Multipliers on the applicable input rate for 30-minute and 12-hour writes."""
+    return (1.25, 2.5) if model.startswith(_REQUEST_TIER_PREFIXES) else (1.0, 1.0)
+
+
 def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePlan:
     from extract_bench.inference.providers.base import ProviderConfigError
     from extract_bench.utils.model_prices import DEEPSEEK_PEAK_PER_M, GLM_EXTRACT_PRICING_PER_M, OPENAI_STANDARD_PER_M
@@ -97,17 +103,17 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
         table = DEEPSEEK_PEAK_PER_M
     if family not in table:
         raise ProviderConfigError(f"No {provider} pricing for {model}")
-    request_tier = family.startswith(("gpt-5.6-", "gpt-6"))
+    short_write, extended_write = openai_cache_write_multipliers(family)
     base, cached, output = table[family]
     base = float(config.get("input_price_per_1m", base))
     rates = {
         "input": base,
         "cached": float(config.get("cached_input_price_per_1m", cached)),
         "output": float(config.get("output_price_per_1m", output)),
-        "write": float(config.get("cache_write_price_per_1m", base * (1.25 if request_tier else 1))),
+        "write": float(config.get("cache_write_price_per_1m", base * short_write)),
     }
-    if request_tier:
-        rates["write_12h"] = 2.5 * base
+    if family.startswith(_REQUEST_TIER_PREFIXES):
+        rates["write_12h"] = extended_write * base
         return PricePlan(rates, (_LONG_CONTEXT_THRESHOLD_TOKENS, premium_rates(rates)))
     if family in _SESSION_TIER:
         return PricePlan(rates, session_threshold=_LONG_CONTEXT_THRESHOLD_TOKENS)
@@ -118,6 +124,13 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
             (MUSE_THRESHOLD, {"input": long_input, "cached": long_cached, "output": long_output, "write": long_input}),
         )
     return PricePlan(rates)
+
+
+def openai_single_request_rates(model: str, prompt: int, rates: Mapping[str, float]) -> tuple[float, float, float]:
+    """For one-shot extraction the entire session is one request, including cache hits."""
+    if prompt > _LONG_CONTEXT_THRESHOLD_TOKENS and (model in _SESSION_TIER or model.startswith(_REQUEST_TIER_PREFIXES)):
+        rates = premium_rates(rates)
+    return rates["input"], rates["output"], rates["cached"]
 
 
 def premium_rates(rates: Mapping[str, float]) -> dict[str, float]:

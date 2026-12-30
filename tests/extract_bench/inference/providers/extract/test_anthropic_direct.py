@@ -23,7 +23,7 @@ from extract_bench.schemas.product import ProductType
 
 def _pipeline() -> PipelineSpec:
     return PipelineSpec(
-        pipeline_name="anthropic_haiku_4_5_extract_oneshot_structured_output_file",
+        pipeline_name="anthropic_haiku_4_5_extract",
         provider_name="anthropic_extract",
         product_type=ProductType.EXTRACT,
         config={"model": "claude-haiku-4-5-20251001", "additional_properties_false": True},

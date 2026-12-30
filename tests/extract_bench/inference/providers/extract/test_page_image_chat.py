@@ -49,7 +49,7 @@ def test_pdf_rasterization_preserves_every_page_in_order(
     )
     monkeypatch.setattr(provider._client.chat.completions, "create", api)
     provider.run_inference(
-        get_pipeline("kimi_k3_moonshot_extract_oneshot_structured_output_file"),
+        get_pipeline("kimi_k3_extract"),
         InferenceRequest(
             example_id="doc",
             source_file_path=str(pdf),

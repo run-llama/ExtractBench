@@ -57,11 +57,15 @@ Ground truth uses a method matched to each source: adjudicated agreement across 
 
 All 370 v1.2 documents have at least one field with a source box and page (252 Short, 98 Medium, 20 Long). Coverage within a document varies. For example, a field annotated with just a page contributes to page-level grounding F1 only. Omitting all citations on an eligible document earns zero grounding credit.
 
-All 73 submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall. On Oklahoma, the default scorer completes the large owner array using exact sparse matching. Parseur v3 Vision scored 67.84% Value F1 and 0% on both grounding metrics because the submission supplied no citations.
+All submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall.
 
 ## Leaderboard pipelines
 
-The 14 paper baselines and their pipeline names:
+> We’re repairing results for many LLM pipelines. Progress varies by
+> pipeline, and scores may change.
+
+The table lists the current CLI names for the 14 paper baselines. For archived
+predictions, use the exact `Pipeline` ID in [leaderboard.csv](../leaderboard.csv).
 
 | Pipeline name | Name in paper |
 |---------------|---------------|
@@ -73,12 +77,12 @@ The 14 paper baselines and their pipeline names:
 | `datalab_extract_balanced` | Datalab Balanced |
 | `codex_code_extract_gpt_5_5_low` | Codex (GPT-5.5) |
 | `claude_code_extract_opus_4_8` | Claude Code (Opus 4.8) |
-| `qwen3_6_35b_a3b_fp8_vllm_extract_oneshot_structured_output_file` | Qwen3.6 35B (self-hosted) |
-| `gemma4_26b_vllm_extract_oneshot_structured_output_file` | Gemma4 26B (self-hosted) |
+| `qwen3_6_35b_a3b_fp8_vllm_extract` | Qwen3.6 35B (self-hosted) |
+| `gemma4_26b_vllm_extract` | Gemma4 26B (self-hosted) |
 | `nuextract3_extract` | NuExtract3 (self-hosted) |
 | `lift_extract` | Lift Datalab 9B (self-hosted) |
-| `gemini_3_5_flash_extract_oneshot_structured_output_file` | Google Gemini 3.5 Flash |
-| `openai_gpt_5_4_nano_extract_oneshot_structured_output_file` | OpenAI GPT-5.4 Nano |
+| `gemini_3_5_flash_extract` | Google Gemini 3.5 Flash |
+| `openai_gpt_5_4_nano_extract` | OpenAI GPT-5.4 Nano |
 
 The four self-hosted pipelines need an endpoint you run yourself; see [.env.example](../.env.example). Other configurations of the same systems are registered too (`reducto_extract`, `extend_extract`, `codex_code_extract_gpt_5_5_high`, and more). Run `uv run extract-bench pipelines` for the full roster, or see [pipelines.md](pipelines.md).
 

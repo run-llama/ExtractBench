@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -13,8 +12,8 @@ from extract_bench.inference.cost_accounting import preserve_cost_on_error, reco
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
-    RAW_COST_COMPLETE,
     USAGE,
+    CostInfo,
 )
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
@@ -30,7 +29,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     add_additional_properties_false,
     normalize_extract_result,
     page_count,
-    pricing_for_model,
+    reprice_direct_usage,
     require_file_input,
 )
 from extract_bench.inference.providers.extract.input_fitting import fit_input, is_transient
@@ -39,17 +38,7 @@ from extract_bench.inference.providers.registry import register_provider, unavai
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
-
-_GEMINI_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float]] = {
-    "gemini-3-flash": (0.50, 3.00),
-    "gemini-3.1-flash-lite": (0.25, 1.50),
-    "gemini-3.5-flash-lite": (0.30, 2.50),
-    "gemini-3.5-flash": (1.50, 9.00),
-    "gemini-3.6-flash": (1.50, 7.50),
-    "gemini-3.7-flash": (0.75, 3.75),
-    "gemini-3.8-flash": (0.75, 3.75),
-    "gemini-3.1-pro": (2.00, 12.00),
-}
+from extract_bench.utils.gemini_pricing import gemini_request_rates
 
 
 @register_provider("gemini_extract")
@@ -85,12 +74,6 @@ class GeminiDirectExtractProvider(Provider):
         self._max_tokens: int | None = int(max_tokens_cfg) if max_tokens_cfg is not None else None
         self._thinking_level: str | None = self.base_config.get("thinking_level")
 
-        default_input_price_per_1m, default_output_price_per_1m = self._pricing_for_model(self._model)
-        self._input_price_per_1m: float = float(self.base_config.get("input_price_per_1m", default_input_price_per_1m))
-        self._output_price_per_1m: float = float(
-            self.base_config.get("output_price_per_1m", default_output_price_per_1m)
-        )
-
         try:
             from google import genai
             from google.genai import types
@@ -99,10 +82,6 @@ class GeminiDirectExtractProvider(Provider):
 
         self._client = genai.Client(api_key=self._api_key, http_options={"timeout": EXTRACT_HARD_TIMEOUT_S * 1000})
         self._types = types
-
-    @staticmethod
-    def _pricing_for_model(model: str) -> tuple[float, float]:
-        return pricing_for_model(model, _GEMINI_EXTRACT_PRICING_PER_M)
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
@@ -154,20 +133,17 @@ class GeminiDirectExtractProvider(Provider):
         counters = {
             "input_tokens": getattr(meta, "prompt_token_count", None),
             "output_tokens": getattr(meta, "candidates_token_count", None),
+            "cached_input_tokens": getattr(meta, "cached_content_token_count", None),
             "thinking_tokens": getattr(meta, "thoughts_token_count", 0) or 0,
             "total_tokens": getattr(meta, "total_token_count", None),
         }
         return {key: value for key, value in counters.items() if value is not None}
 
-    def _estimate_extract_cost_usd(self, usage: Mapping[str, int]) -> float | None:
-        return (
-            (
-                usage.get("input_tokens", 0) * self._input_price_per_1m
-                + (usage.get("output_tokens", 0) + usage.get("thinking_tokens", 0)) * self._output_price_per_1m
-            )
-            / 1_000_000
-            if "input_tokens" in usage or "output_tokens" in usage
-            else None
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        return reprice_direct_usage(
+            costs,
+            self.base_config,
+            lambda prompt: gemini_request_rates(self._model, prompt),
         )
 
     def _call_api(
@@ -205,20 +181,8 @@ class GeminiDirectExtractProvider(Provider):
         )
 
         usage = self._extract_usage(response)
-        cost_usd = self._estimate_extract_cost_usd(usage)
-        response_id = getattr(response, "response_id", None)
-        accounting = record_response_cost(
-            cost_usd,
-            usage,
-            complete="input_tokens" in usage and "output_tokens" in usage,
-            component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
-        )
-        with preserve_cost_on_error({**accounting, USAGE: usage}):
-            finish_reason = self._finish_reason(response)
-            content = self._extract_text(response)
-            return {
-                **accounting,
-                **parse_model_json(content, finish_reason, usage=usage),
+        raw_output: dict[str, Any] = self.repriced_output(
+            {
                 "model": self._model,
                 USAGE: usage,
                 "_config": {
@@ -228,10 +192,23 @@ class GeminiDirectExtractProvider(Provider):
                     "max_tokens": self._max_tokens,
                     "thinking_level": self._thinking_level,
                     "max_cost_usd": self._max_cost_usd,
-                    "input_price_per_1m": self._input_price_per_1m,
-                    "output_price_per_1m": self._output_price_per_1m,
                 },
             }
+        )
+        response_id = getattr(response, "response_id", None)
+        raw_output.update(
+            record_response_cost(
+                raw_output.get(COST_USD),
+                usage,
+                complete="input_tokens" in usage and "output_tokens" in usage,
+                component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
+            )
+        )
+        with preserve_cost_on_error(raw_output):
+            finish_reason = self._finish_reason(response)
+            content = self._extract_text(response)
+            raw_output.update(parse_model_json(content, finish_reason, usage=usage))
+        return raw_output
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:
@@ -270,12 +247,9 @@ class GeminiDirectExtractProvider(Provider):
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
-        usage = raw_output[USAGE]
-        cost_usd = self._estimate_extract_cost_usd(usage)
-        raw_output[RAW_COST_COMPLETE] = "input_tokens" in usage and "output_tokens" in usage
+        cost_usd = raw_output[COST_USD]
         num_pages = page_count(file_path)
         raw_output["num_pages"] = num_pages
-        raw_output[COST_USD] = cost_usd
         raw_output["cost_exceeded_budget"] = (
             self._max_cost_usd is not None and cost_usd is not None and cost_usd > self._max_cost_usd
         )
