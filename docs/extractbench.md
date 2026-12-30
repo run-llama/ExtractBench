@@ -63,7 +63,9 @@ All 73 submissions use the same 370-document denominator for Value F1 and both g
 
 The table lists the current CLI names for the 14 paper baselines. For archived
 predictions, use the exact `Pipeline` ID in [leaderboard.csv](../leaderboard.csv).
-Some historical submissions used a different output limit and retain their original ID.
+The 18 vLLM submissions use the current short IDs. Their published runs capped
+output at 32,768 tokens (65,536 for GLM-4.6V Flash). The current pipelines use
+the server's available output budget, so reruns can produce longer answers.
 
 | Pipeline name | Name in paper |
 |---------------|---------------|
