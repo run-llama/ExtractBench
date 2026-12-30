@@ -57,7 +57,7 @@ Ground truth uses a method matched to each source: adjudicated agreement across 
 
 All 370 v1.2 documents have at least one field with a source box and page (252 Short, 98 Medium, 20 Long). Coverage within a document varies. For example, a field annotated with just a page contributes to page-level grounding F1 only. Omitting all citations on an eligible document earns zero grounding credit.
 
-All 73 submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall. On Oklahoma, the default scorer completes the large owner array using exact sparse matching. Parseur v3 Vision scored 67.84% Value F1 and 0% on both grounding metrics because the submission supplied no citations.
+All submissions use the same 370-document denominator for Value F1 and both grounding metrics. Each document has equal weight within its split and overall. On Oklahoma, the default scorer completes the large owner array using exact sparse matching. Parseur v3 Vision scored 67.84% Value F1 and 0% on both grounding metrics because the submission supplied no citations.
 
 ## Leaderboard pipelines
 
@@ -66,6 +66,15 @@ predictions, use the exact `Pipeline` ID in [leaderboard.csv](../leaderboard.csv
 The 18 vLLM submissions use the current short IDs. Their published runs capped
 output at 32,768 tokens (65,536 for GLM-4.6V Flash). The current pipelines use
 the server's available output budget, so reruns can produce longer answers.
+
+The [archived DeepSeek V4.1 Flash and Kimi K3 results](https://huggingface.co/datasets/llamaindex/ExtractBench-results/tree/829e48c66b27377e94f1caa6917c396f8f068ecc/results)
+were removed from the leaderboard because the current pipelines cannot reproduce
+those runs. DeepSeek used page images with thinking off. The current pipeline
+sends PDFs with thinking on. Kimi ran on Fireworks and now uses Moonshot.
+
+Gemini 3.5 Flash remains in the CSV as `gemini_3_5_flash_extract`, excluded from
+[rankings](https://github.com/run-llama/ExtractBench/pull/243). Seven answers
+hit an artificial output limit, and the original checkpoint is unavailable.
 
 | Pipeline name | Name in paper |
 |---------------|---------------|
