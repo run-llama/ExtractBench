@@ -13,12 +13,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from extract_bench.inference.agents.pricing import token_cost
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, chat_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
+    RAW_COST_COMPLETE,
     USAGE,
+    CostInfo,
 )
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
@@ -261,12 +264,7 @@ class PiExtractProvider(CodingAgentProvider):
             "input": ["text", "image"] if self._enable_vision else ["text"],
             "contextWindow": self._context_window,
             "maxTokens": self._max_tokens,
-            "cost": {
-                "input": self._input_price_per_1m,
-                "output": self._output_price_per_1m,
-                "cacheRead": self._cache_read_price_per_1m,
-                "cacheWrite": 0,
-            },
+            "cost": self._model_rates(),
         }
         if self._reasoning_effort is not None:
             model_entry["samplingParams"] = {"reasoning_effort": self._reasoning_effort}
@@ -337,6 +335,47 @@ class PiExtractProvider(CodingAgentProvider):
         if not isinstance(data, dict):
             raise ProviderPermanentError(f"pi_extract: final output must be a JSON object, got {type(data).__name__}.")
         return data
+
+    def _model_rates(self) -> dict[str, float]:
+        return {
+            "input": self._input_price_per_1m,
+            "output": self._output_price_per_1m,
+            "cacheRead": self._cache_read_price_per_1m,
+            "cacheWrite": 0.0,
+        }
+
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        """Reprice legacy Pi estimates. Metered runs require their per-request proxy journal."""
+        usage = costs[USAGE]
+        if (
+            costs["has_proxy"]
+            or not costs["usage_observed"]
+            or costs.get(RAW_COST_COMPLETE) is False
+            or usage is None
+            or "input_tokens" not in usage
+            or "output_tokens" not in usage
+        ):
+            return costs
+
+        # Pi's OpenAI-completions adapter removes cache reads and writes from input.
+        # Output already includes reasoning. All turns use the same models.json rates.
+        tokens = {
+            "input": usage["input_tokens"],
+            "output": usage["output_tokens"],
+            "cacheRead": usage.get("cached_input_tokens", 0),
+            "cacheWrite": usage.get("cache_write_tokens", 0),
+        }
+        if any(type(count) is not int or count < 0 for count in tokens.values()):
+            return costs
+        total = sum(tokens.values())
+        if total == 0 or usage.get("total_tokens", total) != total:
+            return costs
+
+        estimate = float(token_cost(tokens, self._model_rates()))
+        costs[COST_USD] = estimate
+        costs[COST_PER_PAGE_USD] = estimate / costs["num_pages"] if costs["num_pages"] > 0 else None
+        costs["pricing"] = self._pricing_snapshot()
+        return costs
 
     def _pricing_snapshot(self) -> dict[str, Any]:
         return {

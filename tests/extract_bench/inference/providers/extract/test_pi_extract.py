@@ -192,6 +192,50 @@ def _spec(config: dict[str, Any]) -> PipelineSpec:
     )
 
 
+def test_reprice_pi_counts_cache_reads_separately_and_reasoning_only_once() -> None:
+    provider = _provider(input_price_per_1m=1.5, output_price_per_1m=7.5, cache_read_price_per_1m=0.15)
+    summary = summarize_pi_events(
+        [
+            _assistant_message_end(input=100, cacheRead=900, output=20, reasoning=5, totalTokens=1020),
+            _assistant_message_end(input=50, cacheRead=0, cacheWrite=10, output=30, totalTokens=90),
+        ]
+    )
+    saved = {
+        "usage": summary.usage,
+        "num_pages": 4,
+        "cost_usd": summary.cost["total"],
+        "_pi_cost_breakdown": summary.cost,
+    }
+
+    revised = provider.repriced_output(saved)
+
+    expected = (150 * 1.5 + 900 * 0.15 + 50 * 7.5) / 1e6
+    assert revised["cost_usd"] == pytest.approx(expected)
+    assert revised["cost_per_page_usd"] == pytest.approx(expected / 4)
+    assert revised["pricing"]["cache_read_price_per_1m"] == 0.15
+    assert revised["_pi_cost_breakdown"] == saved["_pi_cost_breakdown"]
+    assert saved["cost_usd"] == pytest.approx(0.001105 * 2)
+    assert provider.repriced_output(revised) == revised
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"proxy": {"observed_usd": 0.30}},
+        {"_cost_complete": False},
+        {"_cost_usage_observed": False},
+        {"usage": None},
+        {"usage": {"input_tokens": 10}},
+        {"usage": {"input_tokens": 0, "output_tokens": 0}},
+        {"usage": {"input_tokens": 5, "cached_input_tokens": -1, "output_tokens": 3}},
+        {"usage": {"input_tokens": 5, "output_tokens": 3, "total_tokens": 20}},
+    ],
+)
+def test_pi_repricing_preserves_metered_bills_and_incomplete_usage(fields: dict[str, Any]) -> None:
+    saved = {"cost_usd": 0.30, "usage": {"input_tokens": 10, "output_tokens": 5}, **fields}
+    assert _provider().repriced_output(saved) == saved
+
+
 def test_missing_pi_turn_cost_keeps_other_turns_but_marks_cli_incomplete() -> None:
     missing = json.loads(_assistant_message_end())
     del missing["message"]["usage"]["cost"]
