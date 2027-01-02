@@ -536,6 +536,11 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
             )
         )
 
+    # MindCaten extraction API (REST API: a job started with the PDF and the schema, then polled;
+    # a page for every delivered value, a box and the quoted text where the API has them; cost from the
+    # job's reported usage).
+    register_fn(_pipeline_spec(pipeline_name="mindcaten_extract", provider_name="mindcaten"))
+
     # Sarvam Extract (REST API: a job started with the file, then polled), one pipeline per mode.
     # price_per_page_usd is the list price per processed page (Basic Rs 1, Advanced Rs 2.50;
     # about $10 and $25 per 1,000 pages at Rs 95/USD).
