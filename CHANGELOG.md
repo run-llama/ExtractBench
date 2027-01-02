@@ -30,7 +30,7 @@ Notable changes to `llama-extract-bench`. This project follows
 
 ### Fixed
 
-- `match_by` row keys keep every digit of a numeric cell. Previously, numbers that matched in their first six significant digits, such as the CUSIPs `464287200` and `464287465`, were treated as the same row and paired in order. Equal numbers written differently, such as `100` and `"100.00"`, still match. Rescore saved outputs before comparing with older reports.
+- Fixed numeric `match_by` keys in auxiliary metrics. Rounding to six significant digits could pair distinct IDs such as the CUSIPs `464287200` and `464287465`. Equivalent forms such as `100` and `"100.00"` or `0` and `-0.0` now share a key. Rescore saved outputs when comparing affected auxiliary metrics across versions. Value F1 is unchanged.
 
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 

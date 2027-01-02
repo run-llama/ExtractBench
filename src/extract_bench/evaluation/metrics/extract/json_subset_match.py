@@ -302,6 +302,8 @@ _ASSIGNMENT_MAX_PAIRS = 250_000
 
 def _exact_number_text(number: Decimal) -> str:
     """Write a number out in full, without trailing decimal zeros."""
+    if number.is_zero():
+        return "0"
     # Decimal.normalize() would round to 28 digits.
     text = format(number, "f")
     return text.rstrip("0").rstrip(".") if "." in text else text

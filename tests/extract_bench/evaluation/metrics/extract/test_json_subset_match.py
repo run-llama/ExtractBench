@@ -397,6 +397,7 @@ def test_declared_identity_distinguishes_long_numeric_ids() -> None:
 
 def test_identity_cell_key_equates_equal_numbers_written_differently() -> None:
     key = json_subset_match._identity_cell_key
+    assert key(0) == key(-0.0) == key("-0.00")
     assert key(100) == key("100.00") == key(100.0) == key("100.") == key("+100")
     assert key("1,000") == key(1000) == key(1000.0)
     assert key(0.1) == key("0.10")
