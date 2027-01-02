@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from extract_bench.inference.agents.pricing import Meter, codex_plan
+from extract_bench.inference.agents.meter import Meter
+from extract_bench.utils.model_prices import codex_plan
 
 pytest.importorskip("pypdf", reason="dev and runners extras required; run: uv sync --extra dev --extra runners")
 

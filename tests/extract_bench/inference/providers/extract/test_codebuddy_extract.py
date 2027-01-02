@@ -10,7 +10,7 @@ import pytest
 
 pytest.importorskip("pypdf", reason="dev and runners extras required")
 
-from extract_bench.inference.agents.pricing import Meter, chat_plan
+from extract_bench.inference.agents.meter import Meter
 from extract_bench.inference.cost_contract import COST_USD, RAW_COST_COMPLETE
 from extract_bench.inference.pipelines import get_pipeline
 from extract_bench.inference.providers.base import (
@@ -28,6 +28,7 @@ from extract_bench.inference.providers.registry import create_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import chat_plan
 
 _BASE_CONFIG = {
     "model": "hy4-flash",

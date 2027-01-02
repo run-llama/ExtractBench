@@ -78,7 +78,7 @@ For a new CLI, follow the [CodeBuddy provider](../src/extract_bench/inference/pr
 3. Use [`IsolatedAgent`](../src/extract_bench/inference/agents/runtime.py)
    and point the CLI at the proxy’s `BASE_URL` with a placeholder key. Route
    subagent calls through the same proxy. Collect only named regular files.
-4. Define prices in [pricing.py](../src/extract_bench/inference/agents/pricing.py).
+4. Define prices in [model_prices.py](../src/extract_bench/utils/model_prices.py).
    Pass the CLI estimate to `agent.ledger.report` for comparison. Use
    `journal_bill(..., reprice=plan)` to apply one replacement plan to all
    calls offline, including helper models.

@@ -36,7 +36,6 @@ from urllib.parse import urlsplit
 from openai import OpenAI
 
 from extract_bench.data.pdf_preflight import FIFTY_MB
-from extract_bench.inference.agents.pricing import openai_cache_write_multipliers, openai_single_request_rates
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
     COST_USD,
@@ -67,7 +66,12 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.model_prices import OPENAI_RESPONSES_PER_M, OPENAI_STANDARD_PER_M
+from extract_bench.utils.model_prices import (
+    OPENAI_RESPONSES_PER_M,
+    OPENAI_STANDARD_PER_M,
+    openai_cache_write_multipliers,
+    openai_single_request_rates,
+)
 
 logger = logging.getLogger(__name__)
 

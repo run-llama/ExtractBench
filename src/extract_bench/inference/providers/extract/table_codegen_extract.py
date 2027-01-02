@@ -62,7 +62,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.gemini_pricing import (
+from extract_bench.utils.model_prices import (
     GEMINI_PRICING_PER_MILLION,
     gemini_context_cache_pricing_per_million,
 )
@@ -72,7 +72,7 @@ from .table_codegen import Document, ItemsDocument, generate_extractor
 logger = logging.getLogger(__name__)
 
 # USD per 1M tokens (input, output). Configurable via base_config["pricing"].
-# Gemini rates come from the canonical in-repo table (utils.gemini_pricing) — do
+# Gemini rates come from the canonical in-repo table (utils.model_prices) — do
 # not duplicate the numbers here so the two paths can't drift.
 _PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "claude-sonnet-4-6": (3.0, 15.0),

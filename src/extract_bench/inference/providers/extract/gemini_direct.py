@@ -38,7 +38,7 @@ from extract_bench.inference.providers.registry import register_provider, unavai
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.gemini_pricing import gemini_request_rates
+from extract_bench.utils.model_prices import gemini_request_rates
 
 
 @register_provider("gemini_extract")
