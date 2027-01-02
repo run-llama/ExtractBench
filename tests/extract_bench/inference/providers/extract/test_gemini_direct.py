@@ -186,10 +186,17 @@ def test_missing_page_counter_preserves_paid_pdf_prediction(
 
 
 @pytest.mark.parametrize(
-    "prompt,expected",
-    [(200_000, 0.3856), (200_001, 0.769404)],
+    ("pipeline_name", "prompt", "expected"),
+    [
+        ("gemini_3_1_pro_extract", 200_000, 0.3856),
+        ("gemini_3_1_pro_extract", 200_001, 0.769404),
+        ("gemini_3_6_flash_extract", 20_000, 0.01875),
+        ("gemini_3_7_flash_extract", 20_000, 0.01875),
+        ("gemini_3_8_flash_extract", 20_000, 0.01875),
+    ],
 )
-def test_pro_tier_prices_full_prompt_and_thinking_on_live_and_saved_results(
+def test_list_price_includes_cached_input_and_thinking_on_live_and_saved_results(
+    pipeline_name: str,
     prompt: int,
     expected: float,
     monkeypatch: pytest.MonkeyPatch,
@@ -200,11 +207,10 @@ def test_pro_tier_prices_full_prompt_and_thinking_on_live_and_saved_results(
     response.usage_metadata.cached_content_token_count = 10_000
     response.usage_metadata.total_token_count = prompt + 300
     _patch_client(monkeypatch, _FakeModels(response))
-    pipeline = get_pipeline("gemini_3_1_pro_extract")
+    pipeline = get_pipeline(pipeline_name)
     provider = gemini_direct.GeminiDirectExtractProvider(pipeline.provider_name, {**pipeline.config, "api_key": "test"})
     image = tmp_path / "document.png"
     image.write_bytes(b"image")
     raw = provider.run_inference(pipeline, _request(str(image))).raw_output
     assert raw["cost_usd"] == pytest.approx(expected)
-    assert raw["_config"]["output_price_per_1m"] == (18 if prompt > 200_000 else 12)
     assert provider.repriced_output({**raw, "cost_usd": 0}) == raw

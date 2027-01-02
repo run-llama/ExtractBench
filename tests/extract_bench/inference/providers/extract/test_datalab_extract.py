@@ -10,7 +10,6 @@ from extract_bench.inference.providers.extract.datalab import (
     _attach_datalab_extract_pricing,
     _build_block_lookup,
     _build_field_citations,
-    _promote_api_cost_breakdown,
     _strip_citation_and_score_keys,
 )
 from extract_bench.test_cases.schema import ExtractFieldTestRule, FieldEvidence
@@ -69,36 +68,15 @@ def test_meta_sidecar_recovers_citation_and_verification() -> None:
     assert citations[0].confidence == 1.0
 
 
-@pytest.mark.parametrize(
-    ("parse_mode", "extraction_mode", "expected_cost_per_page"),
-    [
-        ("fast", "fast", 0.010),
-        ("accurate", "balanced", 0.025),
-        ("accurate", "accurate", 0.030),
-    ],
-)
-def test_explicit_parse_pricing_includes_extraction_cost(
-    parse_mode: str,
-    extraction_mode: str,
-    expected_cost_per_page: float,
-) -> None:
-    raw_output: dict[str, object] = {}
-    _attach_datalab_extract_pricing(raw_output, page_count=10, parse_mode=parse_mode, extraction_mode=extraction_mode)
-
-    assert raw_output["cost_per_page_usd"] == pytest.approx(expected_cost_per_page)
-    assert raw_output["cost_usd"] == pytest.approx(expected_cost_per_page * 10)
-
-
-def test_api_cost_takes_precedence_over_base_rate() -> None:
+def test_api_list_cost_takes_precedence_over_discounted_charge_and_estimate() -> None:
     raw_output: dict[str, object] = {
         "page_count": 7,
         "cost_breakdown": {"final_cost_cents": 48.0, "list_cost_cents": 50.0},
     }
-    _attach_datalab_extract_pricing(raw_output, page_count=7, parse_mode="accurate", extraction_mode="accurate")
-    _promote_api_cost_breakdown(raw_output)
+    _attach_datalab_extract_pricing(raw_output, page_count=7, extraction_mode="accurate")
 
-    assert raw_output["cost_usd"] == pytest.approx(0.48)
-    assert raw_output["cost_per_page_usd"] == pytest.approx(0.48 / 7)
+    assert raw_output["cost_usd"] == pytest.approx(0.50)
+    assert raw_output["cost_per_page_usd"] == pytest.approx(0.50 / 7)
 
 
 def test_unresolved_block_id_does_not_claim_page_one() -> None:

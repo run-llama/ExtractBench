@@ -5,13 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-# Gemini pricing: USD per million tokens (input, output).
+# Standard global rates in USD per million tokens (input, output).
 # Thinking tokens are billed at the output token rate.
-# Source: https://ai.google.dev/gemini-api/docs/pricing (2026-03-25)
+# https://cloud.google.com/model-garden/pricing
 GEMINI_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
     # model-prefix: (input_per_M, output_per_M)
-    "gemini-3.8-flash": (0.75, 3.75),
-    "gemini-3.7-flash": (0.75, 3.75),
+    "gemini-3.8-flash": (1.50, 7.50),
+    "gemini-3.7-flash": (1.50, 7.50),
     "gemini-3.6-flash": (1.50, 7.50),
     "gemini-3.5-flash": (1.50, 9.00),
     "gemini-3-flash": (0.50, 3.00),
@@ -30,14 +30,10 @@ GEMINI_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
 }
 
 # Gemini context caching pricing: USD per million tokens / per million token-hours.
-# Source: https://ai.google.dev/gemini-api/docs/pricing (2026-04-05)
-# NOTE: gemini-3.5-flash cache-hit (0.15) follows the table's consistent 0.1x-input
-# convention (every flash entry below: cache_hit == 0.1 x input rate); confirm against
-# the published cache pricing if billing exactness on cached tokens matters.
 GEMINI_CONTEXT_CACHE_PRICING_PER_MILLION: dict[str, tuple[float, float]] = {
     # model-prefix: (cache_hit_per_M, storage_per_M_token_hour)
-    "gemini-3.8-flash": (0.075, 0.50),
-    "gemini-3.7-flash": (0.075, 0.50),
+    "gemini-3.8-flash": (0.15, 1.00),
+    "gemini-3.7-flash": (0.15, 1.00),
     "gemini-3.6-flash": (0.15, 1.00),
     "gemini-3.5-flash": (0.15, 1.00),
     "gemini-3-flash": (0.05, 1.00),
