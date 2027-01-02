@@ -54,10 +54,8 @@ from extract_bench.schemas.pipeline_io import (
 )
 from extract_bench.schemas.product import ProductType
 
-# US list rates include parsing. The API ignores parse mode.
+# US list rates include parsing.
 # https://www.datalab.to/pricing
-# https://docs.datalab.to/docs/recipes/structured-extraction/eu-and-legacy
-DATALAB_PARSE_MODES = ("fast", "balanced", "accurate")
 DATALAB_EXTRACT_COST_PER_PAGE_USD = {
     "fast": 0.002,
     "balanced": 0.0075,
@@ -124,8 +122,6 @@ class DatalabExtractProvider(Provider):
         :param provider_name: Name of the provider
         :param base_config: Optional configuration with:
             - ``api_key``: Datalab API key (defaults to DATALAB_API_KEY env var)
-            - ``parse_mode``: Document parse mode — ``fast`` / ``balanced`` /
-              ``accurate``. Omit to use Datalab’s default; ``mode`` is a legacy alias.
             - ``extraction_mode``: ``fast``, ``balanced`` or ``accurate``.
               All three modes return inline field confidence.
             - ``max_pages``: Maximum number of pages to process (optional).
@@ -148,11 +144,6 @@ class DatalabExtractProvider(Provider):
 
         self._api_key = api_key
         self._extraction_mode = self.base_config.get("extraction_mode")
-        self._parse_mode = self.base_config.get("parse_mode", self.base_config.get("mode"))
-        if self._parse_mode is not None and self._parse_mode not in DATALAB_PARSE_MODES:
-            raise ProviderConfigError(
-                f"Unsupported Datalab parse mode: {self._parse_mode!r}. Expected one of {sorted(DATALAB_PARSE_MODES)}."
-            )
         if self._extraction_mode is not None and self._extraction_mode not in DATALAB_EXTRACT_COST_PER_PAGE_USD:
             raise ProviderConfigError(
                 f"Unsupported Datalab extraction mode: {self._extraction_mode!r}. "
@@ -177,7 +168,6 @@ class DatalabExtractProvider(Provider):
             options = ExtractOptions(
                 page_schema=json.dumps(_fast_request_schema(schema) if self._extraction_mode == "fast" else schema),
                 citation_granularity="phrase",
-                mode=self._parse_mode,
                 output_format=self._output_format,
                 save_checkpoint=self._save_checkpoint,
                 skip_cache=self._skip_cache,
@@ -218,8 +208,6 @@ class DatalabExtractProvider(Provider):
             )
             raw_response["extraction_latency_ms"] = extraction_latency_ms
             raw_response["_config"] = {
-                "mode": self._parse_mode,
-                "parse_mode": self._parse_mode,
                 "citation_granularity": options.citation_granularity,
                 "extraction_mode": self._extraction_mode,
                 "max_pages": self._max_pages,
