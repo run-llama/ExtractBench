@@ -27,20 +27,18 @@ from extract_bench.inference.providers.extract import datalab
 
 
 @pytest.mark.parametrize(
-    ("mode", "parse_mode", "billed_cents", "expected_cost"),
+    ("mode", "billed_cents", "expected_cost"),
     [
-        ("fast", None, 0.15, 0.002),
-        ("balanced", None, 0.5625, 0.0075),
-        ("accurate", None, 1.125, 0.015),
-        ("balanced", "fast", 0.5625, 0.0075),
-        ("balanced", None, None, 0.0075),
+        ("fast", 0.15, 0.002),
+        ("balanced", 0.5625, 0.0075),
+        ("accurate", 1.125, 0.015),
+        ("balanced", None, 0.0075),
     ],
 )
 def test_completed_extraction_returns_inline_scores_without_extra_requests(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     mode: str,
-    parse_mode: str | None,
     billed_cents: float | None,
     expected_cost: float,
 ) -> None:
@@ -74,10 +72,6 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
             submitted_schemas.append(json.loads(form["page_schema"]))
             assert form["extraction_mode"] == pipeline.config["extraction_mode"]
             assert form["citation_granularity"] == "phrase"
-            if parse_mode is not None:
-                assert form["mode"] == parse_mode
-            else:
-                assert "mode" not in form
             calls["submit"] += 1
             return web.json_response({"success": True, "request_id": "job", "request_check_url": "/api/v1/extract/job"})
 
@@ -112,7 +106,7 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
         source = tmp_path / "doc.pdf"
         source.write_bytes(b"%PDF-1.4 local test")
         pipeline = get_pipeline(f"datalab_extract_{mode}")
-        config = {**pipeline.config, "api_key": "local-test", "poll_interval": 0.001, "parse_mode": parse_mode}
+        config = {**pipeline.config, "api_key": "local-test", "poll_interval": 0.001}
         provider = datalab.DatalabExtractProvider("datalab_extract", config)
         try:
             with budget.activate():
