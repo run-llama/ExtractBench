@@ -27,14 +27,13 @@ from extract_bench.inference.providers.extract import datalab
 
 
 @pytest.mark.parametrize(
-    ("mode", "parse_mode", "billed_cents"),
+    ("mode", "parse_mode", "billed_cents", "expected_cost"),
     [
-        ("fast", None, 1.7),
-        ("balanced", None, 1.7),
-        ("accurate", None, 1.7),
-        ("balanced", "fast", 1.7),
-        ("balanced", None, None),
-        ("turbo", None, None),
+        ("fast", None, 0.15, 0.002),
+        ("balanced", None, 0.5625, 0.0075),
+        ("accurate", None, 1.125, 0.015),
+        ("balanced", "fast", 0.5625, 0.0075),
+        ("balanced", None, None, 0.0075),
     ],
 )
 def test_completed_extraction_returns_inline_scores_without_extra_requests(
@@ -43,6 +42,7 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
     mode: str,
     parse_mode: str | None,
     billed_cents: float | None,
+    expected_cost: float,
 ) -> None:
     async def run() -> None:
         schema = {
@@ -67,9 +67,7 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
         clock = {"now": 0.0}
         monkeypatch.setattr(datalab, "time", SimpleNamespace(perf_counter=lambda: clock["now"]))
         budget = ExecutionBudget(30)
-        payload: dict = {"total": 10}
-        if mode != "turbo":
-            payload["total_meta"] = {"confidence": 0.8123}
+        payload = {"total": 10, "total_meta": {"confidence": 0.8123}}
 
         async def submit(request: web.Request) -> web.Response:
             form = await request.post()
@@ -127,21 +125,12 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
             assert result["_config"]["citation_granularity"] == "phrase"
             assert calls == {"submit": 1, "poll": 1}
             assert result["extraction_latency_ms"] == 2000
-            if mode == "turbo":
-                assert result["parse_cost_usd"] == 0
-                assert result[COST_USD] == pytest.approx(0.006)
-            elif billed_cents is None:
-                assert COST_USD not in result
-            else:
-                assert result[COST_USD] == pytest.approx(0.017)
-                assert result[COST_PER_PAGE_USD] == pytest.approx(0.017)
-            if mode != "turbo" and parse_mode is None:
-                assert "datalab_pricing" not in result
+            assert result[COST_USD] == pytest.approx(expected_cost)
+            assert result[COST_PER_PAGE_USD] == pytest.approx(expected_cost)
             extracted = json.loads(result["extraction_schema_json"])
             assert datalab._strip_citation_and_score_keys(extracted) == {"total": 10}
             citations = datalab._build_field_citations(extracted, {})
-            expected_scores = [] if mode == "turbo" else [("total", 0.8123)]
-            assert [(c.field_path, c.confidence) for c in citations] == expected_scores
+            assert [(c.field_path, c.confidence) for c in citations] == [("total", 0.8123)]
         finally:
             await runner.cleanup()
 
@@ -182,7 +171,11 @@ def test_missing_request_ids_do_not_merge_separate_extraction_charges(monkeypatc
             return None
 
         async def extract(self, *args: object, **kwargs: object) -> ConversionResult:
-            return ConversionResult(success=True, output_format="json", cost_breakdown={"final_cost_cents": 2})
+            return ConversionResult(
+                success=True,
+                output_format="json",
+                cost_breakdown={"list_cost_cents": 2, "final_cost_cents": 1.5},
+            )
 
     monkeypatch.setattr(datalab, "AsyncDatalabClient", lambda **kwargs: Client())
     monkeypatch.setattr(datalab, "_read_pdf_page_count", lambda path: 1)

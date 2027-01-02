@@ -550,7 +550,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
 
     # Bypass Datalab's server cache: a cached result returns at once and bills
     # $0, so a rerun would report neither the real cost nor the real latency.
-    for _extraction_mode in ("turbo", "fast", "balanced", "accurate"):
+    for _extraction_mode in ("fast", "balanced", "accurate"):
         register_fn(
             _pipeline_spec(
                 pipeline_name=f"datalab_extract_{_extraction_mode}",

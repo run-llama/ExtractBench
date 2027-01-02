@@ -77,7 +77,6 @@ uv run extract-bench run <pipeline_name>
 | `landingai_ade_v2_extract` | LandingAI ADE v2 | DPT-3 Pro parse (`dpt-3-pro-20261111`) and v2 extract (`extract-20261111`) as async jobs at the standard tier; word-level citations from extraction ranges (atomic grounding) (`LANDING_AI_API_KEY`) |
 | `parseur_extract_v3_vision` | Parseur | AI Vision engine v3; no citations (`PARSEUR_API_KEY`) |
 | `parseur_extract_v4` | Parseur | AI engine v4, with citations enabled (FieldLocations) (`PARSEUR_API_KEY`) |
-| `datalab_extract_turbo` | Datalab Turbo | Image-only extraction; no parsing, citations, or confidence scores |
 | `datalab_extract_fast` | Datalab Lumen Extract Flash | Fast mode with source citations and inline per-field confidence from 0 to 1 |
 | `datalab_extract_balanced` | Datalab Lumen Extract | Balanced mode with source citations and inline per-field confidence from 0 to 1 |
 | `datalab_extract_accurate` | Datalab Lumen Extract | Accurate mode with source citations and inline per-field confidence from 0 to 1 |

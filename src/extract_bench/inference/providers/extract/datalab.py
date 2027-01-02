@@ -54,16 +54,14 @@ from extract_bench.schemas.pipeline_io import (
 )
 from extract_bench.schemas.product import ProductType
 
-DATALAB_PARSE_COST_PER_PAGE_USD = {
-    "fast": 0.004,
-    "balanced": 0.004,
-    "accurate": 0.01,
-}
+# US list rates include parsing. The API ignores parse mode.
+# https://www.datalab.to/pricing
+# https://docs.datalab.to/docs/recipes/structured-extraction/eu-and-legacy
+DATALAB_PARSE_MODES = ("fast", "balanced", "accurate")
 DATALAB_EXTRACT_COST_PER_PAGE_USD = {
-    "turbo": 0.006,
-    "fast": 0.006,
-    "balanced": 0.015,
-    "accurate": 0.02,
+    "fast": 0.002,
+    "balanced": 0.0075,
+    "accurate": 0.015,
 }
 
 
@@ -128,9 +126,8 @@ class DatalabExtractProvider(Provider):
             - ``api_key``: Datalab API key (defaults to DATALAB_API_KEY env var)
             - ``parse_mode``: Document parse mode — ``fast`` / ``balanced`` /
               ``accurate``. Omit to use Datalab’s default; ``mode`` is a legacy alias.
-            - ``extraction_mode``: Extraction mode — ``turbo`` / ``fast`` / ``balanced`` /
-              ``accurate``. Turbo skips parsing and returns no citations or scores.
-              Fast, balanced and accurate return inline field confidence.
+            - ``extraction_mode``: ``fast``, ``balanced`` or ``accurate``.
+              All three modes return inline field confidence.
             - ``max_pages``: Maximum number of pages to process (optional).
             - ``page_range``: Comma-separated page ranges (e.g. ``"0-2,4"``).
             - ``output_format``: Conversion output format the extract endpoint
@@ -151,15 +148,10 @@ class DatalabExtractProvider(Provider):
 
         self._api_key = api_key
         self._extraction_mode = self.base_config.get("extraction_mode")
-        self._parse_mode = (
-            None
-            if self._extraction_mode == "turbo"
-            else self.base_config.get("parse_mode", self.base_config.get("mode"))
-        )
-        if self._parse_mode is not None and self._parse_mode not in DATALAB_PARSE_COST_PER_PAGE_USD:
+        self._parse_mode = self.base_config.get("parse_mode", self.base_config.get("mode"))
+        if self._parse_mode is not None and self._parse_mode not in DATALAB_PARSE_MODES:
             raise ProviderConfigError(
-                f"Unsupported Datalab parse mode: {self._parse_mode!r}. "
-                f"Expected one of {sorted(DATALAB_PARSE_COST_PER_PAGE_USD)}."
+                f"Unsupported Datalab parse mode: {self._parse_mode!r}. Expected one of {sorted(DATALAB_PARSE_MODES)}."
             )
         if self._extraction_mode is not None and self._extraction_mode not in DATALAB_EXTRACT_COST_PER_PAGE_USD:
             raise ProviderConfigError(
@@ -212,13 +204,11 @@ class DatalabExtractProvider(Provider):
             page_count = _coerce_positive_page_count(raw_response.get("page_count")) or pdf_page_count
             if page_count is not None:
                 raw_response["page_count"] = page_count
-            if self._extraction_mode is not None:
-                _attach_datalab_extract_pricing(
-                    raw_response,
-                    page_count=page_count,
-                    parse_mode=self._parse_mode,
-                    extraction_mode=self._extraction_mode,
-                )
+            _attach_datalab_extract_pricing(
+                raw_response,
+                page_count=page_count,
+                extraction_mode=self._extraction_mode,
+            )
             self._record_cost(raw_response)
             emit_provider_event(
                 "stage.completed",
@@ -265,7 +255,6 @@ class DatalabExtractProvider(Provider):
 
     @staticmethod
     def _record_cost(raw_response: dict[str, Any]) -> None:
-        _promote_api_cost_breakdown(raw_response)
         cost = raw_response.get(COST_USD)
         raw_response[RAW_COST_COMPLETE] = cost is not None
         if cost is not None:
@@ -382,56 +371,31 @@ def _attach_datalab_extract_pricing(
     raw_output: dict[str, Any],
     *,
     page_count: int | None,
-    parse_mode: str | None,
-    extraction_mode: str,
+    extraction_mode: str | None,
 ) -> None:
-    if page_count is None or page_count <= 0:
+    # Some receipts include only final_cost_cents, which can reflect an
+    # account discount. Preserve the receipt and price those pages locally.
+    breakdown = raw_output.get("cost_breakdown")
+    list_cents = breakdown.get("list_cost_cents") if isinstance(breakdown, Mapping) else None
+    if isinstance(list_cents, (int, float)):
+        raw_output[COST_USD] = list_cents / 100
+        if page_count is not None and page_count > 0:
+            raw_output[COST_PER_PAGE_USD] = raw_output[COST_USD] / page_count
         return
 
-    if extraction_mode == "turbo":
-        parse_cost_per_page = 0.0
-    else:
-        if parse_mode is None:
-            # Server-selected parsing has no local rate assumption. Use the
-            # reported cost breakdown; missing billing data stays unknown.
-            return
-        parse_cost_per_page = DATALAB_PARSE_COST_PER_PAGE_USD[parse_mode]
-    extract_cost_per_page = DATALAB_EXTRACT_COST_PER_PAGE_USD[extraction_mode]
-    parse_cost = parse_cost_per_page * page_count
-    extract_cost = extract_cost_per_page * page_count
-    total_cost = parse_cost + extract_cost
+    if page_count is None or page_count <= 0 or extraction_mode is None:
+        return
 
-    raw_output.setdefault("page_count", page_count)
-    raw_output[PARSE_COST_USD] = parse_cost
-    raw_output[EXTRACT_COST_USD] = extract_cost
-    raw_output[COST_USD] = total_cost
-    raw_output[COST_PER_PAGE_USD] = total_cost / page_count
+    rate = DATALAB_EXTRACT_COST_PER_PAGE_USD[extraction_mode]
+    raw_output[PARSE_COST_USD] = 0.0
+    raw_output[EXTRACT_COST_USD] = rate * page_count
+    raw_output[COST_USD] = raw_output[EXTRACT_COST_USD]
+    raw_output[COST_PER_PAGE_USD] = rate
     raw_output["datalab_pricing"] = {
         "pricing_basis": "datalab_public_pricing_per_1000_pages",
-        "parse_mode": parse_mode,
-        "parse_cost_per_page_usd": parse_cost_per_page,
         "extraction_mode": extraction_mode,
-        "extract_cost_per_page_usd": extract_cost_per_page,
+        "extract_cost_per_page_usd": rate,
     }
-
-
-def _promote_api_cost_breakdown(raw_output: dict[str, Any]) -> None:
-    # Datalab returns ``cost_breakdown`` as a dict of cent-denominated keys
-    # (``final_cost_cents`` post-discount, ``list_cost_cents`` pre-discount).
-    cost_breakdown = raw_output.get("cost_breakdown")
-    if not isinstance(cost_breakdown, Mapping):
-        return
-    final_cents = cost_breakdown.get("final_cost_cents")
-    if not isinstance(final_cents, (int, float)):
-        final_cents = cost_breakdown.get("list_cost_cents")
-    if not isinstance(final_cents, (int, float)):
-        return
-
-    cost_usd = float(final_cents) / 100.0
-    raw_output[COST_USD] = cost_usd
-    page_count = _coerce_positive_page_count(raw_output.get("page_count"))
-    if page_count is not None:
-        raw_output[COST_PER_PAGE_USD] = cost_usd / page_count
 
 
 # ---------------------------------------------------------------------------
