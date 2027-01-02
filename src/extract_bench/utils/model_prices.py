@@ -1,5 +1,7 @@
 """USD per million tokens shared by direct extractors and coding agents."""
 
+from dataclasses import dataclass, replace
+
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 FIREWORKS_BASE_URL = "https://api.fireworks.ai/inference/v1"
 FIREWORKS_DEEPSEEK_V4_FLASH_MODEL = "accounts/fireworks/models/deepseek-v4-flash"
@@ -49,13 +51,46 @@ OPENAI_PARSE_PER_M = {
 DEEPSEEK_FLASH_MODEL = "deepseek-flash"
 DEEPSEEK_LEGACY_FLASH = "deepseek-v4-flash"
 DEEPSEEK_FLASH_PEAK = (0.30, 0.006, 1.20)
-DEEPSEEK_PEAK_PER_M = {
-    DEEPSEEK_FLASH_MODEL: DEEPSEEK_FLASH_PEAK,
-    DEEPSEEK_LEGACY_FLASH: DEEPSEEK_FLASH_PEAK,
-    "deepseek-v4-pro": (1.32, 0.044, 3.96),
-    FIREWORKS_DEEPSEEK_V4_FLASH_MODEL: (0.21, 0.045, 0.42),
-    FIREWORKS_DEEPSEEK_V4_PRO_MODEL: (1.74, 0.15, 3.48),
+
+
+@dataclass(frozen=True)
+class CodexRoute:
+    """A translated model's provider and its USD per million input, cached and output tokens."""
+
+    base_url: str
+    key_env: str
+    pricing_basis: str
+    title: str
+    comp_hash: str
+    rates: tuple[float, float, float]
+
+
+_DEEPSEEK = CodexRoute(
+    base_url=DEEPSEEK_BASE_URL,
+    key_env="DEEPSEEK_API_KEY",
+    pricing_basis="deepseek_api_peak_via_codex_model_provider",
+    title="DeepSeek",
+    comp_hash="deepseek-proxy",
+    rates=DEEPSEEK_FLASH_PEAK,
+)
+_FIREWORKS_FLASH = replace(
+    _DEEPSEEK,
+    base_url=FIREWORKS_BASE_URL,
+    pricing_basis="deepseek_fireworks_via_codex_model_provider",
+    rates=(0.21, 0.045, 0.42),
+)
+DEEPSEEK_CODEX_ROUTES = {
+    DEEPSEEK_FLASH_MODEL: _DEEPSEEK,
+    DEEPSEEK_LEGACY_FLASH: _DEEPSEEK,
+    "deepseek-v4-pro": replace(_DEEPSEEK, rates=(1.32, 0.044, 3.96)),
+    FIREWORKS_DEEPSEEK_V4_FLASH_MODEL: _FIREWORKS_FLASH,
+    FIREWORKS_DEEPSEEK_V4_PRO_MODEL: replace(
+        _FIREWORKS_FLASH,
+        title="DeepSeek V4 Pro Fireworks",
+        rates=(1.74, 0.15, 3.48),
+    ),
 }
+DEEPSEEK_PEAK_PER_M = {model: route.rates for model, route in DEEPSEEK_CODEX_ROUTES.items()}
 
 
 # Anthropic pricing, USD per 1M tokens: (input, output, cache read, 5m cache write).
@@ -85,11 +120,22 @@ ANTHROPIC_PRICING_PER_M: dict[str, tuple[float, float, float, float]] = {
 
 
 GLM_MODEL = "accounts/fireworks/models/glm-5p2"
-DEEPINFRA_GLM_FLASH_MODEL = "zai-org/GLM-5.3-Flash"
-
-
-# USD per million tokens: input, cached input, output.
-GLM_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    GLM_MODEL: (1.40, 0.26, 4.40),
-    DEEPINFRA_GLM_FLASH_MODEL: (0.15, 0.03, 0.50),
+GLM_CODEX_ROUTES = {
+    GLM_MODEL: CodexRoute(
+        base_url=FIREWORKS_BASE_URL,
+        key_env="GLM_API_KEY",
+        pricing_basis="glm_5_2_serverless_via_codex_model_provider",
+        title="GLM 5.2",
+        comp_hash="glm-5-2-proxy",
+        rates=(1.40, 0.26, 4.40),
+    ),
+    "zai-org/GLM-5.3-Flash": CodexRoute(
+        base_url="https://api.deepinfra.com/v1/openai",
+        key_env="DEEPINFRA_API_KEY",
+        pricing_basis="glm_5_3_flash_deepinfra_via_codex_model_provider",
+        title="GLM 5.3 Flash",
+        comp_hash="glm-5-3-flash-proxy",
+        rates=(0.15, 0.03, 0.50),
+    ),
 }
+GLM_EXTRACT_PRICING_PER_M = {model: route.rates for model, route in GLM_CODEX_ROUTES.items()}
