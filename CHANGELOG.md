@@ -31,6 +31,10 @@ Notable changes to `llama-extract-bench`. This project follows
 - Extract field rules reject `expected_value`, `bboxes` and `max_evidence`. Remove `max_evidence` from custom annotations. It never limited scoring. Keep the canonical answer in `expected_output` and use `evidence` entries with `value`, `page` and `bbox` for each location. Use `FieldEvidence` in place of `ExtractFieldBbox`. The loader no longer reconstructs answers from field rules for drift checks.
 - Standalone parsing, layout detection and QA inference or evaluation, including their CLI options, provider registrations and report views. Use [ParseBench](https://github.com/run-llama/ParseBench) for parsing and layout.
 
+### Fixed
+
+- Fixed numeric `match_by` keys in auxiliary metrics. Rounding to six significant digits could pair distinct IDs such as the CUSIPs `464287200` and `464287465`. Equivalent forms such as `100` and `"100.00"` or `0` and `-0.0` now share a key. Rescore saved outputs when comparing affected auxiliary metrics across versions. Value F1 is unchanged.
+
 ## [1.2.0](https://github.com/run-llama/ExtractBench/compare/v1.0.0...v1.2.0) - 2026-12-10
 
 This release includes the scorer used for the ExtractBench v1.2 leaderboard. Auxiliary metrics are available with `--auxiliary-metrics`.
