@@ -80,6 +80,27 @@ def test_metadata_get_does_not_require_json_or_count_as_inference(
     assert journal_bill(journal, None, complete=False)["requests"] == 0
 
 
+def test_neon_and_flash_helpers_are_billed_at_their_own_rates(
+    tmp_path: Path, local_proxy: Any, vendor_url: Vendor
+) -> None:
+    def vendor(request: BaseHTTPRequestHandler) -> None:
+        begin(request)
+        request.wfile.write(frame())
+
+    journal = tmp_path / "attempt"
+    with (
+        recorder(local_proxy, vendor_url(vendor), journal, early=False) as base,
+        httpx.Client(trust_env=False) as client,
+    ):
+        for model in ("gemini-4-neon-high", "gemini-3.1-flash-lite-preview", "gemini-3.8-flash"):
+            response = client.post(f"{base}/v1beta/models/{model}:streamGenerateContent?alt=sse", json={})
+            response.raise_for_status()
+    audit = journal_bill(journal, None, complete=False)
+    assert audit["complete"] and audit["requests"] == 3
+    # Each call has 600 uncached input, 400 cached and 200 output tokens.
+    assert audit["observed_usd"] == pytest.approx(0.00486 + 0.00046 + 0.00246)
+
+
 def test_gemini_partial_usage_survives_restart_and_final_update_is_charged_once(
     tmp_path: Path, local_proxy: Any, vendor_url: Vendor
 ) -> None:

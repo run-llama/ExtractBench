@@ -8,6 +8,8 @@ FIREWORKS_DEEPSEEK_V4_PRO_MODEL = "accounts/fireworks/models/deepseek-v4-pro"
 # Input, cached input and output. Use the standard model-page rates.
 # https://developers.openai.com/api/docs/models/gpt-5.6-sol
 OPENAI_STANDARD_PER_M: dict[str, tuple[float, float, float]] = {
+    "gpt-6.2-astra": (8.00, 0.40, 40.00),
+    "gpt-6.2-sol": (2.00, 0.10, 10.00),
     "gpt-6-astra": (10.00, 1.00, 50.00),
     "gpt-6.1-sol": (2.00, 0.10, 10.00),
     "gpt-6.1-terra": (1.00, 0.05, 5.00),
@@ -83,9 +85,11 @@ ANTHROPIC_PRICING_PER_M: dict[str, tuple[float, float, float, float]] = {
 
 
 GLM_MODEL = "accounts/fireworks/models/glm-5p2"
+DEEPINFRA_GLM_FLASH_MODEL = "zai-org/GLM-5.3-Flash"
 
 
 # USD per million tokens: input, cached input, output.
 GLM_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
     GLM_MODEL: (1.40, 0.26, 4.40),
+    DEEPINFRA_GLM_FLASH_MODEL: (0.15, 0.03, 0.50),
 }

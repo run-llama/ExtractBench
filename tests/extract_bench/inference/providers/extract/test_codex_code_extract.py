@@ -425,6 +425,19 @@ def test_codex_native_estimate_does_not_sum_short_turns_for_the_tier() -> None:
     assert provider._estimate_cost_usd(usage) == pytest.approx(0.73)
 
 
+def test_deepinfra_glm_bills_cached_tokens_without_using_fireworks_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
+    from extract_bench.inference.providers.extract.codex_deepseek_extract import CodexGLMExtractProvider
+
+    monkeypatch.setenv("GLM_API_KEY", "fireworks")
+    monkeypatch.setenv("DEEPINFRA_API_KEY", "deepinfra")
+    provider = CodexGLMExtractProvider("codex_glm_extract", {"model": "zai-org/GLM-5.3-Flash"})
+    config = provider._inference_proxy().config
+    assert config["url"] == "https://api.deepinfra.com/v1/openai/chat/completions"
+    assert config["key"] == "deepinfra"
+    bill = Meter(provider._plan).charge({"input": 1000, "cached": 500, "output": 200})
+    assert bill["cost_usd"] == pytest.approx(0.000265)
+
+
 def test_translated_call_can_wait_until_the_document_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     from types import SimpleNamespace
 
@@ -495,11 +508,14 @@ def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
     assert events[-1]["known_cost_usd"] == pytest.approx(0.00042)
 
 
-def test_openai_per_request_tier_counts_all_cache_buckets_without_repricing_short_calls(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("model", "factor"), [("gpt-6.1-sol", 1), ("gpt-6.2-sol", 1), ("gpt-6.2-astra", 4)])
+def test_openai_per_request_tier_counts_all_cache_buckets_without_repricing_short_calls(
+    tmp_path: Path, model: str, factor: int
+) -> None:
     from extract_bench.inference.agents.chat import Gateway, response_usage
     from extract_bench.inference.agents.ledger import journal_bill
 
-    provider = Provider("codex_code_extract", {"model": "gpt-6.1-sol", "api_key": "test"})
+    provider = Provider("codex_code_extract", {"model": model, "api_key": "test"})
     config = provider._inference_proxy().config
     journal = tmp_path / "calls"
     with Gateway(("127.0.0.1", 0), {**config, "remaining_s": 60}) as gateway, journal.open("wb") as output:
@@ -520,9 +536,9 @@ def test_openai_per_request_tier_counts_all_cache_buckets_without_repricing_shor
     audit = journal_bill(journal, None, complete=False)
     short = 2000 * 2 + 260000 * 0.1 + 3000 * 2.5 + 7000 * 5 + 100 * 10
     long = 2001 * 4 + 260000 * 0.2 + 3000 * 5 + 7000 * 10 + 100 * 15
-    assert audit["observed_usd"] == pytest.approx((short + long) / 1e6)
+    assert audit["observed_usd"] == pytest.approx(factor * (short + long) / 1e6)
     assert audit["long_context_requests"] == 1 and audit["complete"]
-    replay = journal_bill(journal, None, complete=False, reprice=codex_plan("codex_code_extract", "gpt-6.1-sol", {}))
+    replay = journal_bill(journal, None, complete=False, reprice=codex_plan("codex_code_extract", model, {}))
     assert replay == audit
 
 

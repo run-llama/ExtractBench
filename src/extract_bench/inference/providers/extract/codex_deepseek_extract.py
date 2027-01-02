@@ -12,6 +12,7 @@ from extract_bench.inference.providers.registry import register_provider
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, RawInferenceResult
 from extract_bench.utils.model_prices import (
+    DEEPINFRA_GLM_FLASH_MODEL,
     DEEPSEEK_BASE_URL,
     DEEPSEEK_FLASH_MODEL,
     DEEPSEEK_LEGACY_FLASH,
@@ -29,11 +30,15 @@ class _TranslatedCodex(CodexCodeExtractProvider):
     def __init__(self, provider_name: str, base_config: dict[str, Any] | None = None) -> None:
         cfg = dict(base_config or {})
         model = cfg.get("model", self.DEFAULT_MODEL)
-        key_name = f"{self.vendor}_api_key"
+        deepinfra = self.vendor == "glm" and model == DEEPINFRA_GLM_FLASH_MODEL
+        key_name = "deepinfra_api_key" if deepinfra else f"{self.vendor}_api_key"
         key = cfg.pop(key_name, None) or cfg.get("api_key") or os.getenv(key_name.upper())
         if not key:
             raise ProviderConfigError(f"{key_name.upper()} is required for {provider_name}")
-        if self.vendor == "glm" or model.startswith("accounts/fireworks/models/"):
+        if deepinfra:
+            base_url = "https://api.deepinfra.com/v1/openai"
+            self.pricing_basis = "glm_5_3_flash_deepinfra_via_codex_model_provider"
+        elif self.vendor == "glm" or model.startswith("accounts/fireworks/models/"):
             base_url = FIREWORKS_BASE_URL
         else:
             base_url = DEEPSEEK_BASE_URL
@@ -56,9 +61,13 @@ class _TranslatedCodex(CodexCodeExtractProvider):
         if self.vendor == "deepseek" and self._thinking is not None and "fireworks.ai" not in self._base_url:
             params["thinking"] = {"type": self._thinking}
         glm = self.vendor == "glm"
-        title = "GLM 5.2" if glm else "DeepSeek"
-        if self._model == FIREWORKS_DEEPSEEK_V4_PRO_MODEL:
-            title = "DeepSeek V4 Pro Fireworks"
+        if self._model == DEEPINFRA_GLM_FLASH_MODEL:
+            title, comp_hash = "GLM 5.3 Flash", "glm-5-3-flash-proxy"
+        elif glm:
+            title, comp_hash = "GLM 5.2", "glm-5-2-proxy"
+        else:
+            title = "DeepSeek V4 Pro Fireworks" if self._model == FIREWORKS_DEEPSEEK_V4_PRO_MODEL else "DeepSeek"
+            comp_hash = "deepseek-proxy"
         return stream_proxy(
             self._base_url + "/chat/completions",
             self._upstream_key,
@@ -69,7 +78,7 @@ class _TranslatedCodex(CodexCodeExtractProvider):
                 "model": self._model,
                 "response_model": DEEPSEEK_FLASH_MODEL if self._model == DEEPSEEK_LEGACY_FLASH else self._model,
                 "context_window": 1_040_000 if glm else 272000,
-                "comp_hash": "glm-5-2-proxy" if glm else "deepseek-proxy",
+                "comp_hash": comp_hash,
                 "display_name": f"{title} Proxy",
                 "description": f"{title} via the Codex Responses proxy.",
             },

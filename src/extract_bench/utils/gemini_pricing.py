@@ -119,11 +119,14 @@ def gemini_request_rates(model: str, prompt: int) -> tuple[float, float, float]:
 def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
     """Per-million input, output and cache rates for a native Gemini CLI call."""
     if model.startswith("gemini-4-argon"):
-        input_rate, output_rate, cache_rate = (4.0, 20.0, 0.2)
-    elif model.startswith("gemini-4-hydrogen"):
-        input_rate, output_rate, cache_rate = (1.5, 7.5, 0.075)
-    elif model.startswith(("gemini-3-flash-preview", "gemini-3.1-pro-preview")):
+        return 4.0, 20.0, 0.2
+    if model.startswith("gemini-4-hydrogen"):
+        return 1.5, 7.5, 0.075
+    if model in {"gemini-4-neon", "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high"}:
+        return 3.0, 15.0, 0.15
+    # Antigravity can use Flash helpers. Image and TTS variants have separate rates.
+    if model in {"gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.8-flash"} or model.startswith(
+        ("gemini-3-flash-preview", "gemini-3.1-pro-preview")
+    ):
         return gemini_request_rates(model, prompt)
-    else:
-        return None
-    return input_rate, output_rate, cache_rate
+    return None

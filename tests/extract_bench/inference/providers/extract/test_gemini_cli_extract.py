@@ -37,6 +37,7 @@ from extract_bench.inference.providers.extract.gemini_cli_extract import (
         ("gemini-3.1-pro-preview-customtools", {"promptTokenCount": 200_000, "totalTokenCount": 200_100}, 0.4012),
         ("gemini-3.1-pro-preview-customtools", {"promptTokenCount": 200_001, "totalTokenCount": 200_101}, 0.801804),
         ("gemini-4-argon", {"promptTokenCount": 0, "totalTokenCount": 0}, 0),
+        ("gemini-3.8-flash-tts", {"promptTokenCount": 10, "totalTokenCount": 20}, None),
         ("unpriced-helper", {"promptTokenCount": 10, "totalTokenCount": 20}, None),
         ("gemini-4-argon", {"promptTokenCount": 10}, None),
         ("gemini-4-argon", {"promptTokenCount": 10, "totalTokenCount": 5}, None),
