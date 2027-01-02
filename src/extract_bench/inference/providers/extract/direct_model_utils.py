@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import copy
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from extract_bench.inference.agents.meter import token_cost
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
@@ -22,6 +23,7 @@ from extract_bench.inference.providers.base import ProviderConfigError, Provider
 from extract_bench.schemas.extract_output import ExtractOutput, FieldCitation
 from extract_bench.schemas.pipeline_io import InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import PricePlan
 
 logger = logging.getLogger(__name__)
 
@@ -53,56 +55,71 @@ DEFAULT_USER_INSTRUCTION = (
 def reprice_direct_usage(
     costs: CostInfo,
     config: Mapping[str, Any],
-    rates_for_prompt: Callable[[int], tuple[float, float, float]],
+    plan: PricePlan | None,
     *,
-    write_multipliers: tuple[float, float] = (1.0, 1.0),
+    input_includes_cache: bool = True,
 ) -> CostInfo:
     """Apply the request's per-million rates, preserving explicit flat-rate overrides."""
     usage = costs[USAGE]
     if usage is None:
         return costs
-    prompt = usage.get("input_tokens")
-    output = usage.get("output_tokens")
-    cached = usage.get("cached_input_tokens")
-    cached = 0 if cached is None else cached
-    # Reads and writes are disjoint subsets of the prompt. Without a lifetime
-    # breakdown the Responses API uses its default 30-minute retention.
+    # Older SDK snapshots serialize absent optional counters as null.
+    usage = {key: value for key, value in usage.items() if value is not None}
+    cached = usage.get("cached_input_tokens", 0)
     writes = usage.get("cache_write_input_tokens", 0)
-    short = usage.get("cache_write_30m_input_tokens", writes)
-    extended = usage.get("cache_write_12h_input_tokens", 0)
+    # Anthropic reports uncached input. Gemini and OpenAI include cache hits in the prompt.
+    prompt = usage.get("input_tokens", 0)
+    if input_includes_cache:
+        short = usage.get("cache_write_30m_input_tokens", writes)
+        extended = usage.get("cache_write_12h_input_tokens", 0)
+        extended_key = "write_12h"
+    else:
+        prompt += cached + writes
+        short = usage.get("cache_write_5m_input_tokens", writes)
+        extended = usage.get("cache_write_1h_input_tokens", 0)
+        extended_key = "write_hour"
+    regular = prompt - cached - writes
+    generated = usage.get("output_tokens", 0) + usage.get("thinking_tokens", 0)
+    rates = dict(plan.single_request_rates(prompt)) if plan is not None else {}
+    if "input_price_per_1m" in config:
+        flat = float(config["input_price_per_1m"])
+        rates.update(input=flat, cached=flat, write=flat, **{extended_key: flat})
+    if "cached_input_price_per_1m" in config:
+        rates["cached"] = float(config["cached_input_price_per_1m"])
+    if "output_price_per_1m" in config:
+        rates["output"] = float(config["output_price_per_1m"])
+    counts = {"input": regular, "cached": cached, "output": generated}
+    if short > 0:
+        counts["write"] = short
+    if extended > 0:
+        counts[extended_key] = extended
+    if "input_tokens" not in usage or "output_tokens" not in usage:
+        costs[RAW_COST_COMPLETE] = False
     if (
-        (prompt is None and output is None)
-        or min(cached, short, extended) < 0
+        ("input_tokens" not in usage and "output_tokens" not in usage)
+        or min(counts.values()) < 0
         or short + extended != writes
-        or cached + writes > (0 if prompt is None else prompt)
+        or not counts.keys() <= rates.keys()
     ):
         costs[COST_USD] = costs[PARSE_COST_USD]
+        if EXTRACT_COST_USD in costs:
+            costs[EXTRACT_COST_USD] = None
         costs[COST_PER_PAGE_USD] = None
         costs[RAW_COST_COMPLETE] = False
         return costs
 
-    prompt = 0 if prompt is None else prompt
-    input_rate, output_rate, cache_rate = rates_for_prompt(prompt)
-    input_rate = float(config.get("input_price_per_1m", input_rate))
-    output_rate = float(config.get("output_price_per_1m", output_rate))
-    cache_rate = float(config.get("cached_input_price_per_1m", config.get("input_price_per_1m", cache_rate)))
-    # Gemini reports thinking separately. OpenAI already includes reasoning in output_tokens.
-    generated = (0 if output is None else output) + usage.get("thinking_tokens", 0)
-    if "input_price_per_1m" in config:
-        write_multipliers = (1.0, 1.0)
-    regular = prompt - cached - writes
-    weighted_input = regular + short * write_multipliers[0] + extended * write_multipliers[1]
-    cost = (weighted_input * input_rate + cached * cache_rate + generated * output_rate) / 1_000_000
-    if costs[PARSE_COST_USD] is not None:
+    cost = float(token_cost(counts, rates)) if sum(counts.values()) > 0 else 0.0
+    if costs[PARSE_COST_USD] is not None or EXTRACT_COST_USD in costs:
         costs[EXTRACT_COST_USD] = cost
+    if costs[PARSE_COST_USD] is not None:
         cost += costs[PARSE_COST_USD]
     costs[COST_USD] = cost
     if costs["num_pages"] > 0:
         costs[COST_PER_PAGE_USD] = cost / costs["num_pages"]
-    costs["input_price_per_1m"] = input_rate
-    costs["output_price_per_1m"] = output_rate
-    if cached > 0:
-        costs["cached_input_price_per_1m"] = cache_rate
+    costs["input_price_per_1m"] = rates["input"]
+    costs["output_price_per_1m"] = rates["output"]
+    if cached > 0 or "cached_input_price_per_1m" in config:
+        costs["cached_input_price_per_1m"] = rates["cached"]
     return costs
 
 
@@ -178,12 +195,6 @@ def force_all_properties_required(schema: dict[str, Any]) -> dict[str, Any]:
 
     walk(out)
     return out
-
-
-def pricing_for_model(model: str, pricing: dict[str, tuple[float, float]]) -> tuple[float, float]:
-    """Return the longest-prefix pricing match for ``model``."""
-    matches = [(prefix, rate) for prefix, rate in pricing.items() if model.startswith(prefix)]
-    return max(matches, key=lambda item: len(item[0]))[1] if matches else (0.0, 0.0)
 
 
 def page_count(source_path: Path) -> int:

@@ -238,14 +238,20 @@ def test_anthropic_request_uses_document_budget_and_stops_after_cancellation(
     assert 0 < call["timeout"].connect <= 5
 
 
-def test_anthropic_direct_provider_model_pricing() -> None:
-    assert anthropic_direct.AnthropicDirectExtractProvider._pricing_for_model("claude-haiku-4-5-20251001") == (
-        1.00,
-        5.00,
+def test_anthropic_replay_counts_cache_writes_toward_the_long_prompt_tier() -> None:
+    provider = anthropic_direct.AnthropicDirectExtractProvider(
+        "anthropic_extract", {"model": "claude-haiku-5-5", "api_key": "fixture"}
     )
-    assert anthropic_direct.AnthropicDirectExtractProvider._pricing_for_model("claude-sonnet-4-6") == (3.00, 15.00)
-    assert anthropic_direct.AnthropicDirectExtractProvider._pricing_for_model("claude-opus-4-8") == (5.00, 25.00)
-    assert anthropic_direct.AnthropicDirectExtractProvider._pricing_for_model("unknown") == (0.0, 0.0)
+    usage = {
+        "input_tokens": 90_000,
+        "output_tokens": 100,
+        "cached_input_tokens": 10_000,
+        "cache_write_input_tokens": 3,
+        "cache_write_5m_input_tokens": 1,
+        "cache_write_1h_input_tokens": 2,
+    }
+    replay = provider.repriced_output({"usage": usage})
+    assert replay["cost_usd"] == pytest.approx((90_000 * 0.50 + 100 * 2.50 + 10_000 * 0.05 + 0.625 + 2) / 1e6)
 
 
 def test_split_union_type_enums_rewrites_nullable_enum_into_any_of() -> None:

@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -27,18 +27,23 @@ from parse_bench.inference.providers.parse.llamaparse_v2_normalization import (
     extract_job_id_from_raw_payload,
 )
 
+from extract_bench.inference.agents.meter import Meter
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
+    CODEGEN_CALLS,
+    CODEGEN_COST_USD,
     COMPONENT_ID,
     COST_PER_PAGE_USD,
     COST_USD,
     MODEL,
+    PARSE_COST_USD,
     PROVIDER,
     RAW_COST_COMPLETE,
     REPORTED_CALLS,
     UNREPORTED_CALLS,
     USAGE,
     VENDOR_USAGE_EVENT,
+    CostInfo,
 )
 from extract_bench.inference.events import emit_provider_event
 from extract_bench.inference.providers.base import (
@@ -50,7 +55,6 @@ from extract_bench.inference.providers.base import (
 from extract_bench.inference.providers.extract.direct_model_utils import (
     IMAGE_EXTENSIONS,
     normalize_extract_result,
-    pricing_for_model,
 )
 from extract_bench.inference.providers.parse.llamaparse import LlamaParseProvider
 from extract_bench.inference.providers.registry import register_provider
@@ -62,51 +66,31 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.model_prices import (
-    GEMINI_PRICING_PER_MILLION,
-    gemini_context_cache_pricing_per_million,
-)
+from extract_bench.utils.model_prices import PricePlan, anthropic_plan, gemini_plan, openai_plan
 
 from .table_codegen import Document, ItemsDocument, generate_extractor
 
 logger = logging.getLogger(__name__)
 
-# USD per 1M tokens (input, output). Configurable via base_config["pricing"].
-# Gemini rates come from the canonical in-repo table (utils.model_prices) — do
-# not duplicate the numbers here so the two paths can't drift.
-_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "claude-sonnet-4-6": (3.0, 15.0),
-    "claude-sonnet-5": (2.0, 10.0),
-    "claude-opus-4-8": (5.0, 25.0),
-    "claude-haiku-4-5": (1.0, 5.0),
-    "gpt-5.4": (2.5, 15.0),
-    "gpt-5.4-mini": (0.75, 4.5),
-    "gpt-5.4-nano": (0.2, 1.25),
-    **GEMINI_PRICING_PER_MILLION,
-}
+_PLANS = {"anthropic": anthropic_plan, "google": gemini_plan, "openai": openai_plan}
 
-# Claude cache prices, USD per 1M tokens: (cache read, 5m cache write). Listed
-# prices, not derived from the input price. Configurable via base_config["cache_pricing"].
-# Source: https://platform.claude.com/docs/en/about-claude/pricing (2026-09-28)
-_ANTHROPIC_CACHE_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "claude-fable-5-1": (0.25, 12.50),
-    "claude-fable-5": (1.00, 12.50),
-    "claude-opus-5-5": (0.20, 5.00),
-    "claude-opus-5": (0.50, 6.25),
-    "claude-opus-4-8": (0.50, 6.25),
-    "claude-opus-4-7": (0.50, 6.25),
-    "claude-opus-4-6": (0.50, 6.25),
-    "claude-opus-4-5": (0.50, 6.25),
-    "claude-opus-4-1": (1.50, 18.75),
-    "claude-opus-4": (1.50, 18.75),
-    "claude-sonnet-5-5": (0.20, 2.50),
-    "claude-sonnet-5": (0.20, 2.50),
-    "claude-sonnet-4-6": (0.30, 3.75),
-    "claude-sonnet-4-5": (0.30, 3.75),
-    "claude-sonnet-4": (0.30, 3.75),
-    "claude-haiku-4-5": (0.10, 1.25),
-    "claude-3-5-haiku": (0.08, 1.00),
-}
+
+def _codegen_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePlan | None:
+    plan = _PLANS[provider](model)
+    overrides: dict[str, float] = {}
+    for key, names in (("pricing", ("input", "output")), ("cache_pricing", ("cached", "write"))):
+        table = config.get(key, {})
+        prefix = max((name for name in table if model.startswith(name)), key=len, default=None)
+        if prefix is not None:
+            overrides.update(zip(names, table[prefix], strict=True))
+    if len(overrides) == 0:
+        return plan
+    if plan is None:
+        return PricePlan(overrides) if "input" in overrides else None
+    tier = plan.request_tier
+    if tier is not None:
+        tier = (tier[0], {**tier[1], **overrides})
+    return PricePlan({**plan.rates, **overrides}, tier, plan.session_threshold)
 
 
 def _provider_for_model(model: str) -> str:
@@ -263,11 +247,7 @@ class TableCodegenExtractProvider(Provider):
         self._max_tokens: int = int(self.base_config.get("max_tokens", self.DEFAULT_MAX_TOKENS))
         self._script_timeout_s: float = float(self.base_config.get("script_timeout_s", self.DEFAULT_SCRIPT_TIMEOUT_S))
         self._parse_config: dict[str, Any] = {**self.DEFAULT_PARSE_CONFIG, **self.base_config.get("parse_config", {})}
-        self._pricing: dict[str, tuple[float, float]] = {**_PRICING_PER_1M, **self.base_config.get("pricing", {})}
-        self._cache_pricing: dict[str, tuple[float, float]] = {
-            **_ANTHROPIC_CACHE_PRICING_PER_1M,
-            **self.base_config.get("cache_pricing", {}),
-        }
+        self._plan = _codegen_plan(self._llm_provider, self._model, self.base_config)
         # Model API key (provider-matched; no cross-provider fallback). None is
         # fine — the SDK raises its own clear auth error. Parse uses its own
         # LLAMA_CLOUD key. The google chain tries each Gemini var in order.
@@ -344,42 +324,61 @@ class TableCodegenExtractProvider(Provider):
         parse_job_id = extract_job_id_from_raw_payload(raw_parse.raw_output)
         return document, parse_cost, num_pages, parse_job_id
 
-    def _codegen_cost(self, usage: dict[str, Any]) -> float | None:
-        cin, cout = pricing_for_model(self._model, self._pricing)  # longest-prefix match
-        if not cin and not cout:
-            logger.warning(
-                "table_codegen_extract: no pricing for model %r — codegen cost is unknown",
-                self._model,
-            )
+    def _codegen_cost(self, usage: Mapping[str, int], calls: Sequence[Mapping[str, int]] = ()) -> float | None:
+        plan = self._plan
+        if plan is None:
             return None
-        n_in = float(usage.get("input", 0) or 0)
-        n_out = float(usage.get("output", 0) or 0)
-        read = float(usage.get("cache_read", 0) or 0)
-        write = float(usage.get("cache_write", 0) or 0)
-        # Gemini reports thinking tokens (thoughts_token_count) SEPARATELY from output and
-        # bills them at the output rate. Defaults to 0 for anthropic/openai, whose own
-        # output_tokens/completion_tokens already fold in any reasoning tokens.
-        think = float(usage.get("thinking", 0) or 0)
-        if self._llm_provider == "anthropic":
-            # input_tokens EXCLUDES cache tokens, which bill at their own listed rates.
-            read_rate, write_rate = pricing_for_model(self._model, self._cache_pricing)
-            if (read or write) and not (read_rate or write_rate):
-                logger.warning(
-                    "table_codegen_extract: no cache pricing for model %r — cache cost is unknown",
-                    self._model,
-                )
+        # An older aggregate can establish the short tier only if its entire
+        # prompt fits. Summing several short prompts must not trigger a premium.
+        if len(calls) == 0:
+            threshold = plan.request_tier[0] if plan.request_tier is not None else plan.session_threshold
+            if threshold is not None and usage.get(REPORTED_CALLS) != 1 and self._prompt(usage) > threshold:
                 return None
-            in_cost = (n_in * cin + read * read_rate + write * write_rate) / 1e6
-        elif self._llm_provider == "google":
-            # Gemini prompt_token_count INCLUDES cached tokens; the cached subset bills
-            # at the absolute cache-hit rate (≈0.1x input for flash-lite), the rest at
-            # the standard input rate. Implicit caching has no write surcharge.
-            cache_hit, _storage = gemini_context_cache_pricing_per_million(self._model)
-            in_cost = ((n_in - read) * cin + read * cache_hit) / 1e6
-        else:
-            # OpenAI prompt_tokens INCLUDES cached tokens, billed at 0.5x.
-            in_cost = ((n_in - read) + 0.5 * read) / 1e6 * cin
-        return round(in_cost + (n_out + think) / 1e6 * cout, 6)
+            calls = (usage,)
+        elif len(calls) != usage.get(REPORTED_CALLS) or any(
+            sum(call.get(key, 0) for call in calls) != count
+            for key, count in usage.items()
+            if key not in (REPORTED_CALLS, UNREPORTED_CALLS)
+        ):
+            return None
+        meter = Meter(plan)
+        total = 0.0
+        for call in calls:
+            read = call.get("cache_read", 0)
+            write = call.get("cache_write", 0)
+            extended = call.get("cache_write_12h", 0)
+            tokens = {
+                "input": self._prompt(call) - read - write,
+                "output": call.get("output", 0) + call.get("thinking", 0),
+                "cached": read,
+                "write": write - extended,
+                "write_12h": extended,
+            }
+            counts = {key: value for key, value in tokens.items() if value != 0 or key == "output"}
+            if min(counts.values()) < 0 or not counts.keys() <= plan.rates.keys() or sum(counts.values()) == 0:
+                return None
+            total += meter.charge(counts)[COST_USD]
+        return total
+
+    def _prompt(self, call: Mapping[str, int]) -> int:
+        prompt = call.get("input", 0)
+        if self._llm_provider == "anthropic":
+            prompt += call.get("cache_read", 0) + call.get("cache_write", 0)
+        return prompt
+
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        usage = costs[USAGE]
+        if usage is None or REPORTED_CALLS not in usage:
+            return costs
+        agent = self._codegen_cost(usage, costs.get(CODEGEN_CALLS, ())) if usage[REPORTED_CALLS] > 0 else None
+        parse = costs[PARSE_COST_USD]
+        known = [amount for amount in (parse, agent) if amount is not None]
+        total = sum(known) if len(known) > 0 else None
+        costs[CODEGEN_COST_USD] = agent
+        costs[COST_USD] = total
+        costs[RAW_COST_COMPLETE] = parse is not None and agent is not None and usage.get(UNREPORTED_CALLS, 0) == 0
+        costs[COST_PER_PAGE_USD] = total / costs["num_pages"] if costs["num_pages"] > 0 and total is not None else None
+        return costs
 
     # ------------------------------------------------------------------ #
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
@@ -422,12 +421,26 @@ class TableCodegenExtractProvider(Provider):
         # reuse it so earlier turns are not counted again.
         codegen_component_id = f"table_codegen/agent/{uuid4()}"
 
+        calls: list[dict[str, int]] = []
+        previous: dict[str, int] = {}
+
         def record_codegen_usage(usage: dict[str, int]) -> None:
+            # The loop publishes cumulative usage even on a missing response.
+            # Keep the reported deltas so replay can apply per-request tiers.
+            if usage[REPORTED_CALLS] > len(calls):
+                calls.append(
+                    {
+                        key: count - previous.get(key, 0)
+                        for key, count in usage.items()
+                        if key not in (REPORTED_CALLS, UNREPORTED_CALLS)
+                    }
+                )
+                previous.update(usage)
             emit_provider_event(
                 VENDOR_USAGE_EVENT,
                 **{COMPONENT_ID: codegen_component_id, PROVIDER: "table_codegen", MODEL: self._model, USAGE: usage},
             )
-            cost = self._codegen_cost(usage) if usage.get(REPORTED_CALLS, 0) > 0 else None
+            cost = self._codegen_cost(usage, calls) if len(calls) > 0 else None
             if cost is not None:
                 record_response_cost(
                     cost,
@@ -460,10 +473,16 @@ class TableCodegenExtractProvider(Provider):
             on_usage=record_codegen_usage,
         )
         completed_at = datetime.now()
-        usage = result.get("usage") or {}
-        codegen_cost = self._codegen_cost(usage) if usage.get(REPORTED_CALLS, 0) > 0 else None
-        known_costs = [cost for cost in (parse_cost, codegen_cost) if cost is not None]
-        cost_usd = round(sum(known_costs), 6) if len(known_costs) > 0 else None
+        usage = result["usage"]
+        charges: dict[str, Any] = self.repriced_output(
+            {
+                USAGE: usage,
+                CODEGEN_CALLS: calls,
+                "num_pages": num_pages,
+                PARSE_COST_USD: parse_cost,
+            }
+        )
+        codegen_cost = charges[CODEGEN_COST_USD]
         if codegen_cost is not None:
             record_response_cost(
                 codegen_cost,
@@ -474,15 +493,7 @@ class TableCodegenExtractProvider(Provider):
         raw_output: dict[str, Any] = {
             "data": result.get("output"),
             "model": self._model,
-            "usage": usage,
-            "num_pages": num_pages,
-            "cost_usd": cost_usd,
-            RAW_COST_COMPLETE: parse_cost is not None
-            and codegen_cost is not None
-            and usage.get(UNREPORTED_CALLS, 0) == 0,
-            COST_PER_PAGE_USD: (cost_usd / num_pages) if num_pages and cost_usd is not None else None,
-            "parse_cost_usd": parse_cost,
-            "codegen_cost_usd": codegen_cost,
+            **charges,
             # The evaluator copies parse_job_id into the report. parse_pages is the
             # exact document input (markdown pages or items pages, per document_mode)
             # — the agentic parse is nondeterministic across runs, so without it a

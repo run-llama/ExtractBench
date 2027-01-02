@@ -113,3 +113,5 @@ def test_chat_request_includes_image_and_schema_and_decodes_json(
     assert base64.b64decode(content[0]["image_url"]["url"].split(",", 1)[1]) == image.read_bytes()
     assert '"invoice_number"' in content[1]["text"]
     assert result["data"] == {"invoice_number": "INV-001"}
+    assert result["cost_usd"] == pytest.approx((90 * 3 + 10 * 0.30 + 20 * 15) / 1e6)
+    assert provider.repriced_output({**result, "cost_usd": 0.0}) == result

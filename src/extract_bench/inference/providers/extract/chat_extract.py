@@ -20,6 +20,7 @@ from extract_bench.inference.cost_contract import (
     COST_USD,
     EXTRACT_COST_USD,
     USAGE,
+    CostInfo,
 )
 from extract_bench.inference.limits import EXTRACT_HARD_TIMEOUT_S, execution_budget
 from extract_bench.inference.providers.base import (
@@ -38,6 +39,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     enforce_response_deadline,
     normalize_extract_result,
     page_count,
+    reprice_direct_usage,
 )
 from extract_bench.inference.providers.extract.input_fitting import (
     fit_input,
@@ -107,9 +109,11 @@ class ChatExtractProvider(Provider):
             if "input_price_per_1m" not in cfg or "output_price_per_1m" not in cfg:
                 raise ProviderConfigError(f"No {provider_name} pricing for model {self._model!r}")
             rates = (cfg["input_price_per_1m"], cfg["input_price_per_1m"], cfg["output_price_per_1m"])
-        self._input_price_per_1m = float(cfg.get("input_price_per_1m", rates[0]))
-        self._cached_input_price_per_1m = float(cfg.get("cached_input_price_per_1m", rates[1]))
-        self._output_price_per_1m = float(cfg.get("output_price_per_1m", rates[2]))
+        self._pricing = {
+            "input_price_per_1m": float(cfg.get("input_price_per_1m", rates[0])),
+            "cached_input_price_per_1m": float(cfg.get("cached_input_price_per_1m", rates[1])),
+            "output_price_per_1m": float(cfg.get("output_price_per_1m", rates[2])),
+        }
         self._client = OpenAI(api_key=api_key, base_url=self._base_url, timeout=self._api_timeout_s, max_retries=0)
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
@@ -201,9 +205,9 @@ class ChatExtractProvider(Provider):
             kwargs["timeout"] = min(self._api_timeout_s, budget.remaining())
             response = read_chat_stream(self._client, budget, trace=trace, **kwargs)
         usage = self._extract_usage(response)
-        cost = self._estimate_cost_usd(usage) if "input_tokens" in usage or "output_tokens" in usage else None
+        charges: dict[str, Any] = self.repriced_output({USAGE: usage})
         accounting = record_response_cost(
-            cost,
+            charges[COST_USD],
             usage,
             complete="input_tokens" in usage and "output_tokens" in usage,
             component_id=f"{self.provider_name}/{response.id}" if response.id is not None else None,
@@ -247,9 +251,7 @@ class ChatExtractProvider(Provider):
             "api_timeout_s": self._api_timeout_s,
             "max_cost_usd": self._max_cost_usd,
             "pricing_basis": self.PRICING_BASIS.format(model=self._model.replace("-", "_").replace(".", "_")),
-            "input_price_per_1m": self._input_price_per_1m,
-            "cached_input_price_per_1m": self._cached_input_price_per_1m,
-            "output_price_per_1m": self._output_price_per_1m,
+            **self._pricing,
         }
         if self._dpi is not None:
             settings.update(dpi=self._dpi, max_pages=self._max_pages)
@@ -278,16 +280,8 @@ class ChatExtractProvider(Provider):
         }
         return {key: value for key, value in counters.items() if value is not None}
 
-    def _estimate_cost_usd(self, usage: dict[str, int]) -> float:
-        input_tokens = int(usage.get("input_tokens", 0) or 0)
-        cached_input_tokens = int(usage.get("cached_input_tokens", 0) or 0)
-        output_tokens = int(usage.get("output_tokens", 0) or 0)
-        uncached_input_tokens = max(0, input_tokens - cached_input_tokens)
-        return (
-            uncached_input_tokens / 1_000_000 * self._input_price_per_1m
-            + cached_input_tokens / 1_000_000 * self._cached_input_price_per_1m
-            + output_tokens / 1_000_000 * self._output_price_per_1m
-        )
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        return reprice_direct_usage(costs, self._pricing, plan=None)
 
     def _cached_tokens(self, usage: Any) -> int:
         return int(getattr(getattr(usage, "prompt_tokens_details", None), "cached_tokens", None) or 0)

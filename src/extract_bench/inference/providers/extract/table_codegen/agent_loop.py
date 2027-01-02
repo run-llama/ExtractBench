@@ -345,6 +345,10 @@ def _run_openai(
             usage["output"] += resp.usage.completion_tokens or 0
             details = getattr(resp.usage, "prompt_tokens_details", None)
             usage["cache_read"] += getattr(details, "cached_tokens", 0) or 0
+            usage["cache_write"] += getattr(details, "cache_write_tokens", 0) or 0
+            writes = getattr(details, "cache_write_tokens_details", None)
+            if writes is not None:
+                usage["cache_write_12h"] = usage.get("cache_write_12h", 0) + (getattr(writes, "ttl_12h_tokens", 0) or 0)
         else:
             usage[UNREPORTED_CALLS] += 1
         if on_usage is not None:

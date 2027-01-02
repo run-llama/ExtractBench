@@ -1,6 +1,6 @@
 """Serialized billing keys and the cost snapshot used for repricing."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Final, NotRequired, TypedDict, cast
 
 COST_COMPONENT_EVENT: Final = "cost.component"
@@ -29,6 +29,8 @@ VENDOR_LOGS_EVENT: Final = "vendor.logs"
 REPORTED_CALLS: Final = "reported_calls"
 UNREPORTED_CALLS: Final = "unreported_calls"
 PARSE_COST_USD: Final = "parse_cost_usd"
+CODEGEN_COST_USD: Final = "codegen_cost_usd"
+CODEGEN_CALLS: Final = "codegen_calls"
 EXTRACT_COST_USD: Final = "extract_cost_usd"
 PARSE_JOB_ID: Final = "parse_job_id"
 PROVIDER: Final = "provider"
@@ -46,6 +48,8 @@ class CostInfo(TypedDict):
     cost_usd: NotRequired[float | None]
     cost_per_page_usd: NotRequired[float | None]
     extract_cost_usd: NotRequired[float | None]
+    codegen_cost_usd: NotRequired[float | None]
+    codegen_calls: NotRequired[Sequence[Mapping[str, int]]]
     _cost_complete: NotRequired[bool]
     pricing: NotRequired[Mapping[str, float]]
     input_price_per_1m: NotRequired[float]
@@ -53,7 +57,7 @@ class CostInfo(TypedDict):
     cached_input_price_per_1m: NotRequired[float]
 
 
-_CHARGES: Final = (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, RAW_COST_COMPLETE)
+_CHARGES: Final = (COST_USD, COST_PER_PAGE_USD, EXTRACT_COST_USD, CODEGEN_COST_USD, RAW_COST_COMPLETE)
 _CONFIG_RATES: Final = ("input_price_per_1m", "output_price_per_1m", "cached_input_price_per_1m")
 
 
@@ -65,6 +69,7 @@ def cost_info(raw_output: Mapping[str, object]) -> CostInfo:
         CostInfo,
         {
             **{key: raw_output[key] for key in _CHARGES if key in raw_output},
+            **({CODEGEN_CALLS: raw_output[CODEGEN_CALLS]} if CODEGEN_CALLS in raw_output else {}),
             USAGE: usage.copy() if isinstance(usage, dict) else None,
             "num_pages": pages if pages is not None else 0,
             PARSE_COST_USD: raw_output.get(PARSE_COST_USD),

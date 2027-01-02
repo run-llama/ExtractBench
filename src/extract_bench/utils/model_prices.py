@@ -7,6 +7,7 @@ Provider configuration errors are resolved on the controller when building plans
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import Any
@@ -36,23 +37,52 @@ OPENAI_STANDARD_PER_M: dict[str, tuple[float, float, float]] = {
     "gpt-5.4-nano": (0.20, 0.02, 1.25),
 }
 
-# The direct APIs use two-column schedules with their own pinned benchmark
-# rates. Keep those exceptions explicit so an agent price change cannot
-# silently change the cost of a direct pipeline.
-_OPENAI_DIRECT = {
-    model: (base, output)
-    for model, (base, _, output) in OPENAI_STANDARD_PER_M.items()
-    if model.startswith(("gpt-5.4", "gpt-5.5", "gpt-5.6-"))
+# Legacy Responses rates bill cached input at the regular input rate.
+_LEGACY_RESPONSES_PER_M = {
+    "gpt-5-nano": (0.05, 0.05, 0.40),
+    "gpt-4.1": (2.00, 2.00, 8.00),
+    "gpt-4.1-mini": (0.40, 0.40, 1.60),
+    "gpt-4.1-nano": (0.10, 0.10, 0.40),
 }
-OPENAI_RESPONSES_PER_M = {
-    **_OPENAI_DIRECT,
-    "gpt-6-astra": (OPENAI_STANDARD_PER_M["gpt-6-astra"][0], OPENAI_STANDARD_PER_M["gpt-6-astra"][2]),
-    "gpt-6.1-sol": (OPENAI_STANDARD_PER_M["gpt-6.1-sol"][0], OPENAI_STANDARD_PER_M["gpt-6.1-sol"][2]),
-}
+
+# Parse has its own pinned benchmark rates.
 OPENAI_PARSE_PER_M = {
-    **_OPENAI_DIRECT,
+    **{
+        model: (base, output)
+        for model, (base, _, output) in OPENAI_STANDARD_PER_M.items()
+        if model.startswith(("gpt-5.4", "gpt-5.5", "gpt-5.6-"))
+    },
     "gpt-5.6-terra": (2.50, 15.00),
     "gpt-5.6-luna": (1.00, 6.00),
+}
+
+# z.ai list pricing: USD per million tokens (input, cached_input, output).
+# https://docs.z.ai/guides/overview/pricing
+ZAI_PER_M: dict[str, tuple[float, float, float]] = {
+    "glm-5.3-flash": (0.15, 0.03, 0.50),
+    "glm-5.4": (1.40, 0.26, 4.40),
+}
+
+# Preview list rates in USD per million tokens (input, cached input, output).
+# Source: https://mistral.ai/news/mistral-5/ (2026-12-17).
+MISTRAL_PER_M: dict[str, tuple[float, float, float]] = {
+    "mistral-5-0-flash": (0.21, 0.025, 0.60),
+    "mistral-5-0-nano": (0.105, 0.0125, 0.30),
+}
+
+AZURE_COMPLETION_PER_M: dict[str, tuple[float, float]] = {
+    "gpt-4.1": (2.0, 8.0),
+    "gpt-4.1-mini": (0.4, 1.6),
+}
+
+# https://www.kimi.ai/resources/model-api (default 5-minute writes cost the uncached rate)
+MOONSHOT_PER_M = {"kimi-k3": (3.0, 0.30, 15.0)}
+
+# TokenHub list prices in USD per million tokens.
+# https://www.tencentcloud.com/document/product/1300/78937
+TOKENHUB_PRICES = {
+    "hy4": {"input_price_per_1m": 0.834, "output_price_per_1m": 2.501, "cache_read_price_per_1m": 0.042},
+    "hy4-flash": {"input_price_per_1m": 0.07, "output_price_per_1m": 0.281, "cache_read_price_per_1m": 0.003},
 }
 
 # Native DeepSeek peak prices (input, cached input, output).
@@ -153,7 +183,10 @@ GLM_EXTRACT_PRICING_PER_M = {model: route.rates for model, route in GLM_CODEX_RO
 
 # Gemini input, output (including thinking), cache read and hourly cache storage.
 # Standard global USD per million tokens. https://cloud.google.com/model-garden/pricing
-_GEMINI_STANDARD_PER_M = {
+_GEMINI_STANDARD_PER_M: dict[str, tuple[float, float, float, float | None]] = {
+    "gemini-4-argon": (4.0, 20.0, 0.2, None),
+    "gemini-4-hydrogen": (1.5, 7.5, 0.075, None),
+    "gemini-4-neon": (3.0, 15.0, 0.15, None),
     "gemini-3.8-flash": (1.50, 7.50, 0.15, 1.00),
     "gemini-3.7-flash": (1.50, 7.50, 0.15, 1.00),
     "gemini-3.6-flash": (1.50, 7.50, 0.15, 1.00),
@@ -172,34 +205,32 @@ _GEMINI_STANDARD_PER_M = {
     "gemini-1.5-flash": (0.075, 0.30, 0.0, 0.0),
     "gemini-1.5-flash-8b": (0.0375, 0.15, 0.0, 0.0),
 }
-GEMINI_PRICING_PER_MILLION = {model: (base, output) for model, (base, output, _, _) in _GEMINI_STANDARD_PER_M.items()}
 
 
-def _longest_prefix_match[T, D](model: str, pricing: Mapping[str, T], *, default: D) -> T | D:
-    prefix = max((key for key in pricing if model.startswith(key)), key=len, default=None)
-    return pricing[prefix] if prefix is not None else default
+def _gemini_family(model: str) -> str:
+    # Only text aliases share a rate. Image and TTS variants are separate products.
+    return re.sub(r"-(?:low|medium|high|preview(?:-customtools|-\d{2}-\d{2})?|\d{3})$", "", model)
 
 
-def gemini_context_cache_pricing_per_million(model: str) -> tuple[float, float]:
-    """Return cache read and hourly storage prices per million tokens."""
-    rates = _longest_prefix_match(model, _GEMINI_STANDARD_PER_M, default=None)
-    return rates[2:] if rates is not None else (0.0, 0.0)
+def gemini_plan(model: str) -> PricePlan | None:
+    family = _gemini_family(model)
+    prices = _GEMINI_STANDARD_PER_M.get(family)
+    if prices is None:
+        return None
+    base, output, cached, _ = prices
+    tier = (200_000, {"input": 4.0, "output": 18.0, "cached": 0.4}) if family == "gemini-3.1-pro" else None
+    return PricePlan({"input": base, "output": output, "cached": cached}, tier)
 
 
-def gemini_request_rates(model: str, prompt: int) -> tuple[float, float, float]:
+def gemini_request_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
     """Per-million input, output and cached input rates for the whole request."""
-    if model.startswith("gemini-3.1-pro") and prompt > 200_000:
-        return 4.0, 18.0, 0.4
-    rates = _longest_prefix_match(model, _GEMINI_STANDARD_PER_M, default=None)
-    return rates[:3] if rates is not None else (0.0, 0.0, 0.0)
+    plan = gemini_plan(model)
+    if plan is None:
+        return None
+    rates = plan.single_request_rates(prompt)
+    return rates["input"], rates["output"], rates["cached"]
 
 
-# Native CLI rates in USD per million input, output and cached input tokens.
-_GEMINI_CLI_RATES = {
-    "gemini-4-argon": (4.0, 20.0, 0.2),
-    "gemini-4-hydrogen": (1.5, 7.5, 0.075),
-    "gemini-4-neon": (3.0, 15.0, 0.15),
-}
 # Match Flash helpers exactly. Image and TTS variants use different rates.
 _GEMINI_CLI_FLASH_HELPERS = {"gemini-3.1-flash-lite", "gemini-3.1-flash-lite-preview", "gemini-3.8-flash"}
 _GEMINI_CLI_PREVIEWS = ("gemini-3-flash-preview", "gemini-3.1-pro-preview")
@@ -207,9 +238,9 @@ _GEMINI_CLI_PREVIEWS = ("gemini-3-flash-preview", "gemini-3.1-pro-preview")
 
 def gemini_cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
     """Per-million input, output and cache rates for a native Gemini CLI call."""
-    if model in _GEMINI_CLI_FLASH_HELPERS or model.startswith(_GEMINI_CLI_PREVIEWS):
+    if model in _GEMINI_CLI_FLASH_HELPERS or model.startswith(("gemini-4-", *_GEMINI_CLI_PREVIEWS)):
         return gemini_request_rates(model, prompt)
-    return _longest_prefix_match(model, _GEMINI_CLI_RATES, default=None)
+    return None
 
 
 # Only recognize published, identically priced snapshots in upstream replies.
@@ -248,6 +279,14 @@ class PricePlan:
     request_tier: tuple[int, dict[str, float]] | None = None
     session_threshold: int | None = None
 
+    def single_request_rates(self, prompt: int) -> Mapping[str, float]:
+        """For one-shot extraction the entire session is one request."""
+        if self.session_threshold is not None and prompt > self.session_threshold:
+            return premium_rates(self.rates)
+        if self.request_tier is not None and prompt > self.request_tier[0]:
+            return self.request_tier[1]
+        return self.rates
+
     def __post_init__(self) -> None:
         for rates in [self.rates] + ([self.request_tier[1]] if self.request_tier is not None else []):
             if any(not math.isfinite(value) or value < 0 for value in rates.values()) or rates.get("input", 1) <= 0:
@@ -267,6 +306,14 @@ def chat_plan(config: Mapping[str, Any]) -> PricePlan:
 def claude_plan(model: str) -> PricePlan:
     from extract_bench.inference.providers.base import ProviderConfigError
 
+    plan = anthropic_plan(model)
+    if plan is None:
+        raise ProviderConfigError(f"No Claude Code pricing for {model}")
+    return plan
+
+
+def anthropic_plan(model: str) -> PricePlan | None:
+    model = re.sub(r"-\d{8}$", "", model)
     # Both cache lifetimes count toward the Haiku prompt threshold.
     # https://platform.claude.com/docs/en/about-claude/pricing
     if model == "claude-haiku-5-5":
@@ -275,7 +322,7 @@ def claude_plan(model: str) -> PricePlan:
             (100_000, {"input": 0.50, "output": 2.50, "cached": 0.05, "write": 0.625, "write_hour": 1.00}),
         )
     if model not in ANTHROPIC_PRICING_PER_M:
-        raise ProviderConfigError(f"No Claude Code pricing for {model}")
+        return None
     base, output, cached, write = ANTHROPIC_PRICING_PER_M[model]
     return PricePlan({"input": base, "output": output, "cached": cached, "write": write, "write_hour": 2 * base})
 
@@ -300,8 +347,18 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
         table = DEEPSEEK_PEAK_PER_M
     if family not in table:
         raise ProviderConfigError(f"No {provider} pricing for {model}")
+    return _responses_plan(family, table[family], config)
+
+
+def openai_plan(model: str) -> PricePlan | None:
+    family = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model)
+    prices = OPENAI_STANDARD_PER_M.get(family, _LEGACY_RESPONSES_PER_M.get(family))
+    return _responses_plan(family, prices, {}) if prices is not None else None
+
+
+def _responses_plan(family: str, prices: tuple[float, float, float], config: Mapping[str, Any]) -> PricePlan:
     short_write, extended_write = openai_cache_write_multipliers(family)
-    base, cached, output = table[family]
+    base, cached, output = prices
     base = float(config.get("input_price_per_1m", base))
     rates = {
         "input": base,
@@ -321,13 +378,6 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
             (MUSE_THRESHOLD, {"input": long_input, "cached": long_cached, "output": long_output, "write": long_input}),
         )
     return PricePlan(rates)
-
-
-def openai_single_request_rates(model: str, prompt: int, rates: Mapping[str, float]) -> tuple[float, float, float]:
-    """For one-shot extraction the entire session is one request, including cache hits."""
-    if prompt > _LONG_CONTEXT_THRESHOLD_TOKENS and (model in _SESSION_TIER or model.startswith(_REQUEST_TIER_PREFIXES)):
-        rates = premium_rates(rates)
-    return rates["input"], rates["output"], rates["cached"]
 
 
 def premium_rates(rates: Mapping[str, float]) -> dict[str, float]:

@@ -38,7 +38,7 @@ from extract_bench.inference.providers.registry import register_provider, unavai
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.model_prices import gemini_request_rates
+from extract_bench.utils.model_prices import gemini_plan
 
 
 @register_provider("gemini_extract")
@@ -140,11 +140,7 @@ class GeminiDirectExtractProvider(Provider):
         return {key: value for key, value in counters.items() if value is not None}
 
     def recompute_cost(self, costs: CostInfo) -> CostInfo:
-        return reprice_direct_usage(
-            costs,
-            self.base_config,
-            lambda prompt: gemini_request_rates(self._model, prompt),
-        )
+        return reprice_direct_usage(costs, self.base_config, gemini_plan(self._model))
 
     def _call_api(
         self,

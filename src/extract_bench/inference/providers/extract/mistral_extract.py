@@ -9,15 +9,9 @@ from extract_bench.inference.providers.base import ProviderPermanentError
 from extract_bench.inference.providers.extract.chat_extract import ChatExtractProvider
 from extract_bench.inference.providers.extract.direct_model_utils import IMAGE_EXTENSIONS
 from extract_bench.inference.providers.registry import register_provider
+from extract_bench.utils.model_prices import MISTRAL_PER_M
 
 _MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
-
-# Preview list rates in USD per million tokens (input, cached input, output).
-# Source: https://mistral.ai/news/mistral-5/ (2026-12-17).
-_MISTRAL_PRICING_PER_M: dict[str, tuple[float, float, float]] = {
-    "mistral-5-0-flash": (0.21, 0.025, 0.60),
-    "mistral-5-0-nano": (0.105, 0.0125, 0.30),
-}
 
 
 @register_provider("mistral_extract")
@@ -29,7 +23,7 @@ class MistralExtractProvider(ChatExtractProvider):
     # Mistral 5 controls the sampling temperature through reasoning_effort.
     DEFAULT_TEMPERATURE = None
     LABEL = "mistral"
-    RATES = _MISTRAL_PRICING_PER_M
+    RATES = MISTRAL_PER_M
     PRICING_BASIS = "mistral_5_preview_list"
     API_KEY_ENV = "MISTRAL_API_KEY"
     BASE_URL = _MISTRAL_BASE_URL
