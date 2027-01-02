@@ -18,6 +18,7 @@ from extract_bench.utils.gemini_pricing import cli_rates
 # https://developers.openai.com/api/docs/models/gpt-5.4 and /gpt-5.5
 # The client must still request the exact configured model.
 RESPONSE_SNAPSHOTS = {"gpt-5.4": "gpt-5.4-2026-03-05", "gpt-5.5": "gpt-5.5-2026-04-23"}
+_SNAPSHOT_ALIASES = {snapshot: alias for alias, snapshot in RESPONSE_SNAPSHOTS.items()}
 
 
 # The model pages distinguish session pricing for GPT-5.4/5.5 from per-request
@@ -93,7 +94,7 @@ def codex_plan(provider: str, model: str, config: Mapping[str, Any]) -> PricePla
 
     # Choose the family once for both prices and tier rules. Only known snapshots
     # may inherit rates, so a new model variant cannot silently use a prefix match.
-    family = next((alias for alias, snapshot in RESPONSE_SNAPSHOTS.items() if snapshot == model), model)
+    family = _SNAPSHOT_ALIASES.get(model, model)
     table = OPENAI_STANDARD_PER_M
     if provider == "muse_code_extract":
         table = _MUSE_CODE_PRICING_PER_M

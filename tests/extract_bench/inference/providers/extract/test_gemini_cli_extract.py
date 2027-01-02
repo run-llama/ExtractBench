@@ -151,7 +151,7 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
             with pytest.raises(ProviderPermanentError, match=r"output\.json was not written") as error:
                 runner._run_provider_inference(request)
             assert Path(error.value.debug_payload["trace_path"]).exists()
-        journal = next((tmp_path / "output" / "traces").glob("*.jsonl"))
+        (journal,) = (tmp_path / "output" / "traces").glob("*.jsonl")
         events = [json.loads(line) for line in journal.read_text().splitlines()]
         bill = json.loads((runner.output_dir / "group/doc.cost.json").read_text(encoding="utf-8"))
         assert bill["known_cost_usd"] == bill["total_cost_usd"] == pytest.approx(0.008)

@@ -58,14 +58,9 @@ def gemini_context_cache_pricing_per_million(model: str) -> tuple[float, float]:
     return _longest_prefix_match(model, GEMINI_CONTEXT_CACHE_PRICING_PER_MILLION, default=(0.0, 0.0))
 
 
-def _longest_prefix_match(
-    model: str,
-    pricing: dict[str, tuple[float, float]],
-    *,
-    default: tuple[float, float],
-) -> tuple[float, float]:
-    matches = [(prefix, rates) for prefix, rates in pricing.items() if model.startswith(prefix)]
-    return max(matches, key=lambda item: len(item[0]))[1] if matches else default
+def _longest_prefix_match[T, D](model: str, pricing: Mapping[str, T], *, default: D) -> T | D:
+    prefix = max((key for key in pricing if model.startswith(key)), key=len, default=None)
+    return pricing[prefix] if prefix is not None else default
 
 
 def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | None:
@@ -131,4 +126,4 @@ def cli_rates(model: str, prompt: int) -> tuple[float, float, float] | None:
     """Per-million input, output and cache rates for a native Gemini CLI call."""
     if model in _CLI_FLASH_HELPERS or model.startswith(_CLI_PREVIEWS):
         return gemini_request_rates(model, prompt)
-    return next((rates for family, rates in _CLI_RATES.items() if model.startswith(family)), None)
+    return _longest_prefix_match(model, _CLI_RATES, default=None)
