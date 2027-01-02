@@ -508,7 +508,9 @@ def test_translated_charge_after_cli_exit_reaches_the_attempt_journal(
     assert events[-1]["known_cost_usd"] == pytest.approx(0.00042)
 
 
-@pytest.mark.parametrize(("model", "factor"), [("gpt-6.1-sol", 1), ("gpt-6.2-sol", 1), ("gpt-6.2-astra", 4)])
+@pytest.mark.parametrize(
+    ("model", "factor"), [("gpt-6.1-sol", 1), ("gpt-6.2-sol", 1), ("gpt-6.2-astra", 4), ("gpt-6.3-astra", 4)]
+)
 def test_openai_per_request_tier_counts_all_cache_buckets_without_repricing_short_calls(
     tmp_path: Path, model: str, factor: int
 ) -> None:
