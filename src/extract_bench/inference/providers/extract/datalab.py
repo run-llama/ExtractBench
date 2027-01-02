@@ -54,12 +54,11 @@ from extract_bench.schemas.pipeline_io import (
 )
 from extract_bench.schemas.product import ProductType
 
-# US list rates include parsing. The API ignores parse mode and maps Turbo to Fast.
+# US list rates include parsing. The API ignores parse mode.
 # https://www.datalab.to/pricing
 # https://docs.datalab.to/docs/recipes/structured-extraction/eu-and-legacy
 DATALAB_PARSE_MODES = ("fast", "balanced", "accurate")
 DATALAB_EXTRACT_COST_PER_PAGE_USD = {
-    "turbo": 0.002,
     "fast": 0.002,
     "balanced": 0.0075,
     "accurate": 0.015,
@@ -127,9 +126,8 @@ class DatalabExtractProvider(Provider):
             - ``api_key``: Datalab API key (defaults to DATALAB_API_KEY env var)
             - ``parse_mode``: Document parse mode — ``fast`` / ``balanced`` /
               ``accurate``. Omit to use Datalab’s default; ``mode`` is a legacy alias.
-            - ``extraction_mode``: Extraction mode — ``turbo`` / ``fast`` / ``balanced`` /
-              ``accurate``. Turbo is an alias for Fast.
-              Fast, balanced and accurate return inline field confidence.
+            - ``extraction_mode``: ``fast``, ``balanced`` or ``accurate``.
+              All three modes return inline field confidence.
             - ``max_pages``: Maximum number of pages to process (optional).
             - ``page_range``: Comma-separated page ranges (e.g. ``"0-2,4"``).
             - ``output_format``: Conversion output format the extract endpoint
@@ -150,11 +148,7 @@ class DatalabExtractProvider(Provider):
 
         self._api_key = api_key
         self._extraction_mode = self.base_config.get("extraction_mode")
-        self._parse_mode = (
-            None
-            if self._extraction_mode == "turbo"
-            else self.base_config.get("parse_mode", self.base_config.get("mode"))
-        )
+        self._parse_mode = self.base_config.get("parse_mode", self.base_config.get("mode"))
         if self._parse_mode is not None and self._parse_mode not in DATALAB_PARSE_MODES:
             raise ProviderConfigError(
                 f"Unsupported Datalab parse mode: {self._parse_mode!r}. Expected one of {sorted(DATALAB_PARSE_MODES)}."

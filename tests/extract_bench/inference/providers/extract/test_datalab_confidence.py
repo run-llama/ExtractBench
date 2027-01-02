@@ -34,7 +34,6 @@ from extract_bench.inference.providers.extract import datalab
         ("accurate", None, 1.125, 0.015),
         ("balanced", "fast", 0.5625, 0.0075),
         ("balanced", None, None, 0.0075),
-        ("turbo", None, None, 0.002),
     ],
 )
 def test_completed_extraction_returns_inline_scores_without_extra_requests(
@@ -68,9 +67,7 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
         clock = {"now": 0.0}
         monkeypatch.setattr(datalab, "time", SimpleNamespace(perf_counter=lambda: clock["now"]))
         budget = ExecutionBudget(30)
-        payload: dict = {"total": 10}
-        if mode != "turbo":
-            payload["total_meta"] = {"confidence": 0.8123}
+        payload = {"total": 10, "total_meta": {"confidence": 0.8123}}
 
         async def submit(request: web.Request) -> web.Response:
             form = await request.post()
@@ -128,15 +125,12 @@ def test_completed_extraction_returns_inline_scores_without_extra_requests(
             assert result["_config"]["citation_granularity"] == "phrase"
             assert calls == {"submit": 1, "poll": 1}
             assert result["extraction_latency_ms"] == 2000
-            if mode == "turbo":
-                assert result["parse_cost_usd"] == 0
             assert result[COST_USD] == pytest.approx(expected_cost)
             assert result[COST_PER_PAGE_USD] == pytest.approx(expected_cost)
             extracted = json.loads(result["extraction_schema_json"])
             assert datalab._strip_citation_and_score_keys(extracted) == {"total": 10}
             citations = datalab._build_field_citations(extracted, {})
-            expected_scores = [] if mode == "turbo" else [("total", 0.8123)]
-            assert [(c.field_path, c.confidence) for c in citations] == expected_scores
+            assert [(c.field_path, c.confidence) for c in citations] == [("total", 0.8123)]
         finally:
             await runner.cleanup()
 
