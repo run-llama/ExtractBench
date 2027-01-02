@@ -24,12 +24,13 @@ from typing import IO, Any
 
 from extract_bench.inference.agents.chat import PATH, RESPONSES
 from extract_bench.inference.agents.ledger import AttemptLedger
-from extract_bench.inference.agents.pricing import PricePlan, chat_plan
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import ProviderConfigError, ProviderPermanentError
+from extract_bench.utils.model_prices import PricePlan, chat_plan
 
 # Standalone trusted Python runtime. Never run the credentialed proxy in the CLI image.
 PROXY_IMAGE = "python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64"
+_MODEL_PRICES = Path(__file__).parents[2] / "utils" / "model_prices.py"
 BASE_URL = "http://model-gateway:8080/v1"
 HOME = Path("/home/agent")
 _CONTAINER = (
@@ -267,8 +268,7 @@ def _proxy_container(budget: ExecutionBudget) -> Generator[str]:
             "--mount",
             f"type=bind,src={Path(__file__).parent},dst=/opt/extract_bench/inference/agents,readonly",
             "--mount",
-            f"type=bind,src={Path(__file__).parents[2] / 'utils/gemini_pricing.py'},"
-            "dst=/opt/extract_bench/utils/gemini_pricing.py,readonly",
+            f"type=bind,src={_MODEL_PRICES},dst=/opt/extract_bench/utils/{_MODEL_PRICES.name},readonly",
             "--entrypoint",
             "python",
             PROXY_IMAGE,
@@ -408,7 +408,7 @@ def pin_image(directory: Path, image: str, version: str, *, settings: Mapping[st
     # The Python image runs the bind-mounted gateway and pricing sources.
     agents = Path(__file__).parent
     sources = sorted(agents.glob("*.py"))
-    sources.extend(agents.parents[1] / "utils" / name for name in ("gemini_pricing.py", "model_prices.py"))
+    sources.append(_MODEL_PRICES)
     providers = agents.parent / "providers"
     # Price tables and route selection live in provider modules. Hash actual
     # source bytes so an installed wheel and checkout use the same check.

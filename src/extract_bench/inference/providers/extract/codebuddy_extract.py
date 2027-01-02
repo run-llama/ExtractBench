@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.pricing import chat_plan, token_cost
+from extract_bench.inference.agents.meter import token_cost
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, chat_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import COST_PER_PAGE_USD, COST_USD, USAGE
@@ -42,6 +42,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import chat_plan
 
 _TRACE_TAIL_EVENTS = 20
 _MAX_SHELL_CMD_CHARS = 2000

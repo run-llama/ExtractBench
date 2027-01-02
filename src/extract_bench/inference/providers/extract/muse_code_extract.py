@@ -10,7 +10,7 @@ import uuid
 from pathlib import Path
 from typing import Any, override
 
-from extract_bench.inference.agents.pricing import MUSE_THRESHOLD, valid_cli_counts
+from extract_bench.inference.agents.meter import valid_cli_counts
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, IsolatedAgent, stream_proxy
 from extract_bench.inference.providers.base import (
     ProviderConfigError,
@@ -24,6 +24,7 @@ from extract_bench.inference.providers.extract.codex_code_extract import (
     CodexCodeExtractProvider,
 )
 from extract_bench.inference.providers.registry import register_provider
+from extract_bench.utils.model_prices import MUSE_THRESHOLD
 
 _META_ENV_KEY = "META_API_KEY"
 # `muse --version` prints e.g. "Muse Code 1.4.28 (1.4.28-R10562.1)"; group 1 is the exact version.

@@ -36,7 +36,6 @@ from urllib.parse import urlsplit
 from openai import OpenAI
 
 from extract_bench.data.pdf_preflight import FIFTY_MB
-from extract_bench.inference.agents.pricing import openai_cache_write_multipliers, openai_single_request_rates
 from extract_bench.inference.cost_accounting import preserve_cost_on_error, record_response_cost
 from extract_bench.inference.cost_contract import (
     COST_USD,
@@ -67,7 +66,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.model_prices import OPENAI_RESPONSES_PER_M, OPENAI_STANDARD_PER_M
+from extract_bench.utils.model_prices import openai_plan
 
 logger = logging.getLogger(__name__)
 
@@ -86,17 +85,6 @@ DEFAULT_USER_INSTRUCTION = (
     "the document — do not collapse rows or return an empty list when rows are "
     "present."
 )
-
-# OpenAI pricing: USD per million tokens (input, output).
-# Uses longest-prefix matching to support dated model ids.
-_OPENAI_RESPONSES_EXTRACT_PRICING_PER_M: dict[str, tuple[float, float]] = {
-    **OPENAI_RESPONSES_PER_M,
-    "gpt-5-nano": (0.05, 0.40),
-    "gpt-4.1-nano": (0.10, 0.40),
-    "gpt-4.1-mini": (0.40, 1.60),
-    "gpt-4.1": (2.00, 8.00),
-}
-
 
 # ---------------------------------------------------------------------------
 # Schema transforms
@@ -176,11 +164,6 @@ class OpenAIResponsesExtractProvider(Provider):
             config_schema if isinstance(config_schema, dict) else None
         )
 
-        self._price_model = self._pricing_family(self._model)
-        base, output = self._pricing_for_model(self._model)
-        cached = OPENAI_STANDARD_PER_M[self._price_model][1] if self._price_model in OPENAI_STANDARD_PER_M else base
-        self._rates = {"input": base, "cached": cached, "output": output}
-
         base_url = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")
         endpoint = urlsplit(base_url)
         # The published Responses file limit applies to OpenAI's endpoint.
@@ -196,14 +179,6 @@ class OpenAIResponsesExtractProvider(Provider):
         )
 
     # -- internals ----------------------------------------------------------
-
-    @staticmethod
-    def _pricing_family(model: str) -> str:
-        return max((p for p in _OPENAI_RESPONSES_EXTRACT_PRICING_PER_M if model.startswith(p)), key=len, default=model)
-
-    @classmethod
-    def _pricing_for_model(cls, model: str) -> tuple[float, float]:
-        return _OPENAI_RESPONSES_EXTRACT_PRICING_PER_M.get(cls._pricing_family(model), (0.0, 0.0))
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._additional_properties_false:
@@ -324,12 +299,7 @@ class OpenAIResponsesExtractProvider(Provider):
     # -- Provider interface -------------------------------------------------
 
     def recompute_cost(self, costs: CostInfo) -> CostInfo:
-        return reprice_direct_usage(
-            costs,
-            self.base_config,
-            lambda prompt: openai_single_request_rates(self._price_model, prompt, self._rates),
-            write_multipliers=openai_cache_write_multipliers(self._price_model),
-        )
+        return reprice_direct_usage(costs, self.base_config, openai_plan(self._model))
 
     def run_inference(self, pipeline: PipelineSpec, request: InferenceRequest) -> RawInferenceResult:
         if request.product_type != ProductType.EXTRACT:

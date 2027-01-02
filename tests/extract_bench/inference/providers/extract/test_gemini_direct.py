@@ -214,3 +214,24 @@ def test_list_price_includes_cached_input_and_thinking_on_live_and_saved_results
     raw = provider.run_inference(pipeline, _request(str(image))).raw_output
     assert raw["cost_usd"] == pytest.approx(expected)
     assert provider.repriced_output({**raw, "cost_usd": 0}) == raw
+
+
+@pytest.mark.parametrize("model", ["gemini-4-neon-high", "gemini-4-argon", "gemini-4-hydrogen"])
+def test_direct_gemini_replay_matches_cli_cache_and_thinking(model: str) -> None:
+    from extract_bench.inference.agents.meter import Meter
+    from extract_bench.utils.model_prices import PricePlan
+
+    provider = gemini_direct.GeminiDirectExtractProvider("gemini_extract", {"api_key": "fixture", "model": model})
+    usage = {"input_tokens": 1000, "cached_input_tokens": 500, "thinking_tokens": 70, "output_tokens": 30}
+    replay = provider.repriced_output({"usage": usage, "cost_usd": 0.0})
+    charge = Meter(PricePlan({})).charge({"input": 500, "cached": 500, "output": 100}, model=model)
+    assert replay["cost_usd"] == pytest.approx(charge["cost_usd"])
+
+
+def test_unpriced_gemini_variant_does_not_report_complete_cost() -> None:
+    provider = gemini_direct.GeminiDirectExtractProvider(
+        "gemini_extract", {"api_key": "fixture", "model": "gemini-3.8-flash-tts"}
+    )
+    replay = provider.repriced_output({"usage": {"input_tokens": 100, "output_tokens": 10}, "_cost_complete": True})
+    assert replay["cost_usd"] is None
+    assert replay["_cost_complete"] is False

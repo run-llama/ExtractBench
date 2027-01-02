@@ -38,6 +38,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import AZURE_COMPLETION_PER_M
 
 _DEFAULT_API_VERSION = "2025-11-01"
 _TERMINAL_STATUSES = {"succeeded", "failed", "canceled"}
@@ -48,10 +49,6 @@ _DEFAULT_DOCUMENT_PAGE_MINIMAL_PRICE_PER_1000 = 0.01
 _DEFAULT_DOCUMENT_PAGE_BASIC_PRICE_PER_1000 = 1.0
 _DEFAULT_DOCUMENT_PAGE_STANDARD_PRICE_PER_1000 = 5.0
 _DEFAULT_CONTEXTUALIZATION_PRICE_PER_1M = 1.0
-_DEFAULT_COMPLETION_MODEL_PRICING_PER_1M: dict[str, tuple[float, float]] = {
-    "gpt-4.1": (2.0, 8.0),
-    "gpt-4.1-mini": (0.4, 1.6),
-}
 
 
 @register_provider("azure_content_understanding")
@@ -459,7 +456,7 @@ def _completion_model_rates(model: str, config: Mapping[str, Any]) -> tuple[floa
         if isinstance(value, (list, tuple)) and len(value) >= 2:
             return _number(value[0]), _number(value[1])
 
-    for prefix, rates in sorted(_DEFAULT_COMPLETION_MODEL_PRICING_PER_1M.items(), key=lambda item: -len(item[0])):
+    for prefix, rates in sorted(AZURE_COMPLETION_PER_M.items(), key=lambda item: -len(item[0])):
         if model.startswith(prefix):
             return rates
     return (0.0, 0.0)

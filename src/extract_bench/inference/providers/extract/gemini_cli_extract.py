@@ -13,7 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.pricing import PricePlan
+from extract_bench.inference.agents.gemini import cost_from_request_usage
 from extract_bench.inference.agents.runtime import BASE_URL, HOME, stream_proxy
 from extract_bench.inference.limits import execution_budget
 from extract_bench.inference.providers.base import (
@@ -38,7 +38,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.gemini_pricing import cost_from_request_usage
+from extract_bench.utils.model_prices import PricePlan
 
 _GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com"
 _REQUEST_RETRY_PATTERN = re.compile(r"Attempt \d+ failed[^\n]*Retrying with backoff")

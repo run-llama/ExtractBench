@@ -37,6 +37,7 @@ from extract_bench.inference.providers.extract.gemini_cli_extract import (
         ("gemini-3.1-pro-preview-customtools", {"promptTokenCount": 200_000, "totalTokenCount": 200_100}, 0.4012),
         ("gemini-3.1-pro-preview-customtools", {"promptTokenCount": 200_001, "totalTokenCount": 200_101}, 0.801804),
         ("gemini-4-argon", {"promptTokenCount": 0, "totalTokenCount": 0}, 0),
+        ("gemini-3.8-flash-tts", {"promptTokenCount": 10, "totalTokenCount": 20}, None),
         ("unpriced-helper", {"promptTokenCount": 10, "totalTokenCount": 20}, None),
         ("gemini-4-argon", {"promptTokenCount": 10}, None),
         ("gemini-4-argon", {"promptTokenCount": 10, "totalTokenCount": 5}, None),
@@ -150,7 +151,7 @@ def test_public_runner_keeps_evidence_and_paid_usage_when_cli_output_is_missing(
             with pytest.raises(ProviderPermanentError, match=r"output\.json was not written") as error:
                 runner._run_provider_inference(request)
             assert Path(error.value.debug_payload["trace_path"]).exists()
-        journal = next((tmp_path / "output" / "traces").glob("*.jsonl"))
+        (journal,) = (tmp_path / "output" / "traces").glob("*.jsonl")
         events = [json.loads(line) for line in journal.read_text().splitlines()]
         bill = json.loads((runner.output_dir / "group/doc.cost.json").read_text(encoding="utf-8"))
         assert bill["known_cost_usd"] == bill["total_cost_usd"] == pytest.approx(0.008)

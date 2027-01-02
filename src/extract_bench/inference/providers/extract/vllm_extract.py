@@ -88,8 +88,7 @@ class VLLMExtractProvider(PageImageChatProvider):
             "additional_properties_false": self._additional_properties_false,
             "strict": self._strict,
             "max_cost_usd": self._max_cost_usd,
-            "input_price_per_1m": self._input_price_per_1m,
-            "output_price_per_1m": self._output_price_per_1m,
+            **self._pricing,
         }
 
     def _extract_usage(self, response: Any) -> dict[str, int]:

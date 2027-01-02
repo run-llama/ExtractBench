@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.pricing import Meter, PricePlan
+from extract_bench.inference.agents.meter import Meter
 from extract_bench.inference.cost_contract import (
     COMPLETE,
     COST_ATTEMPT_EVENT,
@@ -21,6 +21,7 @@ from extract_bench.inference.cost_contract import (
     USAGE,
 )
 from extract_bench.inference.events import emit_provider_event
+from extract_bench.utils.model_prices import PricePlan
 
 PROXY_JOURNAL = "proxy_journal"
 

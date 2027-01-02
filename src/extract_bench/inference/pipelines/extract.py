@@ -12,6 +12,7 @@ from extract_bench.inference.providers.extract.citations import REDUCTO_CONFIDEN
 from extract_bench.inference.providers.extract.cli_harness import CONFIDENCE_MODE, EVIDENCE_MODE
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import TOKENHUB_PRICES
 
 
 def _pipeline_spec(
@@ -310,19 +311,6 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
             prompt_template=_luna_prompt_opt_instructions,
         )
 
-    # TokenHub list prices in USD per million tokens.
-    # https://www.tencentcloud.com/document/product/1300/78937
-    hy4_prices = {
-        "input_price_per_1m": 0.834,
-        "output_price_per_1m": 2.501,
-        "cache_read_price_per_1m": 0.042,
-    }
-    hy4_flash_prices = {
-        "input_price_per_1m": 0.07,
-        "output_price_per_1m": 0.281,
-        "cache_read_price_per_1m": 0.003,
-    }
-
     # Pi takes the total context window including output. Hy4 defaults to high reasoning.
     register_agent(
         pipeline_name="pi_extract_hy4_vision",
@@ -335,7 +323,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
             # https://cloud.tencent.com/tokenhub/hy4 (1024K context, 64K output).
             "context_window": 1_048_576,
             "max_tokens": 65_536,
-            **hy4_prices,
+            **TOKENHUB_PRICES["hy4"],
             "reasoning_effort": "high",
             "enable_vision": True,
             "extra_instructions": (
@@ -349,7 +337,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
         },
     )
 
-    for model, prices in (("hy4", hy4_prices), ("hy4-flash", hy4_flash_prices)):
+    for model in ("hy4", "hy4-flash"):
         register_agent(
             pipeline_name=f"codebuddy_extract_{model.replace('-', '_')}",
             provider_name="codebuddy_extract",
@@ -357,7 +345,7 @@ def register_extract_pipelines(register_fn: Callable[[PipelineSpec], None]) -> N
                 "model": model,
                 "url": "https://tokenhub-intl.tencentcloudmaas.com/v1/chat/completions",
                 "api_key_env": "TENCENT_TOKENHUB_API_KEY",
-                **prices,
+                **TOKENHUB_PRICES[model],
                 "enable_vision": True,
             },
         )

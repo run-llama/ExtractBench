@@ -22,31 +22,23 @@ from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult,
 from extract_bench.schemas.product import ProductType
 
 
-def test_openai_responses_extract_provider_model_pricing() -> None:
-    pricing = openai_responses.OpenAIResponsesExtractProvider._pricing_for_model
-
-    assert pricing("gpt-4.1") == (2.00, 8.00)
-    assert pricing("gpt-4.1-mini-2025-04-14") == (0.40, 1.60)
-    assert pricing("gpt-4.1-nano-2025-04-14") == (0.10, 0.40)
-    assert pricing("gpt-5-nano-2025-08-07") == (0.05, 0.40)
-    assert pricing("gpt-5.4") == (2.50, 15.00)
-    assert pricing("gpt-5.4-mini") == (0.75, 4.50)
-    assert pricing("gpt-5.4-nano-2026-03-17") == (0.20, 1.25)
-    assert pricing("gpt-5.5") == (5.00, 30.00)
-    assert pricing("gpt-5.6-sol") == (5.00, 30.00)
-    assert pricing("gpt-5.6-terra") == (2.00, 12.00)
-    assert pricing("gpt-5.6-luna") == (0.20, 1.20)
-    assert pricing("unknown-model") == (0.0, 0.0)
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("gpt-4.1-mini-2025-04-14", 0.00056),
+        ("gpt-5-nano-2025-08-07", 0.00009),
+        ("gpt-5.4-nano-2026-03-17", 0.000325),
+    ],
+)
+def test_replay_resolves_dated_responses_models(model: str, expected: float) -> None:
+    provider = openai_responses.OpenAIResponsesExtractProvider("openai_extract", {"model": model, "api_key": "fixture"})
+    replay = provider.repriced_output({"usage": {"input_tokens": 1000, "output_tokens": 100}})
+    assert replay["cost_usd"] == pytest.approx(expected)
 
 
 def test_every_registered_openai_extract_pipeline_has_a_pricing_row() -> None:
-    """An unpriced model reports $0.00 instead of failing, so guard the registry.
-
-    ``_pricing_for_model`` returns zeros on a miss, which is indistinguishable
-    from a genuinely free run in every downstream cost report. The gpt-5.6
-    sol/luna/terra one-shot pipelines shipped that way until this test existed.
-    """
     from extract_bench.inference.pipelines import get_pipeline, list_pipelines
+    from extract_bench.utils.model_prices import openai_plan
 
     provider_cls = openai_responses.OpenAIResponsesExtractProvider
     unpriced = []
@@ -58,12 +50,10 @@ def test_every_registered_openai_extract_pipeline_has_a_pricing_row() -> None:
         if "input_price_per_1m" in config and "output_price_per_1m" in config:
             continue
         model = config.get("model", provider_cls.DEFAULT_MODEL)
-        if provider_cls._pricing_for_model(model) == (0.0, 0.0):
+        if openai_plan(model) is None:
             unpriced.append(f"{name} (model={model})")
 
-    assert not unpriced, "openai_extract pipelines whose model has no pricing row (would report $0.00): " + ", ".join(
-        unpriced
-    )
+    assert not unpriced, "openai_extract pipelines whose model has no pricing row: " + ", ".join(unpriced)
 
 
 class _FakeResponses:
@@ -332,3 +322,37 @@ def test_cache_writes_are_a_subset_of_input_at_both_lifetimes(
     expected = ((prompt - 200_000) * 10 + 50_000 + 100_000 * 12.5 + 50_000 * 25) * multiplier / 1e6
     assert raw["cost_usd"] == pytest.approx(expected)
     assert provider.repriced_output({**raw, "cost_usd": 0})["cost_usd"] == pytest.approx(expected)
+
+
+def test_direct_replay_matches_agent_rates_for_every_standard_model() -> None:
+    from extract_bench.inference.agents.meter import Meter
+    from extract_bench.utils.model_prices import OPENAI_STANDARD_PER_M, codex_plan
+
+    for model in OPENAI_STANDARD_PER_M:
+        provider = openai_responses.OpenAIResponsesExtractProvider(
+            "openai_extract", {"model": model, "api_key": "fixture"}
+        )
+        for prompt in (272_000, 272_001):
+            usage = {"input_tokens": prompt, "cached_input_tokens": 500, "output_tokens": 100}
+            replay = provider.repriced_output({"usage": usage, "num_pages": 2, "cost_usd": 0.0})
+            meter = Meter(codex_plan("codex_code_extract", model, {}))
+            charge = meter.charge({"input": prompt - 500, "cached": 500, "output": 100})
+            assert replay["cost_usd"] == pytest.approx(charge["cost_usd"]), (model, prompt)
+            assert replay["cost_per_page_usd"] == pytest.approx(charge["cost_usd"] / 2)
+
+
+def test_unlisted_endpoint_needs_explicit_rates_to_report_complete_cost() -> None:
+    config = {"model": "gpt-5.4-unlisted", "api_key": "fixture"}
+    raw = {
+        "usage": {"input_tokens": 1000, "output_tokens": 100, "cached_input_tokens": 500},
+        "num_pages": 2,
+        "_cost_complete": True,
+    }
+    provider = openai_responses.OpenAIResponsesExtractProvider("openai_extract", config)
+    unknown = provider.repriced_output(raw)
+    assert unknown["cost_usd"] is None
+    assert unknown["_cost_complete"] is False
+    priced = openai_responses.OpenAIResponsesExtractProvider(
+        "openai_extract", {**config, "input_price_per_1m": 2, "output_price_per_1m": 10}
+    )
+    assert priced.repriced_output(raw)["cost_usd"] == pytest.approx(0.003)

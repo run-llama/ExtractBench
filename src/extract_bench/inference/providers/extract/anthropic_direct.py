@@ -6,7 +6,6 @@ import base64
 import copy
 import os
 import re
-from collections.abc import Mapping
 from datetime import datetime
 from json import JSONDecodeError
 from pathlib import Path
@@ -18,8 +17,8 @@ from extract_bench.inference.cost_accounting import preserve_cost_on_error, reco
 from extract_bench.inference.cost_contract import (
     COST_PER_PAGE_USD,
     COST_USD,
-    RAW_COST_COMPLETE,
     USAGE,
+    CostInfo,
 )
 from extract_bench.inference.limits import ExecutionBudget, execution_budget
 from extract_bench.inference.providers.base import (
@@ -37,7 +36,7 @@ from extract_bench.inference.providers.extract.direct_model_utils import (
     force_all_properties_required,
     normalize_extract_result,
     page_count,
-    pricing_for_model,
+    reprice_direct_usage,
     require_file_input,
 )
 from extract_bench.inference.providers.extract.input_fitting import fit_input, is_size_error, is_transient
@@ -46,11 +45,7 @@ from extract_bench.inference.providers.registry import register_provider, unavai
 from extract_bench.schemas.pipeline import PipelineSpec
 from extract_bench.schemas.pipeline_io import InferenceRequest, InferenceResult, RawInferenceResult
 from extract_bench.schemas.product import ProductType
-from extract_bench.utils.model_prices import ANTHROPIC_PRICING_PER_M
-
-_ANTHROPIC_EXTRACT_PRICING_PER_M = {
-    model: (base, output) for model, (base, output, _, _) in ANTHROPIC_PRICING_PER_M.items()
-}
+from extract_bench.utils.model_prices import anthropic_plan
 
 
 def _matches_json_type(value: Any, json_type: str) -> bool:
@@ -164,11 +159,6 @@ class AnthropicDirectExtractProvider(Provider):
         self._supports_temperature = not self._model.startswith(
             ("claude-opus-4-7", "claude-opus-4-8", "claude-opus-5", "claude-sonnet-5", "claude-fable-5")
         )
-        default_input_price_per_1m, default_output_price_per_1m = self._pricing_for_model(self._model)
-        self._input_price_per_1m: float = float(self.base_config.get("input_price_per_1m", default_input_price_per_1m))
-        self._output_price_per_1m: float = float(
-            self.base_config.get("output_price_per_1m", default_output_price_per_1m)
-        )
 
         try:
             import anthropic
@@ -176,10 +166,6 @@ class AnthropicDirectExtractProvider(Provider):
             raise unavailable_provider_error(provider_name) from e
 
         self._client = anthropic.Anthropic(api_key=self._api_key, max_retries=0)
-
-    @staticmethod
-    def _pricing_for_model(model: str) -> tuple[float, float]:
-        return pricing_for_model(model, _ANTHROPIC_EXTRACT_PRICING_PER_M)
 
     def _prepare_schema(self, schema: dict[str, Any]) -> dict[str, Any]:
         if self._all_properties_required:
@@ -224,7 +210,12 @@ class AnthropicDirectExtractProvider(Provider):
             return {}
         input_tokens = getattr(usage, "input_tokens", None)
         output_tokens = getattr(usage, "output_tokens", None)
+        creation = getattr(usage, "cache_creation", None)
         counters = {
+            "cached_input_tokens": getattr(usage, "cache_read_input_tokens", None),
+            "cache_write_input_tokens": getattr(usage, "cache_creation_input_tokens", None),
+            "cache_write_5m_input_tokens": getattr(creation, "ephemeral_5m_input_tokens", None),
+            "cache_write_1h_input_tokens": getattr(creation, "ephemeral_1h_input_tokens", None),
             "input_tokens": input_tokens,
             "output_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens
@@ -270,16 +261,8 @@ class AnthropicDirectExtractProvider(Provider):
             f"AnthropicDirectExtractProvider supports PDFs and {set(IMAGE_EXTENSIONS)}, got {source_path.suffix}"
         )
 
-    def _estimate_extract_cost_usd(self, usage: Mapping[str, int]) -> float | None:
-        return (
-            (
-                usage.get("input_tokens", 0) * self._input_price_per_1m
-                + usage.get("output_tokens", 0) * self._output_price_per_1m
-            )
-            / 1_000_000
-            if "input_tokens" in usage or "output_tokens" in usage
-            else None
-        )
+    def recompute_cost(self, costs: CostInfo) -> CostInfo:
+        return reprice_direct_usage(costs, self.base_config, anthropic_plan(self._model), input_includes_cache=False)
 
     def _stream_message(self, budget: ExecutionBudget, **kwargs: Any) -> tuple[Any, Exception | None]:
         import anthropic
@@ -366,10 +349,10 @@ class AnthropicDirectExtractProvider(Provider):
             stop_reason = STREAM_INTERRUPTED
             usage.pop("output_tokens", None)
             usage.pop("total_tokens", None)
-        cost_usd = self._estimate_extract_cost_usd(usage)
+        charges: dict[str, Any] = self.repriced_output({USAGE: usage, "_config": {}})
         response_id = getattr(response, "id", None)
         accounting = record_response_cost(
-            cost_usd,
+            charges[COST_USD],
             usage,
             complete="input_tokens" in usage and "output_tokens" in usage,
             component_id=f"{self.provider_name}/{response_id}" if response_id is not None else None,
@@ -401,8 +384,7 @@ class AnthropicDirectExtractProvider(Provider):
                     "max_tokens": kwargs["max_tokens"],
                     "thinking": self._thinking,
                     "effort": self._effort,
-                    "input_price_per_1m": self._input_price_per_1m,
-                    "output_price_per_1m": self._output_price_per_1m,
+                    **charges["_config"],
                 },
             }
 
@@ -452,12 +434,9 @@ class AnthropicDirectExtractProvider(Provider):
         completed_at = datetime.now()
         latency_ms = int((completed_at - started_at).total_seconds() * 1000)
 
-        usage = raw_output[USAGE]
-        cost_usd = self._estimate_extract_cost_usd(usage)
-        raw_output[RAW_COST_COMPLETE] = "input_tokens" in usage and "output_tokens" in usage
+        cost_usd = raw_output[COST_USD]
         num_pages = page_count(file_path)
         raw_output["num_pages"] = num_pages
-        raw_output[COST_USD] = cost_usd
         if num_pages > 0 and cost_usd is not None:
             raw_output[COST_PER_PAGE_USD] = cost_usd / num_pages
 

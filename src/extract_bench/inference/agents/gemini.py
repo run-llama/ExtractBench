@@ -9,13 +9,13 @@ import select
 import socket
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager, suppress
 from http.server import BaseHTTPRequestHandler
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from extract_bench.utils.gemini_pricing import cli_rates
+from extract_bench.utils.model_prices import gemini_cli_rates
 
 HEARTBEAT_INTERVAL_S = 15.0
 _SSE_FRAME_ENDS = (b"\n\n", b"\r\r", b"\r\n\r\n")
@@ -27,6 +27,45 @@ _WEB_TOOLS = {
     "urlContext",
     "url_context",
 }
+
+
+def cost_from_request_usage(model: str, usage: Mapping[str, Any]) -> float | None:
+    """Price native CLI requests, including hidden thinking; unsupported accounting stays unknown.
+
+    Benchmark estimates use standard rates, excluding introductory discounts:
+    https://ai.google.dev/gemini-api/docs/latest-model
+    The CLI's Flash and Pro helpers use the shared standard Gemini pricing maps.
+    """
+    tokens = request_tokens(model, usage)
+    if tokens is None:
+        return None
+    prompt = tokens["input"] + tokens["cached"]
+    cached = tokens["cached"]
+    rates = gemini_cli_rates(model, prompt)
+    if rates is None:
+        return None
+    input_rate, output_rate, cache_rate = rates
+    return float(((prompt - cached) * input_rate + cached * cache_rate + tokens["output"] * output_rate) / 1e6)
+
+
+def request_tokens(model: str, usage: Mapping[str, Any]) -> dict[str, int] | None:
+    """Normalize one complete Gemini usage snapshot, including thinking."""
+    if any(type(usage.get(key)) is not int or usage[key] < 0 for key in ("promptTokenCount", "totalTokenCount")):
+        return None
+    prompt, total = usage["promptTokenCount"], usage["totalTokenCount"]
+    cached = usage.get("cachedContentTokenCount", 0)
+    if type(cached) is not int or not 0 <= cached <= prompt or total < prompt:
+        return None
+    # Total includes both visible output and thinking. Some models omit one
+    # or both breakdowns, but supplied components must fit in that total.
+    components = [usage.get(key, 0) for key in ("candidatesTokenCount", "thoughtsTokenCount")]
+    if any(type(count) is not int or count < 0 for count in components) or sum(components) > total - prompt:
+        return None
+    if usage.get("toolUsePromptTokenCount", 0) != 0:
+        return None
+    if gemini_cli_rates(model, prompt) is None:
+        return None
+    return {"input": prompt - cached, "cached": cached, "output": total - prompt}
 
 
 def native_error_chunk(status: int) -> bytes:
@@ -79,7 +118,7 @@ def target(method: str, path: str, body: dict[str, Any]) -> tuple[str, str, bool
     ):
         raise ValueError
     billable = action in {"generateContent", "streamGenerateContent"}
-    if billable and cli_rates(model, 0) is None:
+    if billable and gemini_cli_rates(model, 0) is None:
         raise ValueError
     query = urlencode([(k, v) for k, v in parse_qsl(url.query) if k != "key"])
     return urlunsplit(("", "", url.path, query, "")), model or "", billable

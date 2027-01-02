@@ -11,7 +11,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from extract_bench.inference.agents.pricing import claude_plan
 from extract_bench.inference.agents.runtime import BASE_URL, Proxy, stream_proxy
 from extract_bench.inference.cost_accounting import preserve_cost_on_error
 from extract_bench.inference.cost_contract import (
@@ -45,6 +44,7 @@ from extract_bench.schemas.pipeline_io import (
     RawInferenceResult,
 )
 from extract_bench.schemas.product import ProductType
+from extract_bench.utils.model_prices import claude_plan
 
 # Number of trailing stream-json events to keep in raw_output for debugging.
 _TRACE_TAIL_EVENTS = 20

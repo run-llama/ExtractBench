@@ -21,8 +21,8 @@ from typing import Any, BinaryIO, cast, override
 from urllib.parse import urlsplit
 
 from extract_bench.inference.agents import gemini, translated
-from extract_bench.inference.agents.pricing import RESPONSE_SNAPSHOTS, Meter, PricePlan
-from extract_bench.utils.gemini_pricing import request_tokens
+from extract_bench.inference.agents.meter import Meter
+from extract_bench.utils.model_prices import RESPONSE_SNAPSHOTS, PricePlan
 
 PATH = "/v1/chat/completions"
 MESSAGES = "/v1/messages"
@@ -644,7 +644,7 @@ class Handler(BaseHTTPRequestHandler):
                         bill = None
                         usage = item.get("usageMetadata")
                         if isinstance(usage, dict) and version is not None:
-                            tokens = request_tokens(version, usage)
+                            tokens = gemini.request_tokens(version, usage)
                             if tokens is not None and (tokens["output"] > 0 or stream.first_output_ms is None):
                                 bill = {"tokens": tokens, "model": version}
                                 gateway.record(call, "progress", **bill)
